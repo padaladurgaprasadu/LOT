@@ -1,28 +1,30 @@
 "use client";
 
 import React from "react";
-import { PanelLeft, Code2, Eye } from "lucide-react";
+import { PanelLeft, Code2, Eye, Sun, Moon } from "lucide-react";
 import { LotUser } from "@/lib/authClient";
-import { TopAuthBar } from "./TopAuthBar";
 
 interface HeaderProps {
   isSidebarOpen: boolean;
   onToggleSidebar: () => void;
+  showPreviewButton?: boolean;
   isPreviewOpen?: boolean;
   onTogglePreview?: () => void;
+  theme?: "dark" | "light";
+  onToggleTheme?: () => void;
   user?: LotUser | null;
   onOpenAuth?: () => void;
   onLogout?: () => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
-  isSidebarOpen,
+  isSidebarOpen: _isSidebarOpen,
   onToggleSidebar,
+  showPreviewButton = false,
   isPreviewOpen = false,
   onTogglePreview,
-  user = null,
-  onOpenAuth = () => {},
-  onLogout = () => {},
+  theme = "dark",
+  onToggleTheme,
 }) => {
   return (
     <header className="sticky top-0 z-30 flex items-center justify-between w-full px-4 sm:px-6 py-3.5 bg-black min-h-[60px] border-b border-neutral-900">
@@ -50,9 +52,9 @@ export const Header: React.FC<HeaderProps> = ({
         </div>
       </div>
 
-      {/* Right side: Code | Preview Switcher + TopAuthBar */}
+      {/* Right side: Contextual Code | Preview (only when code/app active) + Dark/Light Theme Switch */}
       <div className="flex items-center gap-2.5">
-        {onTogglePreview && (
+        {showPreviewButton && onTogglePreview && (
           <button
             type="button"
             onClick={onTogglePreview}
@@ -68,7 +70,35 @@ export const Header: React.FC<HeaderProps> = ({
             <Eye className="w-3.5 h-3.5" />
           </button>
         )}
-        <TopAuthBar user={user} onOpenAuth={onOpenAuth} onLogout={onLogout} />
+
+        {onToggleTheme && (
+          <button
+            type="button"
+            role="switch"
+            aria-checked={theme === "light"}
+            aria-label="Switch Dark or Light theme"
+            onClick={onToggleTheme}
+            className="inline-flex items-center gap-2 px-2.5 py-1 rounded-full border border-zinc-800 bg-[#111114] hover:border-zinc-600 text-xs font-medium text-zinc-200 transition-colors"
+            title={theme === "dark" ? "Switch to Light Mode" : "Switch to Dark Mode"}
+          >
+            <span className="flex items-center justify-center">
+              {theme === "dark" ? (
+                <Moon className="w-3.5 h-3.5 text-zinc-200" />
+              ) : (
+                <Sun className="w-3.5 h-3.5 text-amber-400" />
+              )}
+            </span>
+            <span className="text-[11px]">{theme === "dark" ? "Dark" : "Light"}</span>
+            <span
+              aria-hidden="true"
+              className={`w-7 h-4 rounded-full p-0.5 flex items-center transition-colors ${
+                theme === "light" ? "bg-zinc-300 justify-end" : "bg-zinc-800 justify-start"
+              }`}
+            >
+              <span className="w-3 h-3 rounded-full bg-white" />
+            </span>
+          </button>
+        )}
       </div>
     </header>
   );

@@ -69,8 +69,6 @@ export const ChatInput: React.FC<ChatInputProps> = ({
 }) => {
   const [input, setInput] = useState("");
   const [internalFocus, setInternalFocus] = useState<IndustryFocus>(searchFocus);
-  const [forceWebSearch, setForceWebSearch] = useState(false);
-  const [deepResearch, setDeepResearch] = useState(false);
   const [attachment, setAttachment] = useState<Attachment | null>(null);
   const [isListening, setIsListening] = useState(false);
   const [isTranscribing, setIsTranscribing] = useState(false);
@@ -284,10 +282,7 @@ export const ChatInput: React.FC<ChatInputProps> = ({
       if (isListeningRef.current) {
         toggleSpeechRecognition();
       }
-      onSendMessage(input.trim(), attachment || undefined, internalFocus, {
-        forceWebSearch,
-        deepResearch,
-      });
+      onSendMessage(input.trim(), attachment || undefined, internalFocus);
       setInput("");
       setAttachment(null);
       if (textareaRef.current) {
@@ -656,40 +651,8 @@ export const ChatInput: React.FC<ChatInputProps> = ({
           className="flex-1 bg-transparent border-0 resize-none text-zinc-100 placeholder-zinc-500 focus:outline-none focus:ring-0 text-sm leading-relaxed px-2 py-1 max-h-[160px] custom-scrollbar font-sans"
         />
 
-        {/* Right Action Icons: Web, Deep Research, Microphone (LOT Voice) & Send/Stop */}
+        {/* Right Action Icons: Microphone (LOT Voice) & Upward Arrow Send/Stop */}
         <div className="flex items-center space-x-1 mb-0.5 shrink-0 ml-1">
-          {/* Live Web Search Toggle */}
-          <button
-            type="button"
-            aria-pressed={forceWebSearch}
-            onClick={() => setForceWebSearch((prev) => !prev)}
-            className={`px-2 py-1 rounded-lg text-xs font-medium transition-colors duration-150 flex items-center gap-1 ${
-              forceWebSearch
-                ? "bg-zinc-800 text-white border border-zinc-600"
-                : "text-zinc-400 hover:text-white hover:bg-zinc-800/60 border border-transparent"
-            }`}
-            title={forceWebSearch ? "Live Web Search Active" : "Toggle Live Web Search"}
-          >
-            <Globe className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline text-[11px]">Web</span>
-          </button>
-
-          {/* Deep Research Toggle */}
-          <button
-            type="button"
-            aria-pressed={deepResearch}
-            onClick={() => setDeepResearch((prev) => !prev)}
-            className={`px-2.5 py-1 rounded-lg text-xs font-medium transition-colors duration-150 flex items-center gap-1 ${
-              deepResearch
-                ? "bg-white text-black font-semibold border border-white"
-                : "text-zinc-400 hover:text-white hover:bg-zinc-800/60 border border-transparent"
-            }`}
-            title={deepResearch ? "Deep Research Mode Enabled" : "Enable Multi-Round Deep Research"}
-          >
-            <Sparkles className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline text-[11px]">Deep</span>
-          </button>
-
           {/* Voice Input Button */}
           <button
             type="button"

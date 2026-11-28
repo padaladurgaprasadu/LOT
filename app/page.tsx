@@ -1329,8 +1329,17 @@ export default function Home() {
         <Header
           isSidebarOpen={sidebarOpen}
           onToggleSidebar={() => setSidebarOpen(!sidebarOpen)}
+          showPreviewButton={
+            isAgentWorkspaceOpen ||
+            Object.keys(agentFiles).length > 0 ||
+            agentPlanSteps.length > 0 ||
+            agentDiffs.length > 0 ||
+            activeMode === "app"
+          }
           isPreviewOpen={isAgentWorkspaceOpen}
           onTogglePreview={() => setIsAgentWorkspaceOpen((prev) => !prev)}
+          theme={theme}
+          onToggleTheme={handleToggleTheme}
           user={user}
           onOpenAuth={() => {
             setAuthReason(undefined);
