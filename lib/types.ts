@@ -21,6 +21,8 @@ export interface Message {
   role: Role;
   content: string;
   reasoning?: string;
+  streamStatus?: "searching" | "thinking" | "streaming";
+  searchQueries?: string[];
   timestamp: number;
   model?: string;
   modeLabel?: string;

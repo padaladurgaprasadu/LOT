@@ -224,9 +224,7 @@ export async function POST(req: Request): Promise<Response> {
         query
       );
 
-    // Autonomous Conversational Query Rewriter & Parallel Live Web Search
-    let liveSources: LiveSource[] = [];
-    let rewrittenQueries: string[] = [];
+    // Autonomous Conversational Query Rewriter & Parallel Live Web Search Helper
     const forceWebSearch = body.forceWebSearch === true || body.enableGrounding === true;
     const isCodeModeNoSearch =
       !forceWebSearch &&
@@ -236,71 +234,81 @@ export async function POST(req: Request): Promise<Response> {
         intentClassification.intent === "PCB_HARDWARE" ||
         intentClassification.intent === "PYTHON_WASM");
 
-    if (query && !isIndiaTimeQuery && !isCodeModeNoSearch) {
-      try {
-        const rewritePlan = await rewriteSearchQuery({
-          client: openaiClient,
-          messages: rawMessages,
-          forceWebSearch,
-        });
+    const isSimpleGreeting = /^(hi|hello|hey|greetings|good\s+(morning|afternoon|evening|day)|hola|howdy|sup)\b[!.? ]*$/i.test(query);
+    const isStreaming = body.stream === true || req.headers.get("accept") === "text/event-stream";
 
-        if (rewritePlan.needsSearch && rewritePlan.queries.length > 0) {
-          rewrittenQueries = rewritePlan.queries;
-          const searchOutputs = await Promise.all(
-            rewritePlan.queries.map((q) => executeInstantWebSearch(q))
-          );
+    const resolveSearchAndContext = async (
+      onStage?: (phase: "searching" | "thinking", queries?: string[]) => void
+    ) => {
+      let liveSources: LiveSource[] = [];
+      let rewrittenQueries: string[] = [];
 
-          const rawCollected: LiveSource[] = [];
-          for (const out of searchOutputs) {
-            for (const src of out.sources) {
-              rawCollected.push({
-                ...src,
-                snippet: sanitizeUntrustedWebText(src.snippet),
-              });
+      if (query && !isIndiaTimeQuery && !isCodeModeNoSearch && !isSimpleGreeting) {
+        try {
+          const rewritePlan = await rewriteSearchQuery({
+            client: openaiClient,
+            messages: rawMessages,
+            forceWebSearch,
+          });
+
+          if (rewritePlan.needsSearch && rewritePlan.queries.length > 0) {
+            rewrittenQueries = rewritePlan.queries;
+            onStage?.("searching", rewrittenQueries);
+            const searchOutputs = await Promise.all(
+              rewritePlan.queries.map((q) => executeInstantWebSearch(q))
+            );
+
+            const rawCollected: LiveSource[] = [];
+            for (const out of searchOutputs) {
+              for (const src of out.sources) {
+                rawCollected.push({
+                  ...src,
+                  snippet: sanitizeUntrustedWebText(src.snippet),
+                });
+              }
+            }
+            liveSources = await verifyAndDeduplicateSources(query, rawCollected, 5);
+
+            if (liveSources.length > 0) {
+              try {
+                const extracted = await Promise.race([
+                  extractDeepPages(
+                    liveSources.slice(0, 3).map((s) => s.url),
+                    query
+                  ),
+                  new Promise<never[]>((resolve) => setTimeout(() => resolve([]), 4500)),
+                ]);
+                const extractedMap = new Map(extracted.map((p) => [p.url, p.content]));
+                liveSources = liveSources.map((s) => {
+                  const full = extractedMap.get(s.url);
+                  return full ? { ...s, snippet: `${s.snippet}\n\n[Extracted Page Details]:\n${full}`.slice(0, 2600) } : s;
+                });
+              } catch {}
             }
           }
-          // Strictly deduplicate, pre-rerank, and live-verify HTTP 200-399 / reachable sources
-          liveSources = await verifyAndDeduplicateSources(query, rawCollected, 5);
-
-          // Enrich top 3 grounded sources with clean full-page extraction so answers never rely on tiny snippets
-          if (liveSources.length > 0) {
-            try {
-              const extracted = await Promise.race([
-                extractDeepPages(
-                  liveSources.slice(0, 3).map((s) => s.url),
-                  query
-                ),
-                new Promise<never[]>((resolve) => setTimeout(() => resolve([]), 4500)),
-              ]);
-              const extractedMap = new Map(extracted.map((p) => [p.url, p.content]));
-              liveSources = liveSources.map((s) => {
-                const full = extractedMap.get(s.url);
-                return full ? { ...s, snippet: `${s.snippet}\n\n[Extracted Page Details]:\n${full}`.slice(0, 2600) } : s;
-              });
-            } catch {}
-          }
+        } catch (searchErr) {
+          console.warn("[LOT CHAT] Live search error, falling back:", searchErr);
         }
-      } catch (searchErr) {
-        console.warn("[LOT CHAT] Live search error, falling back:", searchErr);
       }
-    }
 
-    // Fallback to legacy performWebGrounding if no live sources but shouldGround is set
-    let searchResults: WebSearchResult[] = [];
-    const shouldGround =
-      !isIndiaTimeQuery &&
-      !isCodeModeNoSearch &&
-      (intentClassification.requiresWebSearch || forceWebSearch);
-    if (liveSources.length === 0 && shouldGround && query) {
-      try {
-        searchResults = await performWebGrounding(query);
-      } catch (groundingErr) {
-        console.warn("[LOT CHAT] Grounding search failed gracefully:", groundingErr);
-        searchResults = [];
+      let searchResults: WebSearchResult[] = [];
+      const shouldGround =
+        !isIndiaTimeQuery &&
+        !isCodeModeNoSearch &&
+        (intentClassification.requiresWebSearch || forceWebSearch);
+      if (liveSources.length === 0 && shouldGround && query) {
+        onStage?.("searching", [query]);
+        try {
+          searchResults = await performWebGrounding(query);
+        } catch (groundingErr) {
+          console.warn("[LOT CHAT] Grounding search failed gracefully:", groundingErr);
+          searchResults = [];
+        }
       }
-    }
 
-    // Master System Prompt (Guarantees Sharp Answers + Zero URL Hallucinations)
+      onStage?.("thinking", rewrittenQueries);
+
+      // Master System Prompt (Guarantees Sharp Answers + Zero URL Hallucinations)
     const masterSystemPrompt = `You are LOT, an elite AI assistant and agentic coding OS.
 Current Date & Time (IST): ${currentDateTime}
 
@@ -379,22 +387,25 @@ STRICT CITATION & ACCURACY RULES:
       groundingSystemContent = `\n\n[VERIFIED REAL-TIME GROUNDING - USE ONLY THESE EXACT URLS IF LINKS ARE NEEDED]:\n${groundingSnippet}\n\nStrictly adhere to the verified URLs above. NEVER invent or hallucinate URLs.`;
     }
 
-    const fullSystemPrompt = baseSystemPrompt + domainDirective + groundingSystemContent;
+      const fullSystemPrompt = baseSystemPrompt + domainDirective + groundingSystemContent;
 
-    const { optimizedMessages, updatedSummary } = await buildInfiniteContext(
-      openaiClient,
-      fullSystemPrompt,
-      rawMessages as any,
-      body.summary || body.existingSummary || ""
-    );
+      const { optimizedMessages, updatedSummary } = await buildInfiniteContext(
+        openaiClient,
+        fullSystemPrompt,
+        rawMessages as any,
+        body.summary || body.existingSummary || ""
+      );
 
-    const modelMessages = optimizedMessages;
+      return {
+        liveSources,
+        searchResults,
+        rewrittenQueries,
+        updatedSummary,
+        modelMessages: optimizedMessages,
+      };
+    };
 
-    // 5. Streaming vs Non-Streaming Execution Pipeline
-    const isSimpleGreeting = /^(hi|hello|hey|greetings|good\s+(morning|afternoon|evening|day)|hola|howdy|sup)\b[!.? ]*$/i.test(query);
-    const isStreaming = body.stream === true || req.headers.get("accept") === "text/event-stream";
-
-    // Fast-path: True Instant SSE Stream with Zero 45-second Buffering
+    // Fast-path: True Instant SSE Stream (0ms initial status -> real-time search/thinking -> tokens)
     if (isStreaming) {
       const rawModel = body.model || body.modelOverride || "";
       const isCodingIntent =
@@ -404,7 +415,7 @@ STRICT CITATION & ACCURACY RULES:
         intentClassification.intent === "PYTHON_WASM";
       const isDeepIntent =
         intentClassification.intent === "ACADEMIC_RESEARCH" ||
-        liveSources.length > 0 ||
+        intentClassification.requiresWebSearch === true ||
         body.deepResearch === true;
 
       const modeCandidates = isCodingIntent
@@ -431,6 +442,23 @@ STRICT CITATION & ACCURACY RULES:
       const stream = new ReadableStream({
         async start(controller) {
           try {
+            const emitStatus = (phase: "searching" | "thinking", queries?: string[]) => {
+              controller.enqueue(
+                encoder.encode(
+                  `data: ${JSON.stringify({ type: "status", phase, queries: queries || [] })}\n\n`
+                )
+              );
+            };
+
+            if (!isIndiaTimeQuery && !isCodeModeNoSearch && !isSimpleGreeting && (forceWebSearch || intentClassification.requiresWebSearch)) {
+              emitStatus("searching", [query]);
+            } else {
+              emitStatus("thinking");
+            }
+
+            const { liveSources, searchResults, rewrittenQueries, updatedSummary, modelMessages } =
+              await resolveSearchAndContext(emitStatus);
+
             const uiSources = (liveSources || []).map((s) => ({
               title: s.title,
               url: s.url,
@@ -439,7 +467,7 @@ STRICT CITATION & ACCURACY RULES:
               snippet: (s.snippet || "").slice(0, 260),
             }));
 
-            // 1. Emit metadata immediately (browser receives first packet in < 10ms)
+            // 1. Emit metadata immediately once grounding resolves
             controller.enqueue(
               encoder.encode(
                 `data: ${JSON.stringify({
@@ -589,7 +617,22 @@ STRICT CITATION & ACCURACY RULES:
 
                           try {
                             const parsed = JSON.parse(dataStr);
-                            // ONLY read delta.content — ignore delta.reasoning_content completely (zero thinking delay)
+                            const reasoningChunk = parsed.choices?.[0]?.delta?.reasoning_content || "";
+                            if (reasoningChunk) {
+                              if (!streamStarted && timeoutId) {
+                                clearTimeout(timeoutId);
+                              }
+                              streamStarted = true;
+                              controller.enqueue(
+                                encoder.encode(
+                                  `data: ${JSON.stringify({
+                                    type: "reasoning",
+                                    delta: reasoningChunk,
+                                  })}\n\n`
+                                )
+                              );
+                            }
+
                             const textChunk = parsed.choices?.[0]?.delta?.content || "";
 
                             if (textChunk) {
@@ -700,6 +743,9 @@ STRICT CITATION & ACCURACY RULES:
     }
 
     // Non-Streaming Path (Used for direct API calls, tests, & webhooks)
+    const { liveSources, searchResults, rewrittenQueries, updatedSummary, modelMessages } =
+      await resolveSearchAndContext();
+
     let modelResponse: ModelResponse;
     if (isSimpleGreeting && (intentClassification.intent === "CHAT" || !mode || mode === "chat")) {
       modelResponse = {

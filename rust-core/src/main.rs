@@ -1,0 +1,335 @@
+mod acp;
+mod rag;
+mod web;
+
+use acp::{
+    evaluate_hitl_gate, mcp_tool_catalog, verify_delegated_quote, DelegatedQuote,
+    DirectNimKeyPool, GateDecision, LotModelTier, PermissionTier, ToolAction, NIM_BASE_URL,
+};
+use axum::{
+    extract::{Query, State},
+    http::{HeaderValue, Method, StatusCode},
+    response::sse::{Event, KeepAlive, Sse},
+    routing::{get, post},
+    Json, Router,
+};
+use futures_util::{Stream, StreamExt};
+use reqwest::Client;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::{
+    collections::HashMap,
+    convert::Infallible,
+    env,
+    net::SocketAddr,
+    sync::{Arc, RwLock},
+    time::Duration,
+};
+use tower_http::cors::{Any, CorsLayer};
+use tracing::info;
+
+struct AppState {
+    http: Client,
+    nim_pool: DirectNimKeyPool,
+    searxng_url: String,
+    rag: rag::QdrantRag,
+    synced_chats: RwLock<HashMap<String, Vec<Value>>>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ChatMessage {
+    role: String,
+    content: Value,
+}
+
+#[derive(Debug, Deserialize)]
+struct ChatRequest {
+    mode: String, // "everyday" | "analysis" | "code" | "vision"
+    messages: Vec<ChatMessage>,
+    #[serde(default)]
+    live_web: bool,
+    #[serde(default)]
+    pinned_prefix: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct HitlCheckRequest {
+    granted_tier: PermissionTier,
+    auto_approve: bool,
+    action: ToolAction,
+}
+
+#[derive(Debug, Deserialize)]
+struct VerifyQuoteRequest {
+    file_content: String,
+    quote: DelegatedQuote,
+}
+
+#[derive(Debug, Deserialize)]
+struct RagSearchRequest {
+    user_id: String,
+    namespace: String,
+    query_vector: Vec<f32>,
+    #[serde(default = "default_top_k")]
+    top_k: usize,
+    #[serde(default = "default_min_score")]
+    min_score: f32,
+}
+
+fn default_top_k() -> usize {
+    5
+}
+fn default_min_score() -> f32 {
+    0.72
+}
+
+#[derive(Debug, Deserialize)]
+struct RagUpsertRequest {
+    user_id: String,
+    namespace: String,
+    source: String,
+    text: String,
+    vector: Vec<f32>,
+}
+
+#[derive(Debug, Deserialize)]
+struct SyncChatsRequest {
+    email: String,
+    threads: Vec<Value>,
+}
+
+#[derive(Debug, Deserialize)]
+struct SyncQuery {
+    email: String,
+}
+
+#[derive(Debug, Serialize)]
+struct HealthResponse {
+    service: &'static str,
+    engine: &'static str,
+    status: &'static str,
+    zero_litellm: bool,
+    zero_ollama: bool,
+    nim_keys_loaded: usize,
+}
+
+#[tokio::main]
+async fn main() {
+    dotenvy::dotenv().ok();
+    tracing_subscriber::fmt::init();
+
+    let raw_keys = env::var("NVIDIA_NIM_KEYS")
+        .or_else(|_| env::var("NVIDIA_API_KEY"))
+        .unwrap_or_else(|_| "nvapi-demo-placeholder".into());
+    let keys: Vec<String> = raw_keys
+        .split(',')
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect();
+
+    let nim_pool = DirectNimKeyPool::new(keys).expect("NVIDIA_NIM_KEYS must not be empty");
+    let http = Client::builder()
+        .pool_idle_timeout(Duration::from_secs(90))
+        .tcp_keepalive(Duration::from_secs(30))
+        .build()
+        .expect("Failed to build HTTP/2 client");
+
+    let qdrant_url = env::var("QDRANT_URL").unwrap_or_else(|_| "http://localhost:6333".into());
+    let qdrant_col = env::var("QDRANT_COLLECTION").unwrap_or_else(|_| "lot_docs".into());
+    let searxng_url = env::var("SEARXNG_URL").unwrap_or_else(|_| "http://localhost:8080".into());
+
+    let state = Arc::new(AppState {
+        rag: rag::QdrantRag::new(http.clone(), qdrant_url, qdrant_col),
+        http,
+        nim_pool,
+        searxng_url,
+        synced_chats: RwLock::new(HashMap::new()),
+    });
+
+    let cors = CorsLayer::new()
+        .allow_origin(Any)
+        .allow_methods([Method::GET, Method::POST, Method::OPTIONS])
+        .allow_headers(Any);
+
+    let app = Router::new()
+        .route("/health", get(health))
+        .route("/api/chat", post(chat_stream))
+        .route("/api/hitl/evaluate", post(hitl_check))
+        .route("/api/verify-quote", post(verify_quote))
+        .route("/api/rag/search", post(rag_search))
+        .route("/api/rag/upsert", post(rag_upsert))
+        .route("/api/mcp/tools", get(list_mcp_tools))
+        .route("/api/sync/chats", get(get_synced_chats).post(upsert_synced_chats))
+        .layer(cors)
+        .with_state(state);
+
+    let port: u16 = env::var("PORT")
+        .ok()
+        .and_then(|p| p.parse().ok())
+        .unwrap_or(7860);
+    let addr = SocketAddr::from(([0, 0, 0, 0], port));
+    info!("LOT AI Rust Core listening on http://{addr}");
+    let listener = tokio::net::TcpListener::bind(addr).await.unwrap();
+    axum::serve(listener, app).await.unwrap();
+}
+
+async fn health(State(state): State<Arc<AppState>>) -> Json<HealthResponse> {
+    Json(HealthResponse {
+        service: "LOT AI",
+        engine: "rust-axum",
+        status: "ok",
+        zero_litellm: true,
+        zero_ollama: true,
+        nim_keys_loaded: state.nim_pool.key_count(),
+    })
+}
+
+async fn list_mcp_tools() -> Json<Value> {
+    Json(json!({ "tools": mcp_tool_catalog() }))
+}
+
+async fn upsert_synced_chats(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<SyncChatsRequest>,
+) -> Json<Value> {
+    let key = req.email.trim().to_lowercase();
+    let count = req.threads.len();
+    if let Ok(mut guard) = state.synced_chats.write() {
+        guard.insert(key.clone(), req.threads);
+    }
+    Json(json!({ "ok": true, "email": key, "synced_count": count }))
+}
+
+async fn get_synced_chats(
+    State(state): State<Arc<AppState>>,
+    Query(query): Query<SyncQuery>,
+) -> Json<Value> {
+    let key = query.email.trim().to_lowercase();
+    let threads = state
+        .synced_chats
+        .read()
+        .ok()
+        .and_then(|g| g.get(&key).cloned())
+        .unwrap_or_default();
+    Json(json!({ "email": key, "threads": threads }))
+}
+
+async fn hitl_check(Json(req): Json<HitlCheckRequest>) -> Json<Value> {
+    match evaluate_hitl_gate(req.granted_tier, req.auto_approve, &req.action) {
+        GateDecision::Allow => Json(json!({ "decision": "allow" })),
+        GateDecision::RequireHumanApproval { reason } => {
+            Json(json!({ "decision": "require_approval", "reason": reason }))
+        }
+        GateDecision::Deny { reason } => Json(json!({ "decision": "deny", "reason": reason })),
+    }
+}
+
+async fn verify_quote(Json(req): Json<VerifyQuoteRequest>) -> Json<Value> {
+    match verify_delegated_quote(&req.file_content, &req.quote) {
+        Ok(()) => Json(json!({ "verified": true })),
+        Err(err) => Json(json!({ "verified": false, "error": format!("{err:?}") })),
+    }
+}
+
+async fn rag_search(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<RagSearchRequest>,
+) -> Json<Value> {
+    match state
+        .rag
+        .search_25ms(&req.user_id, &req.namespace, req.query_vector, req.top_k, req.min_score)
+        .await
+    {
+        Ok(hits) => Json(json!({ "hits": hits })),
+        Err(err) => Json(json!({ "hits": [], "error": err })),
+    }
+}
+
+async fn rag_upsert(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<RagUpsertRequest>,
+) -> Json<Value> {
+    match state
+        .rag
+        .upsert_chunk(&req.user_id, &req.namespace, &req.source, &req.text, req.vector)
+        .await
+    {
+        Ok(()) => Json(json!({ "ok": true })),
+        Err(err) => Json(json!({ "ok": false, "error": err })),
+    }
+}
+
+async fn chat_stream(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<ChatRequest>,
+) -> Result<Sse<impl Stream<Item = Result<Event, Infallible>>>, (StatusCode, String)> {
+    let tier = match req.mode.as_str() {
+        "analysis" => LotModelTier::Lot1Pro,
+        "code" => LotModelTier::Lot1Code,
+        "vision" => LotModelTier::Lot1Vision,
+        _ => LotModelTier::Lot1Flash,
+    };
+
+    // Byte-stable CAG system prefix (preserves KV cache across turns)
+    let system_prefix = req.pinned_prefix.unwrap_or_else(|| {
+        "You are LOT, an indigenous high-performance AI assistant. Respond strictly in English. Be clear, direct, accurate, and cite exact URLs when web sources are provided. Never mention third-party model names or API providers.".to_string()
+    });
+
+    let mut final_messages = vec![json!({ "role": "system", "content": system_prefix })];
+    for m in &req.messages {
+        final_messages.push(json!({ "role": m.role, "content": m.content }));
+    }
+
+    if req.live_web {
+        if let Some(last_user) = req.messages.iter().rev().find(|m| m.role == "user") {
+            if let Some(q) = last_user.content.as_str() {
+                let sources = web::search_live_web(&state.http, &state.searxng_url, q, 4).await;
+                if !sources.is_empty() {
+                    let web_ctx = sources
+                        .iter()
+                        .map(|s| format!("- {} ({}): {}", s.title, s.url, s.snippet))
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    final_messages.push(json!({
+                        "role": "system",
+                        "content": format!("Live web search results (cite exact URLs):\n{web_ctx}")
+                    }));
+                }
+            }
+        }
+    }
+
+    let payload = json!({
+        "model": tier.internal_nim_model(),
+        "messages": final_messages,
+        "stream": true,
+        "temperature": if req.mode == "code" { 0.2 } else { 0.6 }
+    });
+
+    let api_key = state.nim_pool.next_key();
+    let nim_resp = state
+        .http
+        .post(format!("{NIM_BASE_URL}/chat/completions"))
+        .bearer_auth(api_key)
+        .header("Accept", HeaderValue::from_static("text/event-stream"))
+        .json(&payload)
+        .send()
+        .await
+        .map_err(|e| (StatusCode::BAD_GATEWAY, format!("Upstream error: {e}")))?;
+
+    if !nim_resp.status().is_success() {
+        let code = nim_resp.status();
+        let text = nim_resp.text().await.unwrap_or_default();
+        return Err((StatusCode::BAD_GATEWAY, format!("Inference HTTP {code}: {text}")));
+    }
+
+    let stream = nim_resp.bytes_stream().map(|chunk| {
+        let data = match chunk {
+            Ok(bytes) => String::from_utf8_lossy(&bytes).to_string(),
+            Err(e) => format!("{{\"error\":\"{e}\"}}"),
+        };
+        Ok(Event::default().data(data))
+    });
+
+    Ok(Sse::new(stream).keep_alive(KeepAlive::default()))
+}

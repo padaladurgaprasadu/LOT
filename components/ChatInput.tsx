@@ -650,7 +650,7 @@ export const ChatInput: React.FC<ChatInputProps> = ({
               ? "LOT Voice is transcribing audio..."
               : isListening
               ? "Listening continuously... speak freely"
-              : "Ask LOT anything..."
+              : "Ask LOT anything"
           }
           rows={1}
           className="flex-1 bg-transparent border-0 resize-none text-zinc-100 placeholder-zinc-500 focus:outline-none focus:ring-0 text-sm leading-relaxed px-2 py-1 max-h-[160px] custom-scrollbar font-sans"
@@ -735,7 +735,7 @@ export const ChatInput: React.FC<ChatInputProps> = ({
 
       <div className="text-center mt-2">
         <span className="text-[11px] text-zinc-600 font-sans tracking-tight select-none">
-          LOT can make mistakes. Verify important information.
+          LOT is an AI model it can make mistakes.
         </span>
       </div>
     </div>

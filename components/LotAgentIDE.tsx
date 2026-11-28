@@ -21,6 +21,52 @@ import {
 } from 'lucide-react';
 import { GitHubWorkspaceBar } from './GitHubWorkspaceBar';
 
+const DEFAULT_WEB_SANDBOX_HTML = `<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8" />
+<style>
+  html, body { margin: 0; min-height: 100%; font-family: system-ui, sans-serif; background: #0B0E14; color: #F3F6FA; }
+  .wrap { padding: 28px; }
+  h1 { font-size: 20px; margin: 0 0 8px; }
+  p { font-size: 13px; color: #8490A3; margin: 0 0 20px; }
+  .stats { display: flex; gap: 24px; border-top: 1px solid rgba(255,255,255,0.1); padding-top: 16px; }
+  .val { font-size: 24px; font-weight: 600; color: #3FB950; }
+  .lbl { font-size: 11px; color: #8490A3; }
+  button { margin-top: 20px; background: #F3F6FA; color: #0B0E14; border: none; padding: 8px 16px; border-radius: 6px; font-weight: 600; cursor: pointer; }
+</style></head>
+<body><div class="wrap">
+  <h1>LOT Web Sandbox</h1>
+  <p>Live sandboxed Web preview for generated HTML, CSS, JS, and React apps.</p>
+  <div class="stats">
+    <div><div class="val" id="clicks">0</div><div class="lbl">Interactions</div></div>
+    <div><div class="val">0ms</div><div class="lbl">Cold Boot</div></div>
+  </div>
+  <button onclick="var el=document.getElementById('clicks');el.textContent=Number(el.textContent)+1;">Test Interaction</button>
+</div></body></html>`;
+
+const DEFAULT_ANDROID_SANDBOX_HTML = `<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8" />
+<style>
+  html, body { margin: 0; min-height: 100%; font-family: system-ui, sans-serif; background: #0B0E14; color: #F3F6FA; }
+  .phone { padding: 18px; }
+  .bar { display: flex; justify-content: space-between; font-size: 11px; color: #8490A3; margin-bottom: 18px; }
+  h2 { font-size: 18px; margin: 0 0 6px; }
+  p { font-size: 12px; color: #8490A3; margin: 0 0 18px; line-height: 1.5; }
+  .row { padding: 12px 0; border-top: 1px solid rgba(255,255,255,0.09); display: flex; justify-content: space-between; font-size: 13px; }
+  .ok { color: #3FB950; font-family: monospace; }
+  button { width: 100%; margin-top: 20px; padding: 10px; background: #F3F6FA; color: #0B0E14; border: none; border-radius: 8px; font-weight: 600; cursor: pointer; }
+</style></head>
+<body><div class="phone">
+  <div class="bar"><span>9:41</span><span>Android Preview (360x640)</span></div>
+  <h2>LOT Mobile Sandbox</h2>
+  <p>Live mobile Android viewport inside sandboxed iframe.</p>
+  <div class="row"><span>Runtime Status</span><span class="ok">READY</span></div>
+  <div class="row"><span>Viewport Scale</span><span class="ok">360x640</span></div>
+  <div class="row"><span>Tap Count</span><span class="ok" id="taps">0</span></div>
+  <button onclick="var el=document.getElementById('taps');el.textContent=Number(el.textContent)+1;">Tap Mobile Action</button>
+</div></body></html>`;
+
 export interface VerificationReport {
   status: 'idle' | 'running' | 'passed' | 'failed';
   totalChecks: number;
@@ -122,21 +168,25 @@ export function LotAgentIDE({
 
   // Build self-contained 0ms Sandbox HTML with Console + Error Interceptor
   const sandboxHtml = useMemo(() => {
-    if (!files) return '';
-    const html =
-      files['index.html']?.content ||
-      Object.values(files).find((f) => f.path.endsWith('.html'))?.content ||
-      '';
-    const css =
-      files['styles.css']?.content ||
-      Object.values(files).find((f) => f.path.endsWith('.css'))?.content ||
-      '';
-    const js =
-      files['script.js']?.content ||
-      Object.values(files).find((f) => f.path.endsWith('.js'))?.content ||
-      '';
+    const hasFiles = Boolean(files && Object.keys(files).length > 0);
+    const html = hasFiles
+      ? files['index.html']?.content ||
+        Object.values(files).find((f) => f.path.endsWith('.html'))?.content ||
+        ''
+      : '';
+    const css = hasFiles
+      ? files['styles.css']?.content ||
+        Object.values(files).find((f) => f.path.endsWith('.css'))?.content ||
+        ''
+      : '';
+    const js = hasFiles
+      ? files['script.js']?.content ||
+        Object.values(files).find((f) => f.path.endsWith('.js'))?.content ||
+        ''
+      : '';
 
-    if (!html) return '';
+    const effectiveHtml =
+      html || (previewTarget === 'android' ? DEFAULT_ANDROID_SANDBOX_HTML : DEFAULT_WEB_SANDBOX_HTML);
 
     const interceptor = `
       <script>
@@ -153,8 +203,8 @@ export function LotAgentIDE({
       </script>
     `;
 
-    return `${interceptor}${html}<style>${css}</style><script>${js}</script>`;
-  }, [files]);
+    return `${interceptor}${effectiveHtml}${css ? `<style>${css}</style>` : ''}${js ? `<script>${js}</script>` : ''}`;
+  }, [files, previewTarget]);
 
   // Normalize diffs into structured hunks for interactive review
   const normalizedHunks = useMemo<NormalizedDiffHunk[]>(() => {
@@ -248,29 +298,30 @@ export function LotAgentIDE({
         <div className="flex items-center gap-1.5 bg-neutral-900/90 p-1 rounded-xl border border-neutral-800">
           <button
             type="button"
-            onClick={() => setViewMode('preview')}
-            className={`flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-medium transition ${
-              viewMode === 'preview' ? 'bg-white text-black font-semibold shadow-sm' : 'text-neutral-400 hover:text-white'
-            }`}
-          >
-            <Play className="w-3 h-3 fill-current" />
-            <span>Live App</span>
-          </button>
-          <button
-            type="button"
             onClick={() => setViewMode('code')}
             className={`flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-medium transition ${
-              viewMode === 'code' ? 'bg-neutral-800 text-white shadow-sm' : 'text-neutral-400 hover:text-white'
+              viewMode === 'code' ? 'bg-neutral-800 text-white border border-neutral-700' : 'text-neutral-400 hover:text-white border border-transparent'
             }`}
           >
             <Code2 className="w-3.5 h-3.5" />
             <span>Code ({filePaths.length})</span>
           </button>
+          <span className="text-neutral-700 text-xs" aria-hidden="true">|</span>
+          <button
+            type="button"
+            onClick={() => setViewMode('preview')}
+            className={`flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-medium transition ${
+              viewMode === 'preview' ? 'bg-white text-black font-semibold' : 'text-neutral-400 hover:text-white border border-transparent'
+            }`}
+          >
+            <Play className="w-3 h-3 fill-current" />
+            <span>Preview</span>
+          </button>
           <button
             type="button"
             onClick={() => setViewMode('diff')}
             className={`flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-medium transition ${
-              viewMode === 'diff' ? 'bg-neutral-800 text-emerald-400 shadow-sm' : 'text-neutral-400 hover:text-white'
+              viewMode === 'diff' ? 'bg-neutral-800 text-emerald-400 border border-neutral-700' : 'text-neutral-400 hover:text-white border border-transparent'
             }`}
           >
             <GitCompare className="w-3.5 h-3.5" />
@@ -468,15 +519,7 @@ export function LotAgentIDE({
 
         {/* Active Viewport */}
         <div className="flex-1 flex flex-col overflow-hidden min-h-0">
-          {filePaths.length === 0 ? (
-            <div className="flex-1 flex flex-col items-center justify-center p-8 text-center text-neutral-400">
-              <Code2 className="w-10 h-10 text-neutral-600 mb-3" />
-              <p className="text-sm font-medium text-neutral-200 mb-1">LOT Super-Agent Workspace</p>
-              <p className="text-xs text-neutral-500 max-w-sm">
-                Paste any public or private GitHub repository above to import and edit code in 0ms, or ask LOT to build an app.
-              </p>
-            </div>
-          ) : viewMode === 'preview' && sandboxHtml ? (
+          {viewMode === 'preview' && sandboxHtml ? (
             <div className="flex-1 flex flex-col min-h-0 bg-neutral-950">
               <div className="flex items-center justify-between px-3 py-1.5 border-b border-neutral-800 bg-neutral-900 text-[11px] font-mono text-neutral-400 shrink-0">
                 <span>Sandboxed Runtime Viewport</span>
@@ -512,11 +555,19 @@ export function LotAgentIDE({
                   sandbox="allow-scripts allow-forms allow-modals"
                   className={
                     previewTarget === 'android'
-                      ? 'w-[360px] max-w-full h-[640px] max-h-full rounded-[24px] border border-neutral-700 bg-white'
-                      : 'flex-1 w-full h-full bg-white border-0'
+                      ? 'w-[360px] max-w-full h-[640px] max-h-full rounded-[24px] border border-neutral-700 bg-[#0B0E14]'
+                      : 'flex-1 w-full h-full bg-[#0B0E14] border-0'
                   }
                 />
               </div>
+            </div>
+          ) : filePaths.length === 0 && viewMode === 'code' ? (
+            <div className="flex-1 flex flex-col items-center justify-center p-8 text-center text-neutral-400">
+              <Code2 className="w-10 h-10 text-neutral-600 mb-3" />
+              <p className="text-sm font-medium text-neutral-200 mb-1">LOT Super-Agent Workspace</p>
+              <p className="text-xs text-neutral-500 max-w-sm">
+                Paste any public or private GitHub repository above to import and edit code in 0ms, or switch to Preview for Web & Android sandboxes.
+              </p>
             </div>
           ) : viewMode === 'diff' ? (
             <div className="flex-1 flex flex-col overflow-hidden bg-neutral-950 font-mono text-xs">

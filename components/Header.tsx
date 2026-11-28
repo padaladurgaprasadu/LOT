@@ -1,13 +1,15 @@
 "use client";
 
 import React from "react";
-import { PanelLeft } from "lucide-react";
+import { PanelLeft, Code2, Eye } from "lucide-react";
 import { LotUser } from "@/lib/authClient";
 import { TopAuthBar } from "./TopAuthBar";
 
 interface HeaderProps {
   isSidebarOpen: boolean;
   onToggleSidebar: () => void;
+  isPreviewOpen?: boolean;
+  onTogglePreview?: () => void;
   user?: LotUser | null;
   onOpenAuth?: () => void;
   onLogout?: () => void;
@@ -16,6 +18,8 @@ interface HeaderProps {
 export const Header: React.FC<HeaderProps> = ({
   isSidebarOpen,
   onToggleSidebar,
+  isPreviewOpen = false,
+  onTogglePreview,
   user = null,
   onOpenAuth = () => {},
   onLogout = () => {},
@@ -46,8 +50,24 @@ export const Header: React.FC<HeaderProps> = ({
         </div>
       </div>
 
-      {/* Right side: TopAuthBar */}
-      <div className="flex items-center">
+      {/* Right side: Code | Preview Switcher + TopAuthBar */}
+      <div className="flex items-center gap-2.5">
+        {onTogglePreview && (
+          <button
+            type="button"
+            onClick={onTogglePreview}
+            className={`hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-medium transition-colors ${
+              isPreviewOpen
+                ? "bg-zinc-900 border-zinc-600 text-white"
+                : "bg-transparent border-zinc-800 text-zinc-400 hover:text-white hover:border-zinc-700"
+            }`}
+            title="Toggle ( Code | Preview ) Web & Android Sandbox"
+          >
+            <Code2 className="w-3.5 h-3.5" />
+            <span>Code | Preview</span>
+            <Eye className="w-3.5 h-3.5" />
+          </button>
+        )}
         <TopAuthBar user={user} onOpenAuth={onOpenAuth} onLogout={onLogout} />
       </div>
     </header>

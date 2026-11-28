@@ -1,8 +1,10 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
-import { X, Cpu, Check, Save, Zap } from "lucide-react";
-import { LOT_SYSTEM_PROMPT } from "@/lib/nvidia";
+import { X, Cpu, Check, Save, Zap, Sun, Moon } from "lucide-react";
+
+const CLEAN_DEFAULT_PERSONA =
+  "You are LOT, a high-performance AI assistant and autonomous coding agent developed by LOT AI. Respond clearly in English, cite verified sources for current facts, and output complete runnable code.";
 
 interface SettingsModalProps {
   isOpen: boolean;
@@ -11,6 +13,8 @@ interface SettingsModalProps {
   onSelectModel?: (modelId: string) => void;
   customPrompt: string;
   onSaveCustomPrompt: (prompt: string) => void;
+  theme?: "dark" | "light";
+  onToggleTheme?: () => void;
 }
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
@@ -18,8 +22,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onClose,
   customPrompt,
   onSaveCustomPrompt,
+  theme = "dark",
+  onToggleTheme,
 }) => {
-  const [localPrompt, setLocalPrompt] = useState(customPrompt || LOT_SYSTEM_PROMPT);
+  const [localPrompt, setLocalPrompt] = useState(customPrompt || CLEAN_DEFAULT_PERSONA);
   const [savedSuccess, setSavedSuccess] = useState(false);
 
   useEffect(() => {
@@ -88,6 +94,34 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </p>
           </div>
 
+          {/* Appearance: Dark / Light Theme Switch */}
+          {onToggleTheme && (
+            <div className="p-3.5 rounded-2xl bg-[#141417] border border-zinc-800 flex items-center justify-between gap-3">
+              <div className="flex items-center space-x-2.5">
+                {theme === "dark" ? (
+                  <Moon className="w-4 h-4 text-zinc-200" />
+                ) : (
+                  <Sun className="w-4 h-4 text-amber-400" />
+                )}
+                <div>
+                  <div className="text-xs font-semibold text-white">Appearance</div>
+                  <div className="text-[11px] text-zinc-400">Switch matte workspace between Dark and Light mode</div>
+                </div>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={theme === "light"}
+                aria-label="Toggle Dark or Light theme"
+                onClick={onToggleTheme}
+                className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-zinc-900 border border-zinc-700 hover:border-zinc-500 text-xs font-medium text-zinc-100 transition-colors shrink-0"
+              >
+                {theme === "dark" ? <Moon className="w-3.5 h-3.5" /> : <Sun className="w-3.5 h-3.5 text-amber-400" />}
+                <span>{theme === "dark" ? "Dark" : "Light"}</span>
+              </button>
+            </div>
+          )}
+
           {/* System Persona Customizer */}
           <div className="space-y-2">
             <div className="flex items-center justify-between">
@@ -96,7 +130,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </label>
               <button
                 type="button"
-                onClick={() => setLocalPrompt(LOT_SYSTEM_PROMPT)}
+                onClick={() => setLocalPrompt(CLEAN_DEFAULT_PERSONA)}
                 className="text-[11px] text-zinc-400 hover:text-white transition-colors"
               >
                 Reset Default

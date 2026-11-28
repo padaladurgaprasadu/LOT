@@ -151,14 +151,67 @@ input, textarea, select {
   text-decoration-color: #ffffff;
 }
 
-/* Animations */
+/* Animations (Zero-glow matte motion) */
 @keyframes fadeIn {
   from { opacity: 0; transform: translateY(3px); }
   to { opacity: 1; transform: translateY(0); }
 }
 
+@keyframes lotThinkWave {
+  0%, 100% { transform: scaleY(0.45); opacity: 0.45; }
+  50% { transform: scaleY(1.15); opacity: 1; }
+}
+
+@keyframes lotSearchSweep {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(220%); }
+}
+
+@keyframes lotSpinSlow {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
 .animate-fade-in {
   animation: fadeIn 0.15s var(--ease-spring) forwards;
+}
+
+.lot-think-bar {
+  width: 3px;
+  height: 12px;
+  border-radius: 9999px;
+  background-color: #d4d4d8;
+  transform-origin: center;
+}
+
+.lot-think-bar-1 { animation: lotThinkWave 0.9s ease-in-out infinite 0s; }
+.lot-think-bar-2 { animation: lotThinkWave 0.9s ease-in-out infinite 0.18s; }
+.lot-think-bar-3 { animation: lotThinkWave 0.9s ease-in-out infinite 0.36s; }
+
+.lot-search-sweep {
+  animation: lotSearchSweep 1.35s linear infinite;
+}
+
+.lot-spin-slow {
+  animation: lotSpinSlow 2.4s linear infinite;
+}
+
+/* Crisp Matte Light Mode Toggle (Dark #000000 default <-> Clean Light #FFFFFF) */
+html[data-theme="light"] {
+  background: #ffffff;
+  color-scheme: light;
+}
+
+html[data-theme="light"] body {
+  filter: invert(0.95) hue-rotate(180deg);
+  background: #08080a;
+}
+
+html[data-theme="light"] img,
+html[data-theme="light"] iframe,
+html[data-theme="light"] video,
+html[data-theme="light"] canvas {
+  filter: invert(1) hue-rotate(180deg);
 }
 
 /* Mobile Safe Areas */

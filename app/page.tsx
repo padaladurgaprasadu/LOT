@@ -73,7 +73,8 @@ export default function Home() {
   // App data state
   const [selectedModel, setSelectedModel] = useState(DEFAULT_MODEL_ID);
   const [searchFocus, setSearchFocus] = useState<IndustryFocus>("all");
-  const [customPrompt, setCustomPrompt] = useState(LOT_SYSTEM_PROMPT);
+  const [customPrompt, setCustomPrompt] = useState("");
+  const [theme, setTheme] = useState<"dark" | "light">("dark");
   const [userProfile, setUserProfile] = useState<UserProfile>(DEFAULT_USER);
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [activeConvId, setActiveConvId] = useState<string | null>(null);
@@ -108,6 +109,13 @@ export default function Home() {
     let isMounted = true;
 
     setSelectedModel(getStoredModel());
+
+    if (typeof window !== "undefined") {
+      const savedTheme = localStorage.getItem("lot_theme");
+      const nextTheme = savedTheme === "light" ? "light" : "dark";
+      setTheme(nextTheme);
+      document.documentElement.dataset.theme = nextTheme;
+    }
 
     // Restore local user or Supabase session on mount
     const local = getLocalUser();
@@ -266,6 +274,19 @@ export default function Home() {
   const handleUpdateModel = (modelId: string) => {
     setSelectedModel(modelId);
     setStoredModel(modelId);
+  };
+
+  const handleToggleTheme = () => {
+    setTheme((prev) => {
+      const next = prev === "dark" ? "light" : "dark";
+      if (typeof window !== "undefined") {
+        try {
+          localStorage.setItem("lot_theme", next);
+        } catch {}
+        document.documentElement.dataset.theme = next;
+      }
+      return next;
+    });
   };
 
   const handleUpdateUserProfile = (profile: UserProfile) => {
@@ -446,12 +467,19 @@ export default function Home() {
       attachment,
     };
 
+    const likelyWebQuery =
+      Boolean(options?.forceWebSearch) ||
+      Boolean(options?.deepResearch) ||
+      /\b(latest|news|today|weather|gold|price|stock|who is|current|update|report|2025|2026)\b/i.test(content);
+
     const assistantMessageId = nextMessageId();
     const initialAssistantMessage: Message = {
       id: assistantMessageId,
       role: "assistant",
       content: "",
       reasoning: "",
+      streamStatus: likelyWebQuery ? "searching" : "thinking",
+      searchQueries: likelyWebQuery ? [content.slice(0, 80)] : undefined,
       timestamp: Date.now(),
       model: selectedModel,
     };
@@ -823,6 +851,45 @@ export default function Home() {
               } else if (data.artifacts.autonomousAction) {
                 setActiveMode("agent");
               }
+            }
+
+            // Real-time stream phase status ("searching" -> "thinking") and reasoning trace
+            if (data.type === "status" && (data.phase === "searching" || data.phase === "thinking")) {
+              setConversations((prev) =>
+                prev.map((c) =>
+                  c.id !== targetConvId
+                    ? c
+                    : {
+                        ...c,
+                        messages: c.messages.map((m) =>
+                          m.id === assistantMessageId
+                            ? {
+                                ...m,
+                                streamStatus: data.phase,
+                                searchQueries: Array.isArray(data.queries) && data.queries.length > 0 ? data.queries : m.searchQueries,
+                              }
+                            : m
+                        ),
+                      }
+                )
+              );
+            }
+
+            if (data.type === "reasoning" && typeof data.delta === "string" && data.delta) {
+              setConversations((prev) =>
+                prev.map((c) =>
+                  c.id !== targetConvId
+                    ? c
+                    : {
+                        ...c,
+                        messages: c.messages.map((m) =>
+                          m.id === assistantMessageId
+                            ? { ...m, streamStatus: "thinking", reasoning: `${m.reasoning || ""}${data.delta}` }
+                            : m
+                        ),
+                      }
+                )
+              );
             }
 
             // Capture model + mode metadata from SSE stream
@@ -1262,6 +1329,8 @@ export default function Home() {
         <Header
           isSidebarOpen={sidebarOpen}
           onToggleSidebar={() => setSidebarOpen(!sidebarOpen)}
+          isPreviewOpen={isAgentWorkspaceOpen}
+          onTogglePreview={() => setIsAgentWorkspaceOpen((prev) => !prev)}
           user={user}
           onOpenAuth={() => {
             setAuthReason(undefined);
@@ -1418,6 +1487,8 @@ export default function Home() {
         onSelectModel={handleUpdateModel}
         customPrompt={customPrompt}
         onSaveCustomPrompt={setCustomPrompt}
+        theme={theme}
+        onToggleTheme={handleToggleTheme}
       />
       <ShareModal
         isOpen={shareOpen}

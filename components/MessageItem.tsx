@@ -16,10 +16,13 @@ import {
   X,
   ShieldAlert,
   ShieldCheck,
+  Globe,
+  Brain,
 } from "lucide-react";
 import { Message } from "@/lib/types";
 import { ThreeSceneRunner } from "./ThreeSceneRunner";
 import { DiffViewer } from "./DiffViewer";
+import { ThinkingBlock } from "./chat/ThinkingBlock";
 import { auditCodeSecurity, SecurityVulnerability } from "@/lib/security/strixSecurityAuditor";
 import { StreamingText } from "@/components/assistant-ui/elements/streaming-text";
 import { HeroImageGallery } from "./HeroImageGallery";
@@ -371,16 +374,50 @@ export const MessageItem: React.FC<MessageItemProps> = ({
         <LiveSourceCards sources={liveSources} queries={searchQueries} />
       )}
 
-      {/* 4. Thinking State */}
+      {/* 3b. Live Reasoning Accordion (Streams whenever Deep Analysis / Coding reasoning arrives) */}
+      {!isUser && message.reasoning && (
+        <ThinkingBlock
+          reasoning={message.reasoning}
+          isStreaming={Boolean(isStreaming) && !messageContent}
+        />
+      )}
+
+      {/* 4. Thinking & Live Web Search State (Zero-glow matte motion) */}
       {isThinking ? (
-        <div className="flex items-center space-x-2.5 py-2 text-zinc-400 text-xs animate-in fade-in duration-150">
-          <img
-            src="/loading-dots-blue.svg"
-            alt="Thinking..."
-            className="h-5 w-auto object-contain select-none"
-          />
-          <span className="text-zinc-400 font-sans text-xs">Thinking...</span>
-        </div>
+        message.streamStatus === "searching" ? (
+          <div className="my-1.5 w-full max-w-md rounded-xl border border-zinc-800 bg-[#111114] px-3.5 py-2.5 text-xs">
+            <div className="flex items-center gap-2 text-zinc-200 font-medium">
+              <Globe className="w-3.5 h-3.5 text-emerald-400 lot-spin-slow shrink-0" />
+              <span>Searching live web</span>
+              <span className="text-[11px] font-mono text-zinc-500 ml-auto">LIVE</span>
+            </div>
+            <div className="mt-2 h-0.5 w-full overflow-hidden rounded-full bg-zinc-800">
+              <div className="h-full w-1/3 rounded-full bg-emerald-400 lot-search-sweep" />
+            </div>
+            {Array.isArray(message.searchQueries) && message.searchQueries.length > 0 && (
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                {message.searchQueries.slice(0, 2).map((q, qIdx) => (
+                  <span
+                    key={qIdx}
+                    className="inline-block max-w-full truncate rounded-md border border-zinc-800 bg-black px-2 py-0.5 font-mono text-[10px] text-zinc-400"
+                  >
+                    {q}
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+        ) : (
+          <div className="flex items-center space-x-2.5 py-2 text-zinc-300 text-xs">
+            <Brain className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+            <div className="flex items-center gap-1 h-4" aria-hidden="true">
+              <span className="lot-think-bar lot-think-bar-1" />
+              <span className="lot-think-bar lot-think-bar-2" />
+              <span className="lot-think-bar lot-think-bar-3" />
+            </div>
+            <span className="text-zinc-300 font-sans text-xs font-medium">Thinking...</span>
+          </div>
+        )
       ) : (
         /* 3. Fully Structured Real-Time Markdown Stream (Both Live Generation & Final State) */
         <div className="w-full text-zinc-200 text-sm leading-relaxed prose-dark break-words font-sans">
