@@ -648,7 +648,7 @@ export const ChatInput: React.FC<ChatInputProps> = ({
               : "Ask LOT anything"
           }
           rows={1}
-          className="flex-1 bg-transparent border-0 resize-none text-zinc-100 placeholder-zinc-500 focus:outline-none focus:ring-0 text-sm leading-relaxed px-2 py-1 max-h-[160px] custom-scrollbar font-sans"
+          className="flex-1 bg-transparent border-0 resize-none text-zinc-100 placeholder-zinc-500 focus:outline-none focus:ring-0 text-[15px] sm:text-base leading-relaxed px-2 py-1 max-h-[160px] custom-scrollbar font-sans"
         />
 
         {/* Right Action Icons: Microphone (LOT Voice) & Upward Arrow Send/Stop */}

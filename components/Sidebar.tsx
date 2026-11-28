@@ -175,7 +175,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           onSelectConversation(conv.id);
           onClose();
         }}
-        className={`group relative flex items-center justify-between px-3 py-2 rounded-lg text-xs cursor-pointer transition-colors ${
+        className={`group relative flex items-center justify-between px-3 py-2 rounded-lg text-[13.5px] cursor-pointer transition-colors ${
           isActive
             ? "bg-zinc-900 text-white font-medium"
             : "text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900/60"

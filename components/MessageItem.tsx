@@ -254,7 +254,7 @@ export const MessageItem: React.FC<MessageItemProps> = ({
   if (isUser) {
     return (
       <div className="w-full py-2 flex flex-col items-end px-3 sm:px-4 max-w-3xl mx-auto group">
-        <div className="bg-[#242429] text-white px-4 py-2.5 rounded-2xl rounded-tr-sm text-sm font-sans break-words border border-zinc-700/60 max-w-[85%] sm:max-w-[75%] shadow-sm">
+        <div className="bg-[#242429] text-white px-4 py-2.5 rounded-2xl rounded-tr-sm text-[15px] sm:text-base font-sans break-words border border-zinc-700/60 max-w-[85%] sm:max-w-[75%] shadow-sm">
           {message.attachment && (
             <div className="mb-2 flex items-center space-x-2 bg-zinc-900/60 px-2.5 py-1.5 rounded-lg border border-zinc-700 text-xs">
               <ImageIcon className="w-4 h-4 text-blue-400" />
@@ -421,13 +421,13 @@ export const MessageItem: React.FC<MessageItemProps> = ({
         )
       ) : (
         /* 3. Fully Structured Real-Time Markdown Stream (Both Live Generation & Final State) */
-        <div className="w-full text-zinc-200 text-sm leading-relaxed prose-dark break-words font-sans">
+        <div className="w-full text-zinc-200 text-[15px] sm:text-base leading-relaxed prose-dark break-words font-sans">
           <ReactMarkdown
             remarkPlugins={[remarkGfm]}
             components={{
               p({ node, children, ...props }) {
                 return (
-                  <p className="my-2 leading-relaxed text-zinc-200 text-sm" {...props}>
+                  <p className="my-2.5 leading-relaxed text-zinc-200 text-[15px] sm:text-base" {...props}>
                     {children}
                   </p>
                 );
@@ -456,7 +456,7 @@ export const MessageItem: React.FC<MessageItemProps> = ({
               blockquote({ node, children, ...props }) {
                 return (
                   <blockquote
-                    className="my-3 border-l-2 border-zinc-600 pl-4 py-1 text-zinc-300 text-xs sm:text-sm leading-relaxed bg-zinc-900/30 rounded-r-xl"
+                    className="my-3 border-l-2 border-zinc-600 pl-4 py-1 text-zinc-300 text-sm sm:text-[15px] leading-relaxed bg-zinc-900/30 rounded-r-xl"
                     {...props}
                   >
                     {children}
@@ -466,7 +466,7 @@ export const MessageItem: React.FC<MessageItemProps> = ({
               table({ node, children, ...props }) {
                 return (
                   <div className="my-5 w-full overflow-x-auto rounded-xl border border-zinc-800 bg-[#111114]">
-                    <table className="w-full text-left border-collapse text-xs sm:text-sm" {...props}>
+                    <table className="w-full text-left border-collapse text-sm sm:text-[15px]" {...props}>
                       {children}
                     </table>
                   </div>
@@ -495,35 +495,35 @@ export const MessageItem: React.FC<MessageItemProps> = ({
               },
               h1({ node, children, ...props }) {
                 return (
-                  <h1 className="text-lg sm:text-xl font-bold text-white mt-6 mb-3 tracking-tight border-b border-zinc-800 pb-2" {...props}>
+                  <h1 className="text-xl sm:text-2xl font-bold text-white mt-6 mb-3 tracking-tight border-b border-zinc-800 pb-2" {...props}>
                     {children}
                   </h1>
                 );
               },
               h2({ node, children, ...props }) {
                 return (
-                  <h2 className="text-base sm:text-lg font-bold text-white mt-5 mb-2.5 tracking-tight" {...props}>
+                  <h2 className="text-lg sm:text-xl font-bold text-white mt-5 mb-2.5 tracking-tight" {...props}>
                     {children}
                   </h2>
                 );
               },
               h3({ node, children, ...props }) {
                 return (
-                  <h3 className="text-sm sm:text-base font-semibold text-zinc-100 mt-4 mb-2 tracking-tight" {...props}>
+                  <h3 className="text-base sm:text-lg font-semibold text-zinc-100 mt-4 mb-2 tracking-tight" {...props}>
                     {children}
                   </h3>
                 );
               },
               ul({ node, children, ...props }) {
                 return (
-                  <ul className="my-3 space-y-2 list-disc pl-5 text-zinc-300 text-xs sm:text-sm leading-relaxed" {...props}>
+                  <ul className="my-3 space-y-2 list-disc pl-5 text-zinc-300 text-[15px] sm:text-base leading-relaxed" {...props}>
                     {children}
                   </ul>
                 );
               },
               ol({ node, children, ...props }) {
                 return (
-                  <ol className="my-3 space-y-2 list-decimal pl-5 text-zinc-300 text-xs sm:text-sm leading-relaxed" {...props}>
+                  <ol className="my-3 space-y-2 list-decimal pl-5 text-zinc-300 text-[15px] sm:text-base leading-relaxed" {...props}>
                     {children}
                   </ol>
                 );
@@ -743,10 +743,10 @@ export const MessageItem: React.FC<MessageItemProps> = ({
                     key={idx}
                     type="button"
                     onClick={() => onSelectFollowUp?.(question)}
-                    className="group flex items-start gap-2.5 w-full text-left py-1.5 px-0 text-sm text-neutral-400 hover:text-white transition-colors duration-150 focus:outline-none"
+                    className="group flex items-start gap-2.5 w-full text-left py-1.5 px-0 text-[15px] sm:text-base text-neutral-400 hover:text-white transition-colors duration-150 focus:outline-none"
                   >
                     <CornerDownRight
-                      className="w-3.5 h-3.5 text-neutral-500 group-hover:text-white shrink-0 mt-1 transition-colors"
+                      className="w-4 h-4 text-neutral-500 group-hover:text-white shrink-0 mt-1 transition-colors"
                       aria-hidden="true"
                     />
                     <span className="group-hover:underline underline-offset-4">{question}</span>
