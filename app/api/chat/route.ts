@@ -218,11 +218,63 @@ export async function POST(req: Request): Promise<Response> {
       timeStyle: "short",
     });
 
-    // 4. Fast 0ms Live IST Clock Check for India / Andhra Pradesh time queries
-    const isIndiaTimeQuery =
-      /^(what('?s| is)?\s+(the\s+)?)?(current\s+)?(time(\s+now)?|date(\s+today)?|today('?s)?\s+date)(\s+(in|at)\s+(india|ist|andhra\s+pradesh|ap|telangana|hyderabad|vijayawada|visakhapatnam|tirupati))?[\s!?.]*$/i.test(
+    // 4. Fast 0ms Live Clock Check (India IST default + World Timezones)
+    const timeQueryMatch =
+      /^(what('?s| is)?\s+(the\s+)?)?(current\s+)?(time(\s+now)?|date(\s+today)?|today('?s)?\s+date)(\s+(in|at|for)\s+([a-z\s]+?))?(\s+(right\s+now|today|now))?[\s!?.]*$/i.exec(
         query
       );
+    const isIndiaTimeQuery = Boolean(timeQueryMatch);
+
+    const resolveClockAnswer = (): string => {
+      const placeRaw = (timeQueryMatch?.[9] || "").trim().toLowerCase();
+      const tzMap: Array<[RegExp, string, string]> = [
+        [/andhra\s*pradesh|\bap\b|vijayawada|visakhapatnam|tirupati/, "Asia/Kolkata", "Andhra Pradesh (IST, UTC+5:30)"],
+        [/hyderabad|telangana/, "Asia/Kolkata", "Hyderabad / Telangana (IST, UTC+5:30)"],
+        [/delhi|mumbai|bangalore|bengaluru|chennai|kolkata|india|\bist\b|^$/, "Asia/Kolkata", "India (IST, UTC+5:30)"],
+        [/new\s*york|est|edt|eastern|nyc|\bus\b|\busa\b/, "America/New_York", "New York (ET)"],
+        [/san\s*francisco|los\s*angeles|pst|pdt|california|pacific/, "America/Los_Angeles", "San Francisco / Los Angeles (PT)"],
+        [/london|\buk\b|england|britain|\bgmt\b|\bbst\b/, "Europe/London", "London (UK)"],
+        [/dubai|\buae\b|abu\s*dhabi/, "Asia/Dubai", "Dubai (GST, UTC+4)"],
+        [/singapore|\bsgt\b/, "Asia/Singapore", "Singapore (SGT, UTC+8)"],
+        [/tokyo|japan|\bjst\b/, "Asia/Tokyo", "Tokyo (JST, UTC+9)"],
+        [/sydney|australia/, "Australia/Sydney", "Sydney (AET)"],
+        [/utc/, "UTC", "Coordinated Universal Time (UTC)"],
+      ];
+      let timeZone = "Asia/Kolkata";
+      let placeLabel = "India (IST, UTC+5:30)";
+      for (const [rx, tz, label] of tzMap) {
+        if (rx.test(placeRaw)) {
+          timeZone = tz;
+          placeLabel = label;
+          break;
+        }
+      }
+      const now = new Date();
+      const time12 = now
+        .toLocaleTimeString("en-IN", {
+          timeZone,
+          hour: "2-digit",
+          minute: "2-digit",
+          second: "2-digit",
+          hour12: true,
+        })
+        .toUpperCase();
+      const time24 = now.toLocaleTimeString("en-GB", {
+        timeZone,
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+        hour12: false,
+      });
+      const dateStr = now.toLocaleDateString("en-IN", {
+        timeZone,
+        weekday: "long",
+        day: "numeric",
+        month: "long",
+        year: "numeric",
+      });
+      return `The current time in **${placeLabel}** is **${time12}** (${time24}).\n\n- **Date**: ${dateStr}\n- **Time Zone**: ${timeZone}`;
+    };
 
     // Autonomous Conversational Query Rewriter & Parallel Live Web Search Helper
     const forceWebSearch = body.forceWebSearch === true || body.enableGrounding === true;
@@ -269,7 +321,12 @@ export async function POST(req: Request): Promise<Response> {
             }
             liveSources = await verifyAndDeduplicateSources(query, rawCollected, 5);
 
-            if (liveSources.length > 0) {
+            // Skip raw HTML extraction on fast-changing live ticker pages (SSR HTML often holds stale dates while search snippets hold live JS-rendered rates)
+            const isTickerPageQuery =
+              rewritePlan.topic === "live_ticker" ||
+              /\b(gold|silver|price|rate|stock|nifty|sensex|btc|usd|petrol|diesel|weather)\b/i.test(query);
+
+            if (liveSources.length > 0 && !isTickerPageQuery) {
               try {
                 const extracted = await Promise.race([
                   extractDeepPages(
@@ -504,22 +561,7 @@ STRICT CITATION & ACCURACY RULES:
             let accumulatedContent = "";
 
             if (isIndiaTimeQuery) {
-              const nowIst = new Date();
-              const istTime = nowIst.toLocaleTimeString("en-IN", {
-                timeZone: "Asia/Kolkata",
-                hour: "2-digit",
-                minute: "2-digit",
-                second: "2-digit",
-                hour12: true,
-              });
-              const istDate = nowIst.toLocaleDateString("en-IN", {
-                timeZone: "Asia/Kolkata",
-                weekday: "long",
-                day: "numeric",
-                month: "long",
-                year: "numeric",
-              });
-              const timeAnswer = `The current time in **Andhra Pradesh (IST, UTC+5:30)** is **${istTime}**.\n\n- **Date**: ${istDate}\n- **Time Zone**: Indian Standard Time (Asia/Kolkata, UTC+05:30)`;
+              const timeAnswer = resolveClockAnswer();
               const tokens = timeAnswer.match(/\S+\s*/g) || [timeAnswer];
               for (const t of tokens) {
                 accumulatedContent += t;
@@ -747,7 +789,14 @@ STRICT CITATION & ACCURACY RULES:
       await resolveSearchAndContext();
 
     let modelResponse: ModelResponse;
-    if (isSimpleGreeting && (intentClassification.intent === "CHAT" || !mode || mode === "chat")) {
+    if (isIndiaTimeQuery) {
+      modelResponse = {
+        content: resolveClockAnswer(),
+        modelUsed: "LOT Server Clock",
+        provider: "sovereign",
+        fallbackOccurred: false,
+      };
+    } else if (isSimpleGreeting && (intentClassification.intent === "CHAT" || !mode || mode === "chat")) {
       modelResponse = {
         content: "Hello! I am LOT, your autonomous AI and agentic coding OS. How can I help you today? You can ask me to write code, design circuits, inspect research papers, or automate workflows.",
         modelUsed: "nvidia/nemotron-3-ultra-550b-a55b",

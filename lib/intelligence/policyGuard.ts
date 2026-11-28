@@ -162,15 +162,31 @@ export function preRerankSources<
   const seenUrls = new Set<string>();
   const uniqueSafe: T[] = [];
 
+  const isFreshQuery = /\b(today|now|live|latest|current|rate|price|2026)\b/i.test(query);
+  const nonSocialCount = sources.filter(
+    (s) =>
+      isSafePublicUrl(s.url) &&
+      !/^https?:\/\/(?:www\.|m\.)?(google\.com\/goto|facebook\.com|instagram\.com|tiktok\.com)/i.test(
+        canonicalizeUrl(s.url)
+      )
+  ).length;
+
   for (const src of sources) {
     if (!isSafePublicUrl(src.url)) continue;
     const canon = canonicalizeUrl(src.url);
     if (seenUrls.has(canon)) continue;
+    // Drop Google redirect wrappers and social reels on fresh search when authoritative publishers exist
+    if (
+      nonSocialCount > 0 &&
+      (/^https?:\/\/(?:www\.)?google\.com\/goto\?/i.test(canon) ||
+        (isFreshQuery && /^https?:\/\/(?:www\.|m\.)?(facebook\.com|instagram\.com|tiktok\.com)\//i.test(canon)))
+    ) {
+      continue;
+    }
     seenUrls.add(canon);
     uniqueSafe.push({ ...src, url: canon });
   }
 
-  const isFreshQuery = /\b(today|now|live|latest|current|rate|price|2026)\b/i.test(query);
   const isIndiaQuery = /\b(india|inr|andhra|hyderabad|vijayawada|gold|silver|rbi|upi|gst|petrol|diesel)\b/i.test(query);
   const nowMs = Date.now();
 
@@ -178,12 +194,21 @@ export function preRerankSources<
   const scored = uniqueSafe
     .map((src, idx) => {
       const rawText = `${src.title || ""} ${src.snippet || ""}`;
+      const urlLower = src.url.toLowerCase();
       const docTokens = new Set(tokenizeIndicAware(rawText));
       let hits = 0;
       for (const qt of qTokens) {
         if (docTokens.has(qt)) hits += 1;
       }
       let score = qTokens.length > 0 ? hits / qTokens.length : 0;
+
+      // Demote social reels / video snippets and reward authoritative financial/news sources on fresh lookups
+      if (isFreshQuery && /facebook\.com\/.*\/videos|instagram\.com\/reel|tiktok\.com|youtube\.com\/shorts/i.test(urlLower)) {
+        score -= 0.75;
+      }
+      if (isFreshQuery && /(economictimes\.indiatimes\.com|timesofindia\.indiatimes\.com|groww\.in|goodreturns\.in|kotakneo\.com|livemint\.com|ibjarates\.com|moneycontrol\.com|reuters\.com|bbc\.com)/i.test(urlLower)) {
+        score += 0.35;
+      }
 
       if (isFreshQuery && src.publishedDate) {
         const parsedMs = Date.parse(src.publishedDate);
@@ -198,8 +223,8 @@ export function preRerankSources<
         if (/(\u20b9|rs\.?\s*\d|inr|india|andhra|hyderabad|vijayawada|per\s*10\s*g|24k|22k)/i.test(rawText)) {
           score += 0.25;
         }
-        if (/\b(us\s+gold|washington|california|texas|los\s+angeles)\b/i.test(rawText) && !/\bindia\b/i.test(rawText)) {
-          score -= 0.35;
+        if (/\b(us\s+gold|washington|california|texas|los\s+angeles|vietnam)\b/i.test(rawText) && !/\bindia\b/i.test(rawText)) {
+          score -= 0.45;
         }
       }
 

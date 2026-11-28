@@ -63,17 +63,29 @@ export async function rewriteSearchQuery(params: {
     return { needsSearch: false, queries: [], topic: 'general' };
   }
 
-  // FAST PATH 2: Turn-1 clean query (no pronouns to resolve) -> 0ms localized search
-  if (!hasHistory && looksLikeLiveQuery && lastMessage.length <= 90) {
+  // FAST PATH 2: Standalone live/ticker query (Turn-1 OR multi-turn with no ambiguous pronouns) -> 0ms localized search
+  if (!looksLikeFollowUp && looksLikeLiveQuery && lastMessage.length <= 120) {
     const isTicker = /\b(price|rate|weather|score|stock|gold|silver|petrol|diesel|btc|usd|inr|nifty|sensex)\b/i.test(
       lastMessage
     );
+    const nowIstParts = new Intl.DateTimeFormat('en-IN', {
+      timeZone: 'Asia/Kolkata',
+      hour: 'numeric',
+      hour12: false,
+      month: 'long',
+      year: 'numeric',
+    }).formatToParts(new Date());
+    const istHour = Number(nowIstParts.find((p) => p.type === 'hour')?.value || 12);
+    const monthYear = `${nowIstParts.find((p) => p.type === 'month')?.value || ''} ${nowIstParts.find((p) => p.type === 'year')?.value || ''}`.trim();
     const todayDate = new Date().toLocaleDateString('en-IN', {
       timeZone: 'Asia/Kolkata',
       day: 'numeric',
       month: 'long',
       year: 'numeric',
     });
+    // Before 9:30 AM IST, bullion & Indian market portals still display the latest closing day rate rather than today's exact calendar date
+    const freshnessHint = istHour < 9 ? `${monthYear} latest today` : todayDate;
+
     let queries = [lastMessage];
     const isIndiaSpecific =
       /\b(india|indian|inr|rupee|nifty|sensex|hyderabad|andhra|telangana|bangalore|bengaluru|chennai|mumbai|delhi|kolkata|gold|silver|petrol|diesel)\b/i.test(
@@ -81,13 +93,13 @@ export async function rewriteSearchQuery(params: {
       );
     if (/\b(gold|silver)\b/i.test(lastMessage) && /\b(rate|price|today|cost)\b/i.test(lastMessage)) {
       queries = [
-        `${lastMessage} India 24K 22K 18K per 10 grams INR ${todayDate}`,
-        `today gold rate Hyderabad Vijayawada Andhra Pradesh 22K 24K ${todayDate}`,
+        `gold rate today India 24K 22K 18K per 10 grams INR ${freshnessHint}`,
+        `gold price today Hyderabad Vijayawada India 24K 22K ${freshnessHint}`,
       ];
     } else if (isTicker && isIndiaSpecific) {
-      queries = [`${lastMessage} India ${todayDate}`];
+      queries = [`${lastMessage} India ${freshnessHint}`];
     } else if (isTicker) {
-      queries = [`${lastMessage} ${todayDate}`];
+      queries = [`${lastMessage} ${freshnessHint}`];
     }
     return {
       needsSearch: true,
