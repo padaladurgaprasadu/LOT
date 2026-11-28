@@ -77,6 +77,7 @@ export function LotAgentIDE({
   const filePaths = Object.keys(files || {});
   const [activeFile, setActiveFile] = useState<string>(filePaths[0] || 'index.html');
   const [viewMode, setViewMode] = useState<'preview' | 'code' | 'diff'>('preview');
+  const [previewTarget, setPreviewTarget] = useState<'web' | 'android'>('web');
   const [consoleLogs, setConsoleLogs] = useState<string[]>([]);
   const [runtimeError, setRuntimeError] = useState<string | null>(null);
   const [autoHealEnabled, setAutoHealEnabled] = useState<boolean>(true);
@@ -352,7 +353,7 @@ export function LotAgentIDE({
             }`}
             title="Auto-detect runtime exceptions and synthesize surgical fix patches"
           >
-            <span className={`h-2 w-2 rounded-full ${autoHealEnabled ? 'bg-emerald-400 animate-pulse' : 'bg-neutral-600'}`} />
+            <span className={`h-2 w-2 rounded-full ${autoHealEnabled ? 'bg-emerald-400' : 'bg-neutral-600'}`} />
             <span>Auto-Heal {autoHealEnabled ? 'ON' : 'OFF'}</span>
           </button>
 
@@ -476,12 +477,47 @@ export function LotAgentIDE({
               </p>
             </div>
           ) : viewMode === 'preview' && sandboxHtml ? (
-            <iframe
-              title="LOT 0ms Sandbox"
-              srcDoc={sandboxHtml}
-              sandbox="allow-scripts allow-forms allow-modals"
-              className="flex-1 w-full bg-white border-0"
-            />
+            <div className="flex-1 flex flex-col min-h-0 bg-neutral-950">
+              <div className="flex items-center justify-between px-3 py-1.5 border-b border-neutral-800 bg-neutral-900 text-[11px] font-mono text-neutral-400 shrink-0">
+                <span>Sandboxed Runtime Viewport</span>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setPreviewTarget('web')}
+                    className={`px-2 py-0.5 rounded border ${
+                      previewTarget === 'web'
+                        ? 'bg-neutral-800 text-white border-neutral-700'
+                        : 'border-transparent text-neutral-400 hover:text-white'
+                    }`}
+                  >
+                    Web
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPreviewTarget('android')}
+                    className={`px-2 py-0.5 rounded border ${
+                      previewTarget === 'android'
+                        ? 'bg-neutral-800 text-white border-neutral-700'
+                        : 'border-transparent text-neutral-400 hover:text-white'
+                    }`}
+                  >
+                    Android
+                  </button>
+                </div>
+              </div>
+              <div className={`flex-1 min-h-0 flex ${previewTarget === 'android' ? 'items-center justify-center p-4 bg-black' : ''}`}>
+                <iframe
+                  title="LOT 0ms Sandbox"
+                  srcDoc={sandboxHtml}
+                  sandbox="allow-scripts allow-forms allow-modals"
+                  className={
+                    previewTarget === 'android'
+                      ? 'w-[360px] max-w-full h-[640px] max-h-full rounded-[24px] border border-neutral-700 bg-white'
+                      : 'flex-1 w-full h-full bg-white border-0'
+                  }
+                />
+              </div>
+            </div>
           ) : viewMode === 'diff' ? (
             <div className="flex-1 flex flex-col overflow-hidden bg-neutral-950 font-mono text-xs">
               {/* Diff Header with Accept All and Reject All Controls */}

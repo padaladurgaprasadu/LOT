@@ -266,8 +266,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
       {/* Main Professional Sidebar Shell */}
       <aside
+        aria-hidden={!isOpen}
         className={`fixed top-0 bottom-0 left-0 z-50 w-64 bg-[#09090b] border-r border-zinc-900 flex flex-col transition-transform duration-200 ease-in-out select-none ${
-          isOpen ? "translate-x-0" : "-translate-x-full"
+          isOpen ? "translate-x-0 visible" : "-translate-x-full invisible pointer-events-none"
         }`}
       >
         {/* Top Header with Undisturbed Logo & Toggle Switch */}
@@ -287,7 +288,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             type="button"
             onClick={onClose}
             className="p-1 text-zinc-400 hover:text-white rounded hover:bg-zinc-850 transition-colors"
-            title="Toggle Sidebar"
+            title="Close Drawer"
           >
             <PanelLeftClose className="w-4 h-4 text-zinc-400 hover:text-white" />
           </button>

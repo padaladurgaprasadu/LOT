@@ -150,13 +150,13 @@ export const MessageItem: React.FC<MessageItemProps> = ({
   onShareMessage,
   onSelectFollowUp,
 }) => {
-  if (!message || typeof message !== "object") return null;
-
   const [copied, setCopied] = useState(false);
   const [liked, setLiked] = useState<boolean | null>(null);
   const [codeOutputs, setCodeOutputs] = useState<Record<string, { output: string; isError: boolean }>>({});
   const [securityAudits, setSecurityAudits] = useState<Record<string, SecurityVulnerability[]>>({});
   const [runningCodeId, setRunningCodeId] = useState<string | null>(null);
+
+  if (!message || typeof message !== "object") return null;
 
   const isUser = message.role === "user";
 

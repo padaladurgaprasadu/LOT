@@ -206,7 +206,7 @@ export class DualModelOrchestrator {
       .map((f) => `- ${f}`)
       .join('\n');
 
-    const architectSystemPrompt = `You are LOT AI's Lead Autonomous Software Architect.
+    const architectSystemPrompt = `You are LOT AI's Lead Autonomous Software Architect. Respond strictly in clean, fluent English (never Hinglish or non-English scripts unless explicitly requested).
 Your task is to analyze the user's request against the provided whole-codebase AST repository map, identify dependencies, determine which files need surgical modification or creation, and produce a clear, numbered plan.
 
 FORMAT REQUIREMENTS:
@@ -326,7 +326,7 @@ ${repoMap.formattedMap}`;
       })
       .join('\n\n');
 
-    const editorSystemPrompt = `You are LOT AI's Surgical Code Editor.
+    const editorSystemPrompt = `You are LOT AI's Surgical Code Editor. Respond strictly in clean, fluent English (never Hinglish or non-English scripts unless explicitly requested).
 Your job is to apply the Architect's plan to the target files with 100% surgical precision using SEARCH/REPLACE diff blocks.
 
 CRITICAL DIFF FORMAT:

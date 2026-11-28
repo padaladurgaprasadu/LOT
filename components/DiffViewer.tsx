@@ -10,7 +10,9 @@ import {
   ShieldCheck,
   GitMerge,
   Sparkles,
+  AlertTriangle,
 } from "lucide-react";
+import type { DiffVerificationSummary } from "@/lib/agent/selfHealingLoop";
 
 export interface DiffViewerProps {
   filePath?: string;
@@ -23,6 +25,8 @@ export interface DiffViewerProps {
   onApply?: (filePath: string, newContent: string) => void;
   /** When the agent already applied this change (auto-apply mode), show it as applied. */
   preApplied?: boolean;
+  verification?: DiffVerificationSummary;
+  blockUnverified?: boolean;
 }
 
 interface DiffLine {
@@ -44,6 +48,15 @@ export function parseDiff(rawDiff: string): { filePath: string; lines: DiffLine[
     const fileMatch = /^(?:---|\+\+\+|diff --git a\/|File:\s*)([^\s\n]+)/.exec(line);
     if (fileMatch && !detectedPath.includes("/")) {
       detectedPath = fileMatch[1].replace(/^[ab]\//, "");
+    }
+
+    if (
+      line.startsWith("diff --git ") ||
+      line.startsWith("index ") ||
+      line.startsWith("--- ") ||
+      line.startsWith("+++ ")
+    ) {
+      continue;
     }
 
     if (line.startsWith("@@")) {
@@ -88,6 +101,8 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
   onApplyToSandbox,
   onApply,
   preApplied = false,
+  verification,
+  blockUnverified = false,
 }) => {
   // If candidateA or candidateB or synthesized is provided, render the 3-Way Swarm Studio
   const isThreeWayMode = Boolean(candidateA || candidateB || synthesized);
@@ -98,6 +113,10 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
   );
   const [copied, setCopied] = useState(false);
   const [applied, setApplied] = useState(preApplied);
+
+  const verificationStatus = verification?.status ?? (blockUnverified ? "unverified" : "passed");
+  const isApplyBlocked = Boolean(blockUnverified && verificationStatus !== "passed");
+  const isFailedBlocked = Boolean(blockUnverified && verificationStatus === "failed");
 
   if (isThreeWayMode) {
     return (
@@ -133,7 +152,9 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
               Unified Output
             </button>
             <button
+              disabled={isApplyBlocked}
               onClick={() => {
+                if (isApplyBlocked) return;
                 if (onApplyToSandbox) {
                   onApplyToSandbox(editableSynthesized);
                 } else if (onApply) {
@@ -141,15 +162,27 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
                 }
                 setApplied(true);
               }}
-              className="flex items-center gap-1.5 px-3 py-1 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium rounded-md shadow transition-colors active:scale-95"
+              className={`flex items-center gap-1.5 px-3 py-1 text-white text-xs font-medium rounded-md transition-colors ${
+                isApplyBlocked
+                  ? "bg-zinc-800 text-zinc-500 cursor-not-allowed"
+                  : "bg-indigo-600 hover:bg-indigo-500 active:scale-95"
+              }`}
             >
               <CheckCircle2 className="w-3.5 h-3.5" />
-              <span>{applied ? "Applied" : "1-Click Apply to Sandbox"}</span>
+              <span>
+                {isApplyBlocked
+                  ? verificationStatus === "running"
+                    ? "Verifying..."
+                    : "Verification Required"
+                  : applied
+                  ? "Applied"
+                  : "1-Click Apply to Sandbox"}
+              </span>
             </button>
           </div>
         </div>
 
-        {/* DeepSeek-R1 Reasoning Critique Banner */}
+        {/* LOT Reasoning Critique Banner */}
         <div className="px-4 py-2 bg-indigo-950/30 border-b border-indigo-900/50 text-xs text-indigo-200 flex items-start gap-2 shrink-0">
           <Sparkles className="w-4 h-4 text-indigo-400 shrink-0 mt-0.5" />
           <div className="line-clamp-2">
@@ -160,22 +193,22 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
         {/* Main 3-Way Grid */}
         {activeTab === "three-way" ? (
           <div className="flex-1 grid grid-cols-1 md:grid-cols-3 divide-y md:divide-y-0 md:divide-x divide-zinc-800 overflow-hidden min-h-0">
-            {/* Candidate A: NVIDIA NIM */}
+            {/* Candidate A: LOT-1 Pro */}
             <div className="flex flex-col h-full overflow-hidden">
               <div className="px-3 py-1.5 bg-zinc-900/70 border-b border-zinc-800 text-[11px] font-mono text-emerald-400 flex items-center justify-between">
-                <span>Primary: NVIDIA NIM</span>
-                <span className="text-[10px] text-zinc-500">Llama-3.3-70B</span>
+                <span>Primary: LOT-1 Pro</span>
+                <span className="text-[10px] text-zinc-500">Tier-1 Verified</span>
               </div>
               <pre className="flex-1 p-3 overflow-auto text-[11px] font-mono text-zinc-300 custom-scrollbar select-text">
                 <code>{candidateA || "// Candidate Diff A"}</code>
               </pre>
             </div>
 
-            {/* Candidate B: Groq */}
+            {/* Candidate B: LOT-1 Flash */}
             <div className="flex flex-col h-full overflow-hidden">
               <div className="px-3 py-1.5 bg-zinc-900/70 border-b border-zinc-800 text-[11px] font-mono text-amber-400 flex items-center justify-between">
-                <span>Speculative: Groq</span>
-                <span className="text-[10px] text-zinc-500">Qwen-2.5-Coder</span>
+                <span>Fast Candidate: LOT-1 Flash</span>
+                <span className="text-[10px] text-zinc-500">LOT-1 Code</span>
               </div>
               <pre className="flex-1 p-3 overflow-auto text-[11px] font-mono text-zinc-300 custom-scrollbar select-text">
                 <code>{candidateB || "// Candidate Diff B"}</code>
@@ -218,6 +251,7 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
   };
 
   const handleAccept = () => {
+    if (isApplyBlocked) return;
     setApplied(true);
     if (onApply) {
       const reconstructed = parsed.lines
@@ -229,14 +263,24 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
   };
 
   return (
-    <div className="my-4 rounded-2xl overflow-hidden border border-zinc-800 bg-[#0c0c0f] shadow-2xl font-mono text-xs">
+    <div className="my-4 rounded-2xl overflow-hidden border border-zinc-800 bg-[#0c0c0f] font-mono text-xs">
       <div className="flex items-center justify-between px-4 py-2.5 bg-[#121216] border-b border-zinc-800 text-zinc-300">
         <div className="flex items-center space-x-2 min-w-0">
           <FileDiff className="w-4 h-4 text-blue-400 shrink-0" />
           <span className="font-semibold text-zinc-100 truncate">{targetFile}</span>
           <span className="text-[10px] px-2 py-0.5 rounded-full bg-blue-500/10 text-blue-400 border border-blue-500/20 font-medium">
-            Cursor Diff
+            LOT Diff
           </span>
+          {blockUnverified && verificationStatus === "running" && (
+            <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-950/60 text-amber-300 border border-amber-800/60">
+              Verifying...
+            </span>
+          )}
+          {blockUnverified && verificationStatus === "failed" && (
+            <span className="text-[10px] px-2 py-0.5 rounded-full bg-rose-950/60 text-rose-300 border border-rose-800/60">
+              Verification Failed
+            </span>
+          )}
         </div>
 
         <div className="flex items-center space-x-2 shrink-0">
@@ -251,20 +295,41 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
 
           <button
             onClick={handleAccept}
-            disabled={applied}
+            disabled={applied || isApplyBlocked}
             className={
-              applied
+              isApplyBlocked
+                ? "flex items-center space-x-1 px-3 py-1 rounded-lg transition-all font-medium bg-zinc-800 text-zinc-500 border border-zinc-700 cursor-not-allowed"
+                : applied
                 ? "flex items-center space-x-1 px-3 py-1 rounded-lg transition-all font-medium bg-emerald-500/20 text-emerald-300 border border-emerald-500/30"
-                : "flex items-center space-x-1 px-3 py-1 rounded-lg transition-all font-medium bg-emerald-600 hover:bg-emerald-500 text-white shadow-lg shadow-emerald-900/30 active:scale-95"
+                : "flex items-center space-x-1 px-3 py-1 rounded-lg transition-all font-medium bg-emerald-600 hover:bg-emerald-500 text-white active:scale-95"
             }
-            title="Accept & apply changes"
+            title={isApplyBlocked ? "Verification must pass before applying" : "Accept & apply changes"}
           >
             {applied ? <CheckCheck className="w-3.5 h-3.5 text-emerald-400" /> : <Check className="w-3.5 h-3.5" />}
-            <span className="text-[11px]">{applied ? "Applied" : "Accept"}</span>
+            <span className="text-[11px]">
+              {isApplyBlocked
+                ? verificationStatus === "running"
+                  ? "Verifying"
+                  : "Accept (Blocked)"
+                : applied
+                ? "Applied"
+                : "Accept"}
+            </span>
           </button>
         </div>
       </div>
 
+      {isFailedBlocked ? (
+        <div className="p-4 bg-rose-950/20 text-rose-200 flex items-start gap-2.5">
+          <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+          <div className="space-y-1">
+            <div className="font-semibold">Unverified diff preview blocked</div>
+            <div className="text-[11px] text-rose-300">
+              {verification?.errors?.length ? verification.errors.join("; ") : "Checks failed; repair required before applying."}
+            </div>
+          </div>
+        </div>
+      ) : (
       <div className="overflow-x-auto max-h-96 divide-y divide-zinc-900/50">
         {parsed.lines.map((line, idx) => {
           if (line.type === "hdr") {
@@ -308,6 +373,7 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
           );
         })}
       </div>
+      )}
     </div>
   );
 };

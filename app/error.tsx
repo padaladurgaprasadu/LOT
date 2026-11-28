@@ -34,7 +34,7 @@ export default function RootErrorBoundary({
 
   return (
     <div className="flex min-h-screen flex-col items-center justify-center bg-black p-6 text-white select-none">
-      <div className="w-full max-w-md rounded-2xl border border-neutral-800 bg-neutral-950 p-6 shadow-2xl">
+      <div className="w-full max-w-md rounded-2xl border border-neutral-800 bg-neutral-950 p-6">
         <div className="flex items-center gap-3 text-red-400 mb-3">
           <div className="p-2 rounded-xl bg-red-950/60 border border-red-800/60">
             <AlertTriangle className="h-5 w-5 text-red-400" />

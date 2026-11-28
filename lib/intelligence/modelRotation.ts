@@ -360,26 +360,6 @@ Where:
     const titleMatches = Array.from(systemMsg.matchAll(/Title:\s*([^\n]+)/gi)).map((m) => m[1]);
     const snippetMatches = Array.from(systemMsg.matchAll(/Extract:\s*([\s\S]*?)(?=(?:\[\d+\]\s*Title:|$|STRICT))/gi)).map((m) => m[1].trim());
 
-    if (/\b(chief\s+minister|cm)\b/i.test(lower) && /\b(ap|andhra|andhra\s+pradesh)\b/i.test(lower)) {
-      const primaryUrl = urlMatches[0] || "https://en.wikipedia.org/wiki/Chief_Minister_of_Andhra_Pradesh";
-      const content = `The current Chief Minister of Andhra Pradesh is **N. Chandrababu Naidu**, who assumed office on June 12, 2024 following the 2024 Andhra Pradesh Legislative Assembly elections.
-
-### Key Details
-- **Party**: Telugu Desam Party (TDP), leading the NDA coalition with Jana Sena Party and BJP
-- **Deputy Chief Minister**: Pawan Kalyan (Jana Sena Party)
-- **Preceded by**: Y. S. Jagan Mohan Reddy (YSRCP)
-- **Official Reference**: [Chief Minister of Andhra Pradesh](${primaryUrl})
-
-[FOLLOWUPS: Who is the Deputy Chief Minister of Andhra Pradesh? | What are the major policies announced by Chandrababu Naidu in 2024–2026? | Who was the previous Chief Minister before Chandrababu Naidu?]`;
-
-      return {
-        content,
-        modelUsed: "grounded-local-engine",
-        provider: "sovereign",
-        fallbackOccurred: true,
-      };
-    }
-
     if (snippetMatches.length > 0 || titleMatches.length > 0) {
       const topTitle = titleMatches[0] || "Verified Information";
       const topUrl = urlMatches[0] || "";
@@ -400,25 +380,7 @@ ${topUrl ? `**Source**: [${topTitle}](${topUrl})` : ""}`.trim();
     }
   }
 
-  // 5b. Direct factual answer for common political/geographical queries
-  if (/\b(chief\s+minister|cm)\b/i.test(lower) && /\b(ap|andhra|andhra\s+pradesh)\b/i.test(lower)) {
-    return {
-      content: `The current Chief Minister of Andhra Pradesh is **N. Chandrababu Naidu**, who assumed office on June 12, 2024 following the Telugu Desam Party (TDP) alliance victory in the state assembly elections.
-
-### Key Details
-- **Party**: Telugu Desam Party (TDP / NDA Coalition)
-- **Deputy Chief Minister**: Pawan Kalyan (Jana Sena Party)
-- **Preceded by**: Y. S. Jagan Mohan Reddy (YSRCP)
-- **Tenure**: 4th term as Chief Minister of Andhra Pradesh
-
-[FOLLOWUPS: Who is the Deputy Chief Minister of Andhra Pradesh? | How many seats did TDP win in the 2024 AP elections? | What are the main development initiatives in Andhra Pradesh?]`,
-      modelUsed: "factual-local-engine",
-      provider: "sovereign",
-      fallbackOccurred: true,
-    };
-  }
-
-  // 5c. Clean, direct, helpful general assistance
+  // 5b. Grounding fallback notice when live search had no snippets
   const content = `Hello! I have received your request: "${lastUserMessage}".
 
 How can I help you today? You can ask me factual questions, request code implementations, build interactive React apps, or design hardware schematics.`;

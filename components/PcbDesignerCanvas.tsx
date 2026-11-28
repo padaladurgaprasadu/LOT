@@ -72,7 +72,7 @@ export const PcbDesignerCanvas: React.FC = () => {
         />
 
         {/* Interactive Simulated PCB Board Plate */}
-        <div className="relative z-10 w-80 h-56 rounded-lg border-2 border-emerald-500/80 bg-[#08281d] shadow-[0_0_30px_rgba(16,185,129,0.2)] p-4 flex flex-col justify-between">
+        <div className="relative z-10 w-80 h-56 rounded-lg border-2 border-emerald-500/80 bg-[#08281d] p-4 flex flex-col justify-between">
           <div className="flex items-center justify-between text-[11px] text-emerald-400">
             <span className="font-bold flex items-center gap-1">
               <Layers className="w-3.5 h-3.5" /> LOT-OS ESP32-S3 V1

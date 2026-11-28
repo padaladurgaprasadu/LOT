@@ -118,7 +118,7 @@ export const ChatInput: React.FC<ChatInputProps> = ({
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, []);
 
-  // Continuous, uninterrupted Voice Input (Web Speech + Whisper fallback)
+  // Continuous, uninterrupted Voice Input (Web Speech + LOT Voice fallback)
   const toggleSpeechRecognition = async () => {
     if (isListeningRef.current) {
       // STOP LISTENING
@@ -210,11 +210,11 @@ export const ChatInput: React.FC<ChatInputProps> = ({
         recognition.start();
         return;
       } catch (err) {
-        console.warn("Native speech init failed, falling back to MediaRecorder Whisper:", err);
+        console.warn("Native speech init failed, falling back to MediaRecorder LOT Voice:", err);
       }
     }
 
-    // 2. Whisper Fallback via MediaRecorder (Cross-platform webm / mp4 support)
+    // 2. LOT Voice Fallback via MediaRecorder (Cross-platform webm / mp4 support)
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
@@ -245,7 +245,7 @@ export const ChatInput: React.FC<ChatInputProps> = ({
           const formData = new FormData();
           formData.append("audio", audioBlob, `recording.${ext}`);
           try {
-            const res = await fetch("/api/whisper", {
+            const res = await fetch("/api/voice", {
               method: "POST",
               body: formData,
             });
@@ -256,7 +256,7 @@ export const ChatInput: React.FC<ChatInputProps> = ({
               }
             }
           } catch (e) {
-            console.error("Whisper fallback transcription failed:", e);
+            console.error("LOT Voice fallback transcription failed:", e);
           } finally {
             setIsTranscribing(false);
           }
@@ -302,20 +302,20 @@ export const ChatInput: React.FC<ChatInputProps> = ({
 
     const reader = new FileReader();
 
-    // 1. Audio Files -> Transcribe via Whisper
+    // 1. Audio Files -> Transcribe via LOT Voice
     if (file.type.startsWith("audio/") || /\.(mp3|wav|m4a|ogg|webm)$/i.test(file.name)) {
       setIsTranscribing(true);
       const formData = new FormData();
       formData.append("audio", file, file.name);
 
       try {
-        const res = await fetch("/api/whisper", {
+        const res = await fetch("/api/voice", {
           method: "POST",
           body: formData,
         });
         if (res.ok) {
           const data = await res.json();
-          setInput((prev) => `${prev}\n\n[Transcribed from ${file.name} via Whisper]:\n"${data.text}"\n`);
+          setInput((prev) => `${prev}\n\n[Transcribed from ${file.name} via LOT Voice]:\n"${data.text}"\n`);
         }
       } catch (err) {
         console.error("Audio transcription failed:", err);
@@ -425,7 +425,7 @@ export const ChatInput: React.FC<ChatInputProps> = ({
           <div className="w-full flex items-center gap-2 px-2.5 py-1 bg-zinc-900 border border-zinc-700 rounded-xl mb-1.5">
             <span className="w-2 h-2 rounded-full bg-amber-400 shrink-0" />
             <span className="text-xs font-medium text-zinc-200">
-              Whisper is transcribing your audio...
+              LOT Voice is transcribing your audio...
             </span>
           </div>
         )}
@@ -459,7 +459,7 @@ export const ChatInput: React.FC<ChatInputProps> = ({
                   </label>
                   <label className="flex items-center space-x-2.5 px-3.5 py-2 text-xs text-zinc-300 hover:text-white hover:bg-[#1c1c21] cursor-pointer transition-colors">
                     <Music className="w-3.5 h-3.5 text-zinc-300" />
-                    <span>Whisper Audio Transcribe</span>
+                    <span>LOT Voice Transcribe</span>
                     <input
                       type="file"
                       onChange={handleFileUpload}
@@ -591,7 +591,7 @@ export const ChatInput: React.FC<ChatInputProps> = ({
                     if (onOpenBrowserAgent) {
                       onOpenBrowserAgent();
                     } else {
-                      setInput("Navigate and execute browser-use task on: ");
+                      setInput("Navigate and execute live browser task on: ");
                       textareaRef.current?.focus();
                     }
                     setPlusMenuOpen(false);
@@ -599,7 +599,7 @@ export const ChatInput: React.FC<ChatInputProps> = ({
                   className="w-full flex items-center space-x-2.5 px-3.5 py-2 text-xs text-zinc-300 hover:text-white hover:bg-[#1c1c21] text-left transition-colors"
                 >
                   <Globe className="w-3.5 h-3.5 text-blue-400" />
-                  <span>Browser Agent (browser-use)</span>
+                  <span>LOT Browser Agent</span>
                 </button>
 
                 {onOpenScheduleTasks && (
@@ -647,7 +647,7 @@ export const ChatInput: React.FC<ChatInputProps> = ({
           }}
           placeholder={
             isTranscribing
-              ? "Whisper is transcribing audio..."
+              ? "LOT Voice is transcribing audio..."
               : isListening
               ? "Listening continuously... speak freely"
               : "Ask LOT anything..."
@@ -656,7 +656,7 @@ export const ChatInput: React.FC<ChatInputProps> = ({
           className="flex-1 bg-transparent border-0 resize-none text-zinc-100 placeholder-zinc-500 focus:outline-none focus:ring-0 text-sm leading-relaxed px-2 py-1 max-h-[160px] custom-scrollbar font-sans"
         />
 
-        {/* Right Action Icons: Web, Deep Research, Microphone (Whisper) & Send/Stop */}
+        {/* Right Action Icons: Web, Deep Research, Microphone (LOT Voice) & Send/Stop */}
         <div className="flex items-center space-x-1 mb-0.5 shrink-0 ml-1">
           {/* Live Web Search Toggle */}
           <button

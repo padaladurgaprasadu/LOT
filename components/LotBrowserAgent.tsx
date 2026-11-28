@@ -177,7 +177,7 @@ export function LotBrowserAgent({
   };
 
   return (
-    <div className="w-full max-w-4xl mx-auto rounded-2xl border border-neutral-800 bg-neutral-950 overflow-hidden text-neutral-100 my-4 shadow-2xl animate-in fade-in duration-200">
+    <div className="w-full max-w-4xl mx-auto rounded-2xl border border-neutral-800 bg-neutral-950 overflow-hidden text-neutral-100 my-4 animate-in fade-in duration-200">
       {/* Top Browser Address Bar & Navigation Controls */}
       <div className="flex items-center justify-between gap-2 px-3 py-2 bg-black border-b border-neutral-800">
         <div className="flex items-center gap-2">
@@ -240,7 +240,7 @@ export function LotBrowserAgent({
 
         <div className="flex items-center gap-2">
           {isRunning && (
-            <span className="text-xs text-emerald-400 animate-pulse font-medium flex items-center gap-1">
+            <span className="text-xs text-emerald-400 font-medium flex items-center gap-1">
               <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
               Browsing Live...
             </span>
@@ -304,7 +304,7 @@ export function LotBrowserAgent({
             />
           ) : (
             <div className="flex flex-col items-center justify-center p-6 text-center text-neutral-500">
-              <Globe className="w-10 h-10 text-neutral-700 mb-2 animate-pulse" />
+              <Globe className="w-10 h-10 text-neutral-700 mb-2" />
               <p className="text-xs">
                 {isRunning
                   ? "Opening Playwright Chromium CDP session..."

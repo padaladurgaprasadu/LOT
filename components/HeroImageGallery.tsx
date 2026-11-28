@@ -191,7 +191,7 @@ export function HeroImageGallery({ entity }: { entity: string | null }) {
           <img
             src={selectedImage}
             alt="Full view"
-            className="max-h-[90vh] max-w-[90vw] rounded-xl object-contain shadow-2xl border border-white/10"
+            className="max-h-[90vh] max-w-[90vw] rounded-xl object-contain border border-white/10"
           />
         </div>
       )}

@@ -28,7 +28,7 @@ export const LOT_MODES: Record<LotAgentMode, AgentModeConfig> = {
     name: "Build Mode",
     description: "The agent reads the workspace, writes real diffs, and shows each change for one-click approval before it lands.",
     allowFileWrite: true,
-    allowCommandExecution: false,
+    allowCommandExecution: true,
     enforceSecurityReview: true,
   },
   audit: {
@@ -44,7 +44,7 @@ export const LOT_MODES: Record<LotAgentMode, AgentModeConfig> = {
     name: "Auto-Apply Mode",
     description: "The agent applies its own changes to the workspace as it goes; you review the finished result.",
     allowFileWrite: true,
-    allowCommandExecution: false,
+    allowCommandExecution: true,
     enforceSecurityReview: true,
   },
 };

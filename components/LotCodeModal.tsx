@@ -21,6 +21,7 @@ import {
   Cpu,
 } from "lucide-react";
 import { LotAgentMode, LOT_MODES } from "@/lib/agent/modes";
+import type { DiffVerificationSummary } from "@/lib/agent/selfHealingLoop";
 import { DiffViewer } from "./DiffViewer";
 
 interface LotCodeModalProps {
@@ -32,8 +33,10 @@ interface LotCodeModalProps {
 interface DiffBlock {
   filePath: string;
   diff: string;
+  newContent?: string;
   requiresApproval?: boolean;
   applied?: boolean;
+  verification?: DiffVerificationSummary;
 }
 
 interface LogEntry {
@@ -54,6 +57,7 @@ export const LotCodeModal: React.FC<LotCodeModalProps> = ({
   const [isRunning, setIsRunning] = useState(false);
   const [logs, setLogs] = useState<LogEntry[]>([]);
   const [generatedDiffs, setGeneratedDiffs] = useState<DiffBlock[]>([]);
+  const [latestVerification, setLatestVerification] = useState<DiffVerificationSummary | undefined>(undefined);
 
   // Virtual Project Files
   const [files, setFiles] = useState<Record<string, string>>({
@@ -141,10 +145,16 @@ export const LotCodeModal: React.FC<LotCodeModalProps> = ({
                 });
                 // Auto-apply mode: the agent already changed its own workspace and told
                 // us this diff needs no approval, so mirror it into the local files.
-                if (block.requiresApproval === false && block.applied) {
-                  setFiles((prev) => ({ ...prev, [block.filePath]: block.diff }));
+                if (block.requiresApproval === false && block.applied && block.newContent !== undefined) {
+                  setFiles((prev) => ({ ...prev, [block.filePath]: block.newContent! }));
                 }
               } else if (event.type === "verification") {
+                if (event.verification) {
+                  setLatestVerification(event.verification);
+                  setGeneratedDiffs((prev) =>
+                    prev.map((d) => ({ ...d, verification: d.verification || event.verification }))
+                  );
+                }
                 addLog({ type: "verification", message: event.message });
               } else if (event.type === "done") {
                 addLog({ type: "done", message: event.message });
@@ -164,8 +174,8 @@ export const LotCodeModal: React.FC<LotCodeModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-black/80 backdrop-blur-md">
-      <div className="relative w-full max-w-7xl h-[90vh] bg-[#0c0c0f] border border-zinc-800 rounded-2xl shadow-2xl flex flex-col overflow-hidden">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-black/80">
+      <div className="relative w-full max-w-7xl h-[90vh] bg-[#0c0c0f] border border-zinc-800 rounded-2xl flex flex-col overflow-hidden">
         {/* Top Header */}
         <div className="flex items-center justify-between px-5 py-3.5 bg-[#121216] border-b border-zinc-800">
           <div className="flex items-center space-x-3">
@@ -317,7 +327,7 @@ export const LotCodeModal: React.FC<LotCodeModalProps> = ({
                 <div className="h-48 flex flex-col items-center justify-center text-zinc-500 text-center">
                   <Zap className="w-8 h-8 text-zinc-600 mb-2" />
                   <p>Ready for task directives</p>
-                  <p className="text-[11px] text-zinc-600 mt-1">Click "Run Agent" to start autonomous coding</p>
+                  <p className="text-[11px] text-zinc-600 mt-1">Click &ldquo;Run Agent&rdquo; to start autonomous coding</p>
                 </div>
               ) : (
                 logs.map((log, idx) => (
@@ -359,6 +369,8 @@ export const LotCodeModal: React.FC<LotCodeModalProps> = ({
                     key={idx}
                     filePath={diffItem.filePath}
                     diffText={diffItem.diff}
+                    verification={diffItem.verification ?? latestVerification}
+                    blockUnverified={true}
                     preApplied={diffItem.requiresApproval === false && diffItem.applied === true}
                     onApply={(path, newContent) => {
                       setFiles((prev) => ({ ...prev, [path]: newContent }));

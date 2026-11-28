@@ -52,8 +52,7 @@ export default function App() {
             width: "12px",
             height: "12px",
             borderRadius: "50%",
-            backgroundColor: "#3b82f6",
-            boxShadow: "0 0 10px #3b82f6"
+            backgroundColor: "#3b82f6"
           }} />
           <h1 style={{ fontSize: "16px", fontWeight: "600", margin: 0 }}>LOT Sovereign OS</h1>
         </div>
@@ -300,7 +299,7 @@ export const AppPreviewCanvas: React.FC<WorkspaceCanvasProps<AppPreviewPayload>>
             <div className="h-full w-full flex items-center justify-center p-2 sm:p-4 overflow-auto">
               {deviceFrame === "responsive" ? (
                 // Full Desktop Mode
-                <div className="h-full w-full rounded-xl overflow-hidden border border-zinc-800/80 shadow-2xl bg-[#09090b]">
+                <div className="h-full w-full rounded-xl overflow-hidden border border-zinc-800/80 bg-[#09090b]">
                   <SandpackPreview
                     showOpenInCodeSandbox={false}
                     showRefreshButton={false}
@@ -309,7 +308,7 @@ export const AppPreviewCanvas: React.FC<WorkspaceCanvasProps<AppPreviewPayload>>
                 </div>
               ) : (
                 // Android / iOS Mockup Device Frame (375px x 812px)
-                <div className="relative shrink-0 w-[375px] h-[780px] max-h-full rounded-[42px] border-[10px] border-[#1c1c22] bg-black shadow-[0_0_50px_rgba(0,0,0,0.9)] ring-1 ring-white/10 flex flex-col overflow-hidden">
+                <div className="relative shrink-0 w-[375px] h-[780px] max-h-full rounded-[42px] border-[10px] border-[#1c1c22] bg-black ring-1 ring-white/10 flex flex-col overflow-hidden">
                   {/* Status Bar */}
                   <div className="h-7 w-full bg-black px-6 flex items-center justify-between text-[11px] font-mono text-zinc-400 select-none z-20">
                     <span>09:41</span>

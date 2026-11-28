@@ -86,7 +86,7 @@ export function BrowserAgentHUD({
   };
 
   return (
-    <div className="w-full rounded-2xl border border-neutral-800 bg-neutral-950 text-white shadow-2xl overflow-hidden my-3 select-none animate-in fade-in duration-200">
+    <div className="w-full rounded-2xl border border-neutral-800 bg-neutral-950 text-white overflow-hidden my-3 select-none animate-in fade-in duration-200">
       {/* 1. Sleek Browser Top Bar & Navigation */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-neutral-800 bg-black/90 px-3.5 py-2">
         <div className="flex items-center gap-2">
@@ -140,10 +140,10 @@ export function BrowserAgentHUD({
             <span
               className={`h-1.5 w-1.5 rounded-full ${
                 session.status === "awaiting_hitl"
-                  ? "bg-amber-400 animate-pulse"
+                  ? "bg-amber-400"
                   : session.status === "completed"
                   ? "bg-emerald-400"
-                  : "bg-blue-400 animate-ping"
+                  : "bg-blue-400"
               }`}
             />
             <span>{session.status.replace("_", " ")}</span>
@@ -212,7 +212,7 @@ export function BrowserAgentHUD({
         </div>
 
         <span className="text-[11px] font-mono text-neutral-500">
-          Powered by browser-use CDP
+          Powered by LOT Browser Engine
         </span>
       </div>
 

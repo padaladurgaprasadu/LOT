@@ -532,7 +532,7 @@ export const PcbHardwareCanvas: React.FC<WorkspaceCanvasProps<PcbPayload>> = ({
               className="h-full w-full flex items-center justify-center p-6"
               style={{ transform: `scale(${zoom})`, transformOrigin: "center center" }}
             >
-              <div className="relative w-[520px] h-[360px] rounded-xl border border-zinc-800 bg-[#09090d] shadow-2xl p-6 font-mono">
+              <div className="relative w-[520px] h-[360px] rounded-xl border border-zinc-800 bg-[#09090d] p-6 font-mono">
                 {/* Title & Net list */}
                 <div className="flex items-center justify-between border-b border-zinc-800 pb-2 mb-4 text-xs">
                   <span className="text-amber-400 font-semibold">ESP32-S3 VEU Schematics (TSCircuit)</span>
@@ -585,7 +585,7 @@ export const PcbHardwareCanvas: React.FC<WorkspaceCanvasProps<PcbPayload>> = ({
               className="h-full w-full flex items-center justify-center p-6"
               style={{ transform: `scale(${zoom})`, transformOrigin: "center center" }}
             >
-              <div className="relative w-[500px] h-[340px] rounded-2xl border-2 border-emerald-600/40 bg-[#06180e] shadow-[0_0_40px_rgba(16,185,129,0.15)] p-4 overflow-hidden">
+              <div className="relative w-[500px] h-[340px] rounded-2xl border-2 border-emerald-600/40 bg-[#06180e] p-4 overflow-hidden">
                 {/* PCB Grid marks */}
                 <div className="absolute inset-0 bg-[radial-gradient(#10b981_1px,transparent_1px)] [background-size:16px_16px] opacity-20 pointer-events-none" />
 

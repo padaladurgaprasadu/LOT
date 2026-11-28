@@ -1,8 +1,38 @@
 // lib/diff/rollbackManager.ts
 /**
  * Atomic snapshot history and 1-click rollback manager.
- * Supports per-file revision restoration and multi-file transaction rollback.
+ * Supports per-file revision restoration and multi-file transaction rollback
+ * across virtual, local filesystem, cloud sandbox, and Git worktree backends.
+ *
+ * NOTE: Must remain free of Node built-in static imports (`fs`, `path`, `child_process`)
+ * because `app/page.tsx` transitively bundles this file for the browser client.
  */
+
+export type RollbackBackend = 'virtual' | 'local' | 'cloud' | 'git_worktree';
+
+export interface RollbackWorkspaceTarget {
+  mode?: string;
+  rootDir?: string;
+  isGitWorktree?: boolean;
+  readFile(filePath: string): Promise<string | null>;
+  writeFile(filePath: string, content: string): Promise<void>;
+  deleteFile(filePath: string): Promise<void>;
+  fileExists(filePath: string): Promise<boolean>;
+  execCommand?(
+    command: string,
+    opts?: { cwd?: string; timeoutMs?: number; maxOutputBytes?: number }
+  ): Promise<{ exitCode: number; stdout: string; stderr: string }>;
+}
+
+export interface CaptureSnapshotOptions {
+  workspace?: RollbackWorkspaceTarget;
+  backend?: RollbackBackend;
+  patchedContent?: string;
+  appliedHunks?: DiffHunkRef[];
+  transactionId?: string;
+  description?: string;
+  gitHeadSha?: string;
+}
 
 export interface DiffHunkRef {
   id: string;
@@ -18,6 +48,7 @@ export interface DiffHunkRef {
 
 export interface PatchSnapshot {
   id: string;
+  snapshotId?: string;
   timestamp: number;
   filePath: string;
   originalContent: string;
@@ -26,6 +57,9 @@ export interface PatchSnapshot {
   transactionId?: string;
   description?: string;
   rolledBack?: boolean;
+  existedBefore?: boolean;
+  backend?: RollbackBackend;
+  gitHeadSha?: string;
 }
 
 export interface RollbackResult {
@@ -34,12 +68,36 @@ export interface RollbackResult {
   filePath: string;
   reason?: string;
   snapshotId?: string;
+  existedBefore?: boolean;
+  action?: 'restored' | 'deleted';
+  backend?: RollbackBackend;
+}
+
+function isWorkspaceTarget(value: unknown): value is RollbackWorkspaceTarget {
+  return (
+    Boolean(value) &&
+    typeof value === 'object' &&
+    typeof (value as RollbackWorkspaceTarget).writeFile === 'function' &&
+    typeof (value as RollbackWorkspaceTarget).deleteFile === 'function'
+  );
+}
+
+function inferBackend(
+  explicitBackend?: RollbackBackend,
+  workspace?: RollbackWorkspaceTarget
+): RollbackBackend {
+  if (explicitBackend) return explicitBackend;
+  if (workspace?.isGitWorktree) return 'git_worktree';
+  if (workspace?.mode === 'local') return 'local';
+  if (workspace?.mode === 'cloud') return 'cloud';
+  return 'virtual';
 }
 
 export class RollbackManager {
   private snapshots: Map<string, PatchSnapshot> = new Map();
   private fileSnapshots: Map<string, string[]> = new Map(); // filePath -> snapshotIds
   private transactions: Map<string, string[]> = new Map(); // transactionId -> snapshotIds
+  private snapshotTargets: Map<string, RollbackWorkspaceTarget> = new Map();
   private idCounter: number = 0;
 
   /**
@@ -73,7 +131,7 @@ export class RollbackManager {
   }
 
   /**
-   * Creates and stores an atomic snapshot for a file patch operation.
+   * Creates and stores an atomic snapshot for a file patch operation (sync virtual path).
    */
   public createSnapshot(
     filePath: string,
@@ -83,8 +141,10 @@ export class RollbackManager {
     transactionId?: string,
     description?: string
   ): PatchSnapshot {
+    const id = this.generateSnapshotId();
     const snapshot: PatchSnapshot = {
-      id: this.generateSnapshotId(),
+      id,
+      snapshotId: id,
       timestamp: Date.now(),
       filePath,
       originalContent,
@@ -93,23 +153,99 @@ export class RollbackManager {
       transactionId,
       description,
       rolledBack: false,
+      existedBefore: true,
+      backend: 'virtual',
     };
 
-    this.snapshots.set(snapshot.id, snapshot);
+    this.registerSnapshot(snapshot);
+    return snapshot;
+  }
 
-    // Track by file path
-    const fileList = this.fileSnapshots.get(filePath) || [];
-    fileList.push(snapshot.id);
-    this.fileSnapshots.set(filePath, fileList);
+  /**
+   * Captures a per-edit checkpoint with explicit existence & backend metadata.
+   */
+  public captureSnapshot(
+    filePath: string,
+    existedBefore: boolean,
+    originalContent: string | null,
+    workspaceOrOptions?: RollbackWorkspaceTarget | CaptureSnapshotOptions
+  ): PatchSnapshot {
+    const opts: CaptureSnapshotOptions = isWorkspaceTarget(workspaceOrOptions)
+      ? { workspace: workspaceOrOptions }
+      : workspaceOrOptions || {};
 
-    // Track by transaction if specified
-    if (transactionId) {
-      const txList = this.transactions.get(transactionId) || [];
-      txList.push(snapshot.id);
-      this.transactions.set(transactionId, txList);
+    const id = this.generateSnapshotId();
+    const backend = inferBackend(opts.backend, opts.workspace);
+    const normalizedOriginal = existedBefore ? (originalContent ?? '') : '';
+
+    const snapshot: PatchSnapshot = {
+      id,
+      snapshotId: id,
+      timestamp: Date.now(),
+      filePath,
+      originalContent: normalizedOriginal,
+      patchedContent: opts.patchedContent ?? '',
+      appliedHunks: opts.appliedHunks ? [...opts.appliedHunks] : [],
+      transactionId: opts.transactionId,
+      description: opts.description,
+      rolledBack: false,
+      existedBefore,
+      backend,
+      gitHeadSha: opts.gitHeadSha,
+    };
+
+    this.registerSnapshot(snapshot, opts.workspace);
+    return snapshot;
+  }
+
+  /**
+   * Reads current state from an AgentWorkspace / RollbackWorkspaceTarget and captures a checkpoint.
+   */
+  public async captureFromWorkspace(
+    filePath: string,
+    workspace: RollbackWorkspaceTarget,
+    options?: Omit<CaptureSnapshotOptions, 'workspace'>
+  ): Promise<PatchSnapshot> {
+    const existedBefore = await workspace.fileExists(filePath);
+    const originalContent = existedBefore ? ((await workspace.readFile(filePath)) ?? '') : '';
+    const backend = inferBackend(options?.backend, workspace);
+
+    let gitHeadSha = options?.gitHeadSha;
+    if (!gitHeadSha && backend === 'git_worktree' && workspace.execCommand) {
+      try {
+        const res = await workspace.execCommand('git rev-parse HEAD');
+        if (res.exitCode === 0 && res.stdout.trim()) {
+          gitHeadSha = res.stdout.trim();
+        }
+      } catch {
+        // Repo may have no commits yet or git unavailable; proceed without SHA
+      }
     }
 
-    return snapshot;
+    return this.captureSnapshot(filePath, existedBefore, originalContent, {
+      ...options,
+      workspace,
+      backend,
+      gitHeadSha,
+    });
+  }
+
+  private registerSnapshot(snapshot: PatchSnapshot, workspace?: RollbackWorkspaceTarget): void {
+    this.snapshots.set(snapshot.id, snapshot);
+
+    const fileList = this.fileSnapshots.get(snapshot.filePath) || [];
+    fileList.push(snapshot.id);
+    this.fileSnapshots.set(snapshot.filePath, fileList);
+
+    if (snapshot.transactionId) {
+      const txList = this.transactions.get(snapshot.transactionId) || [];
+      txList.push(snapshot.id);
+      this.transactions.set(snapshot.transactionId, txList);
+    }
+
+    if (workspace) {
+      this.snapshotTargets.set(snapshot.id, workspace);
+    }
   }
 
   /**
@@ -150,7 +286,7 @@ export class RollbackManager {
   }
 
   /**
-   * 1-Click Rollback by snapshot ID: restores original content.
+   * 1-Click Rollback by snapshot ID: restores original content (synchronous).
    */
   public rollback(snapshotId: string): RollbackResult {
     const snapshot = this.snapshots.get(snapshotId);
@@ -174,7 +310,19 @@ export class RollbackManager {
       };
     }
 
-    // Mark as rolled back
+    const existedBefore = snapshot.existedBefore ?? true;
+    const target = this.snapshotTargets.get(snapshotId);
+    if (target) {
+      try {
+        const op = !existedBefore
+          ? target.deleteFile(snapshot.filePath)
+          : target.writeFile(snapshot.filePath, snapshot.originalContent);
+        void Promise.resolve(op).catch(() => {});
+      } catch {
+        // Ignore synchronous dispatch failures on virtual/local target
+      }
+    }
+
     snapshot.rolledBack = true;
 
     return {
@@ -182,11 +330,68 @@ export class RollbackManager {
       content: snapshot.originalContent,
       filePath: snapshot.filePath,
       snapshotId: snapshot.id,
+      existedBefore,
+      action: existedBefore ? 'restored' : 'deleted',
+      backend: snapshot.backend || 'virtual',
     };
   }
 
   /**
-   * 1-Click Rollback latest revision for a specific file.
+   * Async rollback that executes against the bound (or overridden) workspace target,
+   * restoring modified files or deleting newly created files (`existedBefore === false`).
+   */
+  public async rollbackAsync(
+    snapshotId: string,
+    workspaceOverride?: RollbackWorkspaceTarget
+  ): Promise<RollbackResult> {
+    const snapshot = this.snapshots.get(snapshotId);
+    if (!snapshot) {
+      return {
+        success: false,
+        content: '',
+        filePath: '',
+        reason: `Snapshot ID "${snapshotId}" not found in rollback registry`,
+        snapshotId,
+      };
+    }
+
+    if (snapshot.rolledBack) {
+      return {
+        success: false,
+        content: snapshot.originalContent,
+        filePath: snapshot.filePath,
+        reason: `Snapshot ID "${snapshotId}" was already rolled back`,
+        snapshotId,
+      };
+    }
+
+    const existedBefore = snapshot.existedBefore ?? true;
+    const action: 'restored' | 'deleted' = existedBefore ? 'restored' : 'deleted';
+    const target = workspaceOverride || this.snapshotTargets.get(snapshotId);
+
+    if (target) {
+      if (!existedBefore) {
+        await target.deleteFile(snapshot.filePath);
+      } else {
+        await target.writeFile(snapshot.filePath, snapshot.originalContent);
+      }
+    }
+
+    snapshot.rolledBack = true;
+
+    return {
+      success: true,
+      content: snapshot.originalContent,
+      filePath: snapshot.filePath,
+      snapshotId: snapshot.id,
+      existedBefore,
+      action,
+      backend: snapshot.backend || 'virtual',
+    };
+  }
+
+  /**
+   * 1-Click Rollback latest revision for a specific file (synchronous).
    */
   public rollbackFile(filePath: string): RollbackResult {
     const latest = this.getLatestSnapshot(filePath);
@@ -202,6 +407,25 @@ export class RollbackManager {
   }
 
   /**
+   * Async rollback of the latest active snapshot for a specific file.
+   */
+  public async rollbackFileAsync(
+    filePath: string,
+    workspaceOverride?: RollbackWorkspaceTarget
+  ): Promise<RollbackResult> {
+    const latest = this.getLatestSnapshot(filePath);
+    if (!latest) {
+      return {
+        success: false,
+        content: '',
+        filePath,
+        reason: `No active rollback snapshot found for file "${filePath}"`,
+      };
+    }
+    return this.rollbackAsync(latest.id, workspaceOverride);
+  }
+
+  /**
    * Transactional rollback: rolls back all snapshots belonging to a transaction in reverse order.
    */
   public rollbackTransaction(transactionId: string): Array<RollbackResult> {
@@ -211,10 +435,31 @@ export class RollbackManager {
     }
 
     const results: RollbackResult[] = [];
-    // Rollback in reverse application order
     for (let i = ids.length - 1; i >= 0; i--) {
       const id = ids[i];
       const res = this.rollback(id);
+      results.push(res);
+    }
+
+    return results;
+  }
+
+  /**
+   * Async transactional rollback: restores/deletes all snapshots in reverse order against workspace targets.
+   */
+  public async rollbackTransactionAsync(
+    transactionId: string,
+    workspaceOverride?: RollbackWorkspaceTarget
+  ): Promise<Array<RollbackResult>> {
+    const ids = this.transactions.get(transactionId);
+    if (!ids || ids.length === 0) {
+      return [];
+    }
+
+    const results: RollbackResult[] = [];
+    for (let i = ids.length - 1; i >= 0; i--) {
+      const id = ids[i];
+      const res = await this.rollbackAsync(id, workspaceOverride);
       results.push(res);
     }
 
@@ -228,6 +473,7 @@ export class RollbackManager {
     this.snapshots.clear();
     this.fileSnapshots.clear();
     this.transactions.clear();
+    this.snapshotTargets.clear();
     this.idCounter = 0;
   }
 }

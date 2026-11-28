@@ -45,7 +45,7 @@ export class WorkspaceErrorBoundary extends Component<
     if (this.state.hasError) {
       return (
         <div className="h-full w-full flex items-center justify-center p-6 bg-[#09090c] text-white">
-          <div className="max-w-md w-full rounded-2xl border border-red-500/30 bg-red-950/20 backdrop-blur-md p-6 shadow-2xl space-y-4 text-center">
+          <div className="max-w-md w-full rounded-2xl border border-red-500/30 bg-red-950/20 backdrop-blur-md p-6 space-y-4 text-center">
             <div className="w-12 h-12 rounded-xl bg-red-500/20 text-red-400 border border-red-500/40 flex items-center justify-center mx-auto">
               <AlertOctagon className="w-6 h-6" />
             </div>

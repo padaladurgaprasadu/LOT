@@ -609,7 +609,7 @@ export const AppPreviewCanvas: React.FC<WorkspaceCanvasProps<AppPreviewPayload |
             /* Live Preview Tab: Dual Engine (Sandpack or Sandboxed Iframe) */
             <div className="h-full w-full flex items-center justify-center p-2 sm:p-4 overflow-auto">
               <div
-                className={`transition-all duration-300 relative shadow-2xl ${
+                className={`transition-all duration-300 relative ${
                   deviceFrame === "android"
                     ? "w-[375px] h-[740px] rounded-[44px] border-[10px] border-zinc-800 bg-black flex flex-col overflow-hidden ring-1 ring-zinc-700/50"
                     : deviceFrame === "ios"

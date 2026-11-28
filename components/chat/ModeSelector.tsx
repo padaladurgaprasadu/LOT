@@ -37,38 +37,32 @@ const MODE_THEME_MAP: Record<
   }
 > = {
   chat: {
-    activeClasses:
-      "bg-blue-500/15 border-blue-500/80 text-blue-300 shadow-[0_0_12px_rgba(59,130,246,0.3)]",
+    activeClasses: "bg-blue-500/15 border-blue-500/80 text-blue-300",
     badge: "bg-blue-500/20 text-blue-300 border-blue-500/30",
     indicator: "bg-blue-400",
   },
   pcb: {
-    activeClasses:
-      "bg-amber-500/15 border-amber-500/80 text-amber-300 shadow-[0_0_12px_rgba(245,158,11,0.3)]",
+    activeClasses: "bg-amber-500/15 border-amber-500/80 text-amber-300",
     badge: "bg-amber-500/20 text-amber-300 border-amber-500/30",
     indicator: "bg-amber-400",
   },
   app: {
-    activeClasses:
-      "bg-emerald-500/15 border-emerald-500/80 text-emerald-300 shadow-[0_0_12px_rgba(16,185,129,0.3)]",
+    activeClasses: "bg-emerald-500/15 border-emerald-500/80 text-emerald-300",
     badge: "bg-emerald-500/20 text-emerald-300 border-emerald-500/30",
     indicator: "bg-emerald-400",
   },
   agent: {
-    activeClasses:
-      "bg-purple-500/15 border-purple-500/80 text-purple-300 shadow-[0_0_12px_rgba(168,85,247,0.3)]",
+    activeClasses: "bg-purple-500/15 border-purple-500/80 text-purple-300",
     badge: "bg-purple-500/20 text-purple-300 border-purple-500/30",
     indicator: "bg-purple-400",
   },
   meeting: {
-    activeClasses:
-      "bg-rose-500/15 border-rose-500/80 text-rose-300 shadow-[0_0_12px_rgba(244,63,94,0.3)]",
+    activeClasses: "bg-rose-500/15 border-rose-500/80 text-rose-300",
     badge: "bg-rose-500/20 text-rose-300 border-rose-500/30",
     indicator: "bg-rose-400",
   },
   academic: {
-    activeClasses:
-      "bg-cyan-500/15 border-cyan-500/80 text-cyan-300 shadow-[0_0_12px_rgba(6,182,212,0.3)]",
+    activeClasses: "bg-cyan-500/15 border-cyan-500/80 text-cyan-300",
     badge: "bg-cyan-500/20 text-cyan-300 border-cyan-500/30",
     indicator: "bg-cyan-400",
   },
@@ -115,9 +109,6 @@ export const ModeSelector: React.FC<ModeSelectorProps> = ({
               <span>{modeMeta.label}</span>
               {isActive && (
                 <span className="flex h-1.5 w-1.5 relative">
-                  <span
-                    className={`animate-ping absolute inline-flex h-full w-full rounded-full opacity-75 ${theme.indicator}`}
-                  />
                   <span
                     className={`relative inline-flex rounded-full h-1.5 w-1.5 ${theme.indicator}`}
                   />

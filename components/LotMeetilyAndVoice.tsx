@@ -228,7 +228,7 @@ export function LotMeetilyAndVoice({
       )}
 
       {isSummarizing && (
-        <div className="rounded-xl border border-amber-800/60 bg-neutral-950 px-3.5 py-2 text-xs text-amber-400 animate-pulse mb-2">
+        <div className="rounded-xl border border-amber-800/60 bg-neutral-950 px-3.5 py-2 text-xs text-amber-400 mb-2">
           Generating Diarized Employee Meeting Minutes...
         </div>
       )}

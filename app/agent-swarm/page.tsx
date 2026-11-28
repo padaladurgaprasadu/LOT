@@ -17,7 +17,7 @@ export default function AgentSwarmRedirect() {
 
   return (
     <div className="h-screen w-screen flex flex-col items-center justify-center bg-black text-white p-6 space-y-4">
-      <div className="w-10 h-10 rounded-xl bg-blue-500/20 border border-blue-500/30 flex items-center justify-center animate-pulse">
+      <div className="w-10 h-10 rounded-xl bg-blue-500/20 border border-blue-500/30 flex items-center justify-center">
         <Sparkles className="w-5 h-5 text-blue-400 animate-spin" style={{ animationDuration: "3s" }} />
       </div>
       <div className="text-center space-y-1">

@@ -803,7 +803,7 @@ M02*`;
                   width={boardWidth * 10}
                   height={boardHeight * 10}
                   viewBox={`0 0 ${boardWidth * 10} ${boardHeight * 10}`}
-                  className="shadow-2xl rounded-2xl filter drop-shadow-lg"
+                  className=" rounded-2xl filter drop-shadow-lg"
                 >
                   {/* Layer: FR4 Substrate */}
                   {layers.solderMask && (
@@ -973,7 +973,7 @@ M02*`;
 
               {/* Component Click Inspector Floating HUD */}
               {selectedComponent && (
-                <div className="absolute bottom-4 right-4 max-w-sm w-80 rounded-xl border border-indigo-500/40 bg-zinc-950/90 backdrop-blur-md p-4 shadow-2xl space-y-3 z-10 text-xs">
+                <div className="absolute bottom-4 right-4 max-w-sm w-80 rounded-xl border border-indigo-500/40 bg-zinc-950/90 backdrop-blur-md p-4 space-y-3 z-10 text-xs">
                   <div className="flex items-center justify-between pb-2 border-b border-zinc-800">
                     <div className="flex items-center gap-2">
                       <div className="w-6 h-6 rounded bg-indigo-500/20 text-indigo-400 flex items-center justify-center font-bold font-mono">

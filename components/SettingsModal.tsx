@@ -84,7 +84,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </span>
             </div>
             <p className="text-[11px] text-zinc-400 leading-relaxed">
-              LOT routes your queries across Nemotron 3.5 Lightning (Everyday), Nemotron 3 Ultra (Deep Analysis), and Nemotron 3.5 Super VL / MiniMax M3.1 (Coding) with automatic failover and zero-broken-link web verification.
+              LOT routes your queries across LOT-1 Flash (Everyday), LOT-1 Pro (Deep Analysis), LOT-1 Code (Coding), and LOT-1 Vision with automatic failover and zero-broken-link web verification.
             </p>
           </div>
 

@@ -372,7 +372,7 @@ export const AcademicCanvas: React.FC<WorkspaceCanvasProps<AcademicPayload>> = (
               ))}
             </div>
 
-            <div className="flex-1 w-full min-h-[400px] rounded-2xl border border-zinc-800 bg-[#08080c] p-6 flex items-center justify-center overflow-auto shadow-2xl">
+            <div className="flex-1 w-full min-h-[400px] rounded-2xl border border-zinc-800 bg-[#08080c] p-6 flex items-center justify-center overflow-auto">
               <div
                 ref={mermaidContainerRef}
                 style={{ transform: `scale(${zoom})`, transformOrigin: "center center" }}

@@ -167,7 +167,7 @@ export const AutonomousActionCard: React.FC<WorkspaceCanvasProps<ActionCardPaylo
             <ShieldAlert className="w-3.5 h-3.5 text-amber-400" />
             <span>HITL Gate</span>
             {approvalStatus === "pending" && (
-              <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse" />
+              <span className="w-2 h-2 rounded-full bg-amber-400" />
             )}
           </button>
           <button
@@ -210,7 +210,7 @@ export const AutonomousActionCard: React.FC<WorkspaceCanvasProps<ActionCardPaylo
                 ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/40"
                 : approvalStatus === "rejected"
                 ? "bg-red-500/20 text-red-300 border-red-500/40"
-                : "bg-amber-500/20 text-amber-300 border-amber-500/40 animate-pulse"
+                : "bg-amber-500/20 text-amber-300 border-amber-500/40"
             }`}
           >
             {approvalStatus === "approved"
@@ -251,7 +251,7 @@ export const AutonomousActionCard: React.FC<WorkspaceCanvasProps<ActionCardPaylo
                       step.status === "success"
                         ? "bg-emerald-500/20 text-emerald-400 border-emerald-500/50"
                         : step.status === "running"
-                        ? "bg-amber-500/20 text-amber-400 border-amber-500/50 animate-pulse"
+                        ? "bg-amber-500/20 text-amber-400 border-amber-500/50"
                         : "bg-zinc-900 text-zinc-500 border-zinc-800"
                     }`}
                   >
@@ -366,7 +366,7 @@ export const AutonomousActionCard: React.FC<WorkspaceCanvasProps<ActionCardPaylo
                 type="button"
                 onClick={handleApprove}
                 disabled={approvalStatus === "approved"}
-                className="w-full sm:w-auto px-5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors shadow-lg shadow-emerald-900/30"
+                className="w-full sm:w-auto px-5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors"
               >
                 <CheckCircle2 className="w-4 h-4" />
                 <span>Authorize & Apply Patch</span>
@@ -378,7 +378,7 @@ export const AutonomousActionCard: React.FC<WorkspaceCanvasProps<ActionCardPaylo
         {/* TAB 3: Autonomous Food Action Card ("I need biryani" MCP/Swiggy Payload) */}
         {activeTab === "food" && (
           <div className="max-w-2xl mx-auto space-y-5">
-            <div className="rounded-2xl border border-rose-500/30 bg-gradient-to-br from-rose-950/20 via-[#0d0d14] to-black p-5 shadow-2xl space-y-4">
+            <div className="rounded-2xl border border-rose-500/30 bg-[#0d0d14] p-5 space-y-4">
               <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
                 <div className="flex items-center gap-3">
                   <div className="p-2.5 rounded-xl bg-rose-500/20 text-rose-400 border border-rose-500/30">
@@ -470,7 +470,7 @@ export const AutonomousActionCard: React.FC<WorkspaceCanvasProps<ActionCardPaylo
                 <button
                   type="button"
                   onClick={handlePlaceBiryaniOrder}
-                  className="w-full py-2.5 rounded-xl bg-gradient-to-r from-rose-600 to-amber-600 hover:from-rose-500 hover:to-amber-500 text-white font-semibold text-xs flex items-center justify-center gap-2 transition-all shadow-lg shadow-rose-900/30"
+                  className="w-full py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-semibold text-xs flex items-center justify-center gap-2 transition-all"
                 >
                   <Sparkles className="w-4 h-4" />
                   <span>Execute Autonomous Swiggy Dispatch</span>

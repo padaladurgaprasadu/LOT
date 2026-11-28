@@ -230,6 +230,7 @@ export async function POST(req: Request): Promise<Response> {
     const forceWebSearch = body.forceWebSearch === true || body.enableGrounding === true;
     const isCodeModeNoSearch =
       !forceWebSearch &&
+      !/\b(latest|current|today|now|2025|2026|2027|release|version|breaking|changelog|deprecated)\b/i.test(query) &&
       (/^\[(Coder Mode|Debug & Self-Heal|AUTONOMOUS SELF-HEAL)\]/i.test(query) ||
         intentClassification.intent === "APP_PREVIEW" ||
         intentClassification.intent === "PCB_HARDWARE" ||

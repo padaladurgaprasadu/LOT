@@ -160,12 +160,12 @@ export function ThreeSceneRunner({
   }, []);
 
   return (
-    <div className="my-3 overflow-hidden rounded-xl border border-white/10 bg-zinc-950 p-3 shadow-2xl">
+    <div className="my-3 overflow-hidden rounded-xl border border-white/10 bg-zinc-950 p-3">
       <div className="flex items-center justify-between border-b border-white/10 pb-2 mb-2">
         <div className="flex items-center gap-2">
           <span
             className={`h-2 w-2 rounded-full ${
-              webGlSupported ? "bg-blue-500 animate-pulse" : "bg-emerald-500"
+              webGlSupported ? "bg-blue-500" : "bg-emerald-500"
             }`}
           />
           <span className="text-xs font-semibold text-zinc-300">

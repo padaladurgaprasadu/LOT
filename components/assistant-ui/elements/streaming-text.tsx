@@ -86,7 +86,7 @@ export function StreamingText({
       {streaming && shown.length > 0 && (
         <span
           aria-hidden
-          className="-mb-0.5 ml-0.5 inline-block h-4 w-0.5 animate-pulse rounded-full bg-blue-500 dark:bg-blue-400 align-middle shadow-[0_0_8px_rgba(59,130,246,0.8)]"
+          className="-mb-0.5 ml-0.5 inline-block h-4 w-0.5 rounded-full bg-blue-500 dark:bg-blue-400 align-middle"
         />
       )}
     </p>

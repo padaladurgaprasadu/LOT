@@ -14,7 +14,7 @@ const FOLLOWUP_PRONOUN_REGEX =
   /\b(it|its|they|them|their|this|that|these|those|he|she|his|her|above|previous|same|compare|what about|and what|how much|when is it)\b/i;
 
 const EXPLICIT_SEARCH_REGEX =
-  /\b(today|now|live|latest|current|recent|breaking|news|price|rate|weather|score|match|stock|release|version|2025|2026|2027|who won|official|link|github)\b|https?:\/\//i;
+  /\b(today|now|live|latest|current|recent|breaking|news|price|rate|weather|score|match|stock|release|version|2025|2026|2027|who is|who are|who won|when is|when was|where is|official|link|github)\b|https?:\/\//i;
 
 const REWRITER_SYSTEM_PROMPT = `You are a search query optimizer for an AI search engine.
 Given the current date, recent conversation history, and the user's latest message, output ONLY valid JSON:
@@ -75,13 +75,19 @@ export async function rewriteSearchQuery(params: {
       year: 'numeric',
     });
     let queries = [lastMessage];
+    const isIndiaSpecific =
+      /\b(india|indian|inr|rupee|nifty|sensex|hyderabad|andhra|telangana|bangalore|bengaluru|chennai|mumbai|delhi|kolkata|gold|silver|petrol|diesel)\b/i.test(
+        lastMessage
+      );
     if (/\b(gold|silver)\b/i.test(lastMessage) && /\b(rate|price|today|cost)\b/i.test(lastMessage)) {
       queries = [
         `${lastMessage} India 24K 22K 18K per 10 grams INR ${todayDate}`,
         `today gold rate Hyderabad Vijayawada Andhra Pradesh 22K 24K ${todayDate}`,
       ];
-    } else if (isTicker) {
+    } else if (isTicker && isIndiaSpecific) {
       queries = [`${lastMessage} India ${todayDate}`];
+    } else if (isTicker) {
+      queries = [`${lastMessage} ${todayDate}`];
     }
     return {
       needsSearch: true,

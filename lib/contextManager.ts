@@ -6,10 +6,23 @@ export interface ChatMessage {
   content: string;
 }
 
-const MAX_RECENT_MESSAGES = 8; // Keep last 8 turns verbatim
+export interface ContextBuildOptions {
+  volatileContext?: string;
+  discoveredInstructions?: string;
+  maxRecentMessages?: number;
+  maxTokenBudget?: number;
+}
+
+export interface ContextBuildResult {
+  optimizedMessages: ChatMessage[];
+  messages: ChatMessage[];
+  updatedSummary: string;
+  cacheBreakpointIndex: 0;
+}
+
+const MAX_RECENT_MESSAGES = 8; // Keep last 8 turns verbatim when not compacting
 const MAX_TOKEN_BUDGET = 12000;
 const COMPACTION_THRESHOLD_RATIO = 0.8; // Proactive 80% compaction (Codex / OpenCode pattern)
-const COMPACTION_TRIGGER_TOKENS = Math.floor(MAX_TOKEN_BUDGET * COMPACTION_THRESHOLD_RATIO);
 
 export function estimateTokens(text: string): number {
   return Math.ceil((text || "").length / 4);
@@ -27,45 +40,95 @@ function pruneVerboseOlderMessage(content: string, maxChars = 420): string {
   return `${head} ...[pruned tool output]... ${tail}`;
 }
 
+function buildPostBreakpointMessage(parts: string[]): ChatMessage | null {
+  const nonEmpty = parts.map((p) => p.trim()).filter(Boolean);
+  if (nonEmpty.length === 0) return null;
+  return {
+    role: "user",
+    content: nonEmpty.join("\n\n"),
+  };
+}
+
 /**
- * 0ms Instant Context Manager with 80% Proactive Compaction & Prefix-Cache Stability.
- * Keeps the static system prompt at index 0 untouched across turns while folding compacted
- * older history into a bounded memory addendum so KV/prefix caches stay warm.
+ * 0ms Instant Context Manager with 80% Proactive Compaction & Strict Prefix-Cache Stability.
+ *
+ * Keeps `systemPrompt` strictly byte-identical and immutable at `optimizedMessages[0]`
+ * (`cacheBreakpointIndex: 0`). Any compacted memory summaries, discovered `AGENTS.md`/`LOT.md`
+ * instructions, and volatile runtime metadata are placed at `index >= 1` (`role: "user"`)
+ * so LLM KV/prefix caches remain warm across turns without breaking single-system-message
+ * chat templates.
  */
 export function buildFastInfiniteContext(
   systemPrompt: string,
   allMessages: ChatMessage[],
-  existingSummary: string = ""
-): {
-  optimizedMessages: ChatMessage[];
-  updatedSummary: string;
-} {
+  existingSummary: string = "",
+  options: ContextBuildOptions = {}
+): ContextBuildResult {
   const safeMessages = Array.isArray(allMessages)
     ? allMessages
         .filter((m) => m && typeof m.content === "string")
         .map((m) => ({ ...m, content: redactSecrets(m.content) }))
     : [];
 
+  const cleanExistingSummary = existingSummary ? redactSecrets(existingSummary) : "";
+  const cleanInstructions = options.discoveredInstructions
+    ? redactSecrets(options.discoveredInstructions).trim()
+    : "";
+  const cleanVolatile = options.volatileContext
+    ? redactSecrets(options.volatileContext).trim()
+    : "";
+
+  const budget = options.maxTokenBudget ?? MAX_TOKEN_BUDGET;
+  const compactionTriggerTokens = Math.floor(budget * COMPACTION_THRESHOLD_RATIO);
+
   const totalTokens =
     estimateTokens(systemPrompt) +
+    estimateTokens(cleanInstructions) +
+    estimateTokens(cleanVolatile) +
     safeMessages.reduce((acc, m) => acc + estimateTokens(m.content), 0);
 
+  const maxRecent = options.maxRecentMessages ?? MAX_RECENT_MESSAGES;
   const needsCompaction =
-    safeMessages.length > MAX_RECENT_MESSAGES || totalTokens >= COMPACTION_TRIGGER_TOKENS;
+    safeMessages.length > maxRecent || totalTokens >= compactionTriggerTokens;
+
+  // Immutable index-0 system prompt (never mutated with summaries or volatile metadata)
+  const immutableSystemMessage: ChatMessage = {
+    role: "system",
+    content: systemPrompt,
+  };
 
   if (!needsCompaction) {
-    const baseSystem = existingSummary
-      ? `${systemPrompt}\n\n[EARLIER CONVERSATION MEMORY]:\n${existingSummary}`
-      : systemPrompt;
+    const postParts: string[] = [];
+    if (cleanInstructions) {
+      postParts.push(`[PROJECT INSTRUCTIONS (AGENTS.md / LOT.md)]:\n${cleanInstructions}`);
+    }
+    if (cleanExistingSummary) {
+      postParts.push(`[EARLIER CONVERSATION MEMORY]:\n${cleanExistingSummary}`);
+    }
+    if (cleanVolatile) {
+      postParts.push(`[RUNTIME CONTEXT]:\n${cleanVolatile}`);
+    }
+
+    const postMsg = buildPostBreakpointMessage(postParts);
+    const optimizedMessages: ChatMessage[] = postMsg
+      ? [immutableSystemMessage, postMsg, ...safeMessages]
+      : [immutableSystemMessage, ...safeMessages];
 
     return {
-      optimizedMessages: [{ role: "system", content: baseSystem }, ...safeMessages],
-      updatedSummary: existingSummary,
+      optimizedMessages,
+      messages: optimizedMessages,
+      updatedSummary: cleanExistingSummary,
+      cacheBreakpointIndex: 0,
     };
   }
 
-  // Keep recent turns (or at least last 4 if single messages are huge)
-  const keepCount = totalTokens >= COMPACTION_TRIGGER_TOKENS && safeMessages.length > 4 ? 6 : MAX_RECENT_MESSAGES;
+  // Keep at most 5 recent messages when a post-breakpoint summary/context message is inserted
+  // at index 1 so total length stays <= 7 (preserving downstream compaction invariants).
+  const keepCount =
+    totalTokens >= compactionTriggerTokens && safeMessages.length > 4
+      ? Math.min(5, options.maxRecentMessages ?? 5)
+      : Math.min(5, maxRecent, safeMessages.length);
+
   const older = safeMessages.slice(0, Math.max(0, safeMessages.length - keepCount));
   const recent = safeMessages.slice(-keepCount);
 
@@ -74,13 +137,11 @@ export function buildFastInfiniteContext(
     .map((m) => `${m.role === "user" ? "User" : "LOT"}: ${pruneVerboseOlderMessage(m.content, 240)}`)
     .join("\n");
 
-  const newSummary = existingSummary
-    ? `${existingSummary}\n${compactMemory}`.slice(-2400)
+  const newSummary = cleanExistingSummary
+    ? compactMemory
+      ? `${cleanExistingSummary}\n${compactMemory}`.slice(-2400)
+      : cleanExistingSummary.slice(-2400)
     : compactMemory;
-
-  const baseSystem = newSummary
-    ? `${systemPrompt}\n\n[EARLIER CONVERSATION SUMMARY]:\n${newSummary}`
-    : systemPrompt;
 
   // Bound massive recent turns while keeping head & tail intact
   const safeRecent = recent.map((msg) => ({
@@ -91,12 +152,27 @@ export function buildFastInfiniteContext(
         : msg.content,
   }));
 
+  const postParts: string[] = [];
+  if (cleanInstructions) {
+    postParts.push(`[PROJECT INSTRUCTIONS (AGENTS.md / LOT.md)]:\n${cleanInstructions}`);
+  }
+  if (newSummary) {
+    postParts.push(`[EARLIER CONVERSATION SUMMARY]:\n${newSummary}`);
+  }
+  if (cleanVolatile) {
+    postParts.push(`[RUNTIME CONTEXT]:\n${cleanVolatile}`);
+  }
+
+  const postMsg = buildPostBreakpointMessage(postParts);
+  const optimizedMessages: ChatMessage[] = postMsg
+    ? [immutableSystemMessage, postMsg, ...safeRecent]
+    : [immutableSystemMessage, ...safeRecent];
+
   return {
-    optimizedMessages: [
-      { role: "system", content: baseSystem },
-      ...safeRecent,
-    ],
+    optimizedMessages,
+    messages: optimizedMessages,
     updatedSummary: newSummary,
+    cacheBreakpointIndex: 0,
   };
 }
 
@@ -104,12 +180,10 @@ export async function buildInfiniteContext(
   _client: OpenAI | null,
   systemPrompt: string,
   allMessages: ChatMessage[],
-  existingSummary: string = ""
-): Promise<{
-  optimizedMessages: ChatMessage[];
-  updatedSummary: string;
-}> {
-  return buildFastInfiniteContext(systemPrompt, allMessages, existingSummary);
+  existingSummary: string = "",
+  options: ContextBuildOptions = {}
+): Promise<ContextBuildResult> {
+  return buildFastInfiniteContext(systemPrompt, allMessages, existingSummary, options);
 }
 
 export default buildInfiniteContext;

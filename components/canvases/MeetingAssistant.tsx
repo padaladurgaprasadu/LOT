@@ -304,7 +304,7 @@ ${transcript.map((t) => `**${t.speaker}**: ${t.text}`).join("\n\n")}
               onClick={toggleRecording}
               className={`p-2 rounded-xl flex items-center justify-center transition-colors ${
                 isRecording
-                  ? "bg-red-600 hover:bg-red-500 text-white animate-pulse shadow-lg shadow-red-600/30"
+                  ? "bg-red-600 hover:bg-red-500 text-white"
                   : "bg-zinc-800 hover:bg-zinc-700 text-zinc-300"
               }`}
             >

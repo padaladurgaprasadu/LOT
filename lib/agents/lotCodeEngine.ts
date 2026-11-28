@@ -20,6 +20,37 @@
 import { LotAgentMode, LOT_MODES } from "../agent/modes";
 import { LotCodeWorkspace, PatchResult } from "../agent/lotCodeWorkspace";
 import { completeWithModel, ChatMessage } from "../agent/modelClient";
+import { generateRepoMap } from "../ast/repoMapEngine";
+import { AgentWorkspace, isAgentWorkspace } from "../workspace/types";
+import { VirtualWorkspace } from "../workspace/virtualWorkspace";
+import { evaluateTwoStage } from "../agent/hitlGate";
+import { discoverInstructions } from "../agent/instructionDiscovery";
+import { StagedOverlayWorkspace } from "../agent/stagedOverlay";
+import { buildFastInfiniteContext } from "../contextManager";
+import {
+  DiffVerificationSummary,
+  executeSelfHealingLoop,
+  SelfHealingLoopOptions,
+} from "../agent/selfHealingLoop";
+import { RollbackManager } from "../diff/rollbackManager";
+import { SubagentRole } from "../agent/subagents";
+import {
+  computeProposedEditContent,
+  editFile as editFileTool,
+  generateUnifiedDiff,
+  getToolDefinitions,
+  normalizeToolPath,
+  readFile as readFileTool,
+  runBash as runBashTool,
+  searchCode as searchCodeTool,
+  spawnSubagent as spawnSubagentTool,
+  STANDARD_TOOL_SCHEMAS,
+  ToolContext,
+  validateSyntaxPreWrite,
+} from "../agent/tools";
+
+export { STANDARD_TOOL_SCHEMAS, getToolDefinitions };
+export type { DiffVerificationSummary };
 
 // ============================================================================
 // Types & Contracts (M3: Agent Workflows Contracts)
@@ -85,11 +116,14 @@ export interface AgentStepEvent {
   message: string;
   toolName?: string;
   toolArgs?: Record<string, any>;
+  verification?: DiffVerificationSummary;
   diffBlock?: {
     filePath: string;
     diff: string;
+    newContent?: string;
     requiresApproval: boolean;
     applied: boolean;
+    verification?: DiffVerificationSummary;
   };
   timestamp: number;
 }
@@ -97,10 +131,14 @@ export interface AgentStepEvent {
 export interface LotCodeRunConfig {
   prompt: string;
   mode: LotAgentMode;
-  workspace: LotCodeWorkspace;
+  workspace: LotCodeWorkspace | AgentWorkspace;
   targetFiles?: string[];
   onEvent?: (event: AgentStepEvent) => void;
   autoApply?: boolean;
+  stage2Confirmed?: boolean;
+  approvalToken?: string;
+  runVerification?: boolean;
+  verificationOptions?: Partial<SelfHealingLoopOptions>;
   maxIterations?: number;
   totalBudgetMs?: number;
   complete?: (messages: ChatMessage[]) => Promise<string>;
@@ -110,12 +148,20 @@ export interface LotCodeRunResult {
   success: boolean;
   summary: string;
   autoApplied: boolean;
-  generatedDiffs: Array<{ filePath: string; diff: string; requiresApproval: boolean; applied: boolean }>;
+  generatedDiffs: Array<{
+    filePath: string;
+    diff: string;
+    newContent?: string;
+    requiresApproval: boolean;
+    applied: boolean;
+    verification?: DiffVerificationSummary;
+  }>;
   appliedPatches: PatchResult[];
   finalFiles: Record<string, string>;
   steps: AgentStepEvent[];
   iterations: number;
   durationMs: number;
+  verification?: DiffVerificationSummary;
 }
 
 // ============================================================================
@@ -1114,43 +1160,80 @@ interface ParsedAction {
   name: string;
   path?: string;
   query?: string;
+  search?: string;
+  replace?: string;
+  patch?: string;
+  content?: string;
+  startLine?: number;
+  endLine?: number;
+  maxResults?: number;
+  includeRepoMap?: boolean;
+  isRegex?: boolean;
+  caseSensitive?: boolean;
+  command?: string;
+  cwd?: string;
+  timeoutMs?: number;
+  maxOutputBytes?: number;
+  role?: string;
+  targetFiles?: string[];
+  maxIterations?: number;
   body: string;
   parsed: boolean;
 }
 
 const PROTOCOL = `You are LOT CODE, an autonomous software engineer working inside a live code workspace.
 
+LANGUAGE POLICY:
+- Respond strictly in English only (no Hinglish or non-English prose) in all thoughts, tool calls, observations, and final summaries.
+
 Work in a loop. On EACH turn reply with EXACTLY ONE action, in this format and nothing else:
 
-<thought>one or two sentences of reasoning</thought>
+<thought>one or two sentences of reasoning in English</thought>
 <action name="ACTION" path="..." query="...">
 BODY
 </action>
 
-Valid actions:
-- list_files            — list every file in the workspace. No path, no body.
-- read_file  path="..." — show a file's current contents. No body.
-- search     query="..."— find a string across the workspace. No body.
-- create_file path="..."— BODY is the COMPLETE contents of a new or fully-rewritten file.
-- edit_file  path="..."— BODY is one or more search/replace blocks, each formatted:
+Standard 5-tool interface (plus finish):
+- read_file     path="..." [startLine="1" endLine="200"] — read a file with 1-based line numbers. Always read an existing file before editing it.
+- search_code   query="..." [path="..." maxResults="50" includeRepoMap="true" isRegex="false"] — search the codebase (ripgrep/regex + optional AST repo map ranking).
+- edit_file     path="..." — create or modify a file. BODY may be one or more SEARCH/REPLACE blocks:
 <<<<<<< SEARCH
 exact existing lines
 =======
 replacement lines
 >>>>>>> REPLACE
-- finish                — BODY is a short summary of everything you changed and how to run/verify it.
+  (or unified diff hunks, or full file content when creating a new file).
+- run_bash      command="..." [cwd="." timeoutMs="15000"] — execute a bounded command in the workspace (requires approval in gated modes).
+- spawn_subagent role="researcher|coder|security_auditor" [targetFiles="a.ts,b.ts" maxIterations="4"] — delegate a focused subtask to an isolated subagent context window; BODY is the English task prompt.
+- finish        — BODY is a concise English summary of everything you changed and how to verify it.
+
+Legacy aliases also accepted: list_files, search, create_file.
 
 Rules:
 - Exactly one <action> per reply. Never combine actions.
-- read a file before editing it. Prefer edit_file for changes; use create_file for new files or full rewrites.
+- Always call read_file on an existing file before calling edit_file on it.
 - Complete, runnable code only. No "// TODO" or "// rest of code" placeholders. Include types and error handling.
 - When the task is done, call finish. Do not keep going.`;
 
 function extractAttr(attrs: string, key: string): string | undefined {
-  const dq = attrs.match(new RegExp(`${key}\\s*=\\s*"([^"]*)"`));
+  const dq = attrs.match(new RegExp(`(?:^|\\s)${key}\\s*=\\s*"([^"]*)"`, "i"));
   if (dq) return dq[1];
-  const sq = attrs.match(new RegExp(`${key}\\s*=\\s*'([^']*)'`));
+  const sq = attrs.match(new RegExp(`(?:^|\\s)${key}\\s*=\\s*'([^']*)'`, "i"));
   if (sq) return sq[1];
+  return undefined;
+}
+
+function parseOptionalInt(val?: string): number | undefined {
+  if (val === undefined || val === "") return undefined;
+  const n = Number(val);
+  return Number.isFinite(n) ? Math.floor(n) : undefined;
+}
+
+function parseOptionalBool(val?: string): boolean | undefined {
+  if (val === undefined || val === "") return undefined;
+  const low = val.trim().toLowerCase();
+  if (low === "true" || low === "1") return true;
+  if (low === "false" || low === "0") return false;
   return undefined;
 }
 
@@ -1158,6 +1241,46 @@ function parseAction(reply: string): ParsedAction {
   const thoughtMatch = reply.match(/<thought>([\s\S]*?)<\/thought>/i);
   const thought = thoughtMatch ? thoughtMatch[1].trim() : "";
 
+  // 1. Check structured <tool_call>{...}</tool_call> JSON format
+  const toolCallMatch = reply.match(/<tool_call>([\s\S]*?)<\/tool_call>/i);
+  if (toolCallMatch) {
+    try {
+      const payload = JSON.parse(toolCallMatch[1].trim());
+      const args = (payload.args || payload.arguments || payload.input || {}) as Record<string, any>;
+      const name = String(payload.toolName || payload.name || "").trim().toLowerCase();
+      if (name) {
+        return {
+          thought,
+          name,
+          path: args.path,
+          query: args.query,
+          search: args.search,
+          replace: args.replace,
+          patch: args.patch,
+          content: args.content,
+          startLine: args.startLine,
+          endLine: args.endLine,
+          maxResults: args.maxResults,
+          includeRepoMap: args.includeRepoMap,
+          isRegex: args.isRegex,
+          caseSensitive: args.caseSensitive,
+          command: args.command,
+          cwd: args.cwd,
+          timeoutMs: args.timeoutMs,
+          maxOutputBytes: args.maxOutputBytes,
+          role: args.role,
+          targetFiles: Array.isArray(args.targetFiles) ? args.targetFiles : undefined,
+          maxIterations: args.maxIterations,
+          body: String(args.content ?? args.patch ?? args.prompt ?? payload.body ?? ""),
+          parsed: true,
+        };
+      }
+    } catch {
+      // Fall through to XML <action> parsing
+    }
+  }
+
+  // 2. Standard XML <action name="..." ...>BODY</action> format
   const actionMatch = reply.match(/<action\b([^>]*)>([\s\S]*?)<\/action>/i);
   if (!actionMatch) {
     return { thought, name: "finish", body: reply.replace(/<\/?thought>/gi, "").trim(), parsed: false };
@@ -1166,12 +1289,48 @@ function parseAction(reply: string): ParsedAction {
   const attrs = actionMatch[1] || "";
   const body = (actionMatch[2] || "").replace(/^\n/, "").replace(/\n\s*$/, "");
   const name = (extractAttr(attrs, "name") || "").trim().toLowerCase();
+  const targetFilesAttr =
+    extractAttr(attrs, "targetFiles") ?? extractAttr(attrs, "target_files") ?? extractAttr(attrs, "files");
 
   return {
     thought,
     name,
     path: extractAttr(attrs, "path"),
     query: extractAttr(attrs, "query"),
+    search: extractAttr(attrs, "search"),
+    replace: extractAttr(attrs, "replace"),
+    startLine: parseOptionalInt(
+      extractAttr(attrs, "startLine") ?? extractAttr(attrs, "start_line") ?? extractAttr(attrs, "start")
+    ),
+    endLine: parseOptionalInt(
+      extractAttr(attrs, "endLine") ?? extractAttr(attrs, "end_line") ?? extractAttr(attrs, "end")
+    ),
+    maxResults: parseOptionalInt(extractAttr(attrs, "maxResults") ?? extractAttr(attrs, "max_results")),
+    includeRepoMap: parseOptionalBool(
+      extractAttr(attrs, "includeRepoMap") ?? extractAttr(attrs, "include_repo_map")
+    ),
+    isRegex: parseOptionalBool(
+      extractAttr(attrs, "isRegex") ?? extractAttr(attrs, "is_regex") ?? extractAttr(attrs, "regex")
+    ),
+    caseSensitive: parseOptionalBool(
+      extractAttr(attrs, "caseSensitive") ?? extractAttr(attrs, "case_sensitive")
+    ),
+    command: extractAttr(attrs, "command") ?? extractAttr(attrs, "cmd"),
+    cwd: extractAttr(attrs, "cwd"),
+    timeoutMs: parseOptionalInt(extractAttr(attrs, "timeoutMs") ?? extractAttr(attrs, "timeout_ms")),
+    maxOutputBytes: parseOptionalInt(
+      extractAttr(attrs, "maxOutputBytes") ?? extractAttr(attrs, "max_output_bytes")
+    ),
+    role: extractAttr(attrs, "role"),
+    targetFiles: targetFilesAttr
+      ? targetFilesAttr
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean)
+      : undefined,
+    maxIterations: parseOptionalInt(
+      extractAttr(attrs, "maxIterations") ?? extractAttr(attrs, "max_iterations")
+    ),
     body,
     parsed: true,
   };
@@ -1182,6 +1341,9 @@ function clip(text: string, max: number): string {
 }
 
 export class LotCodeEngine {
+  // Standardized 5-Tool Schemas
+  static tools = STANDARD_TOOL_SCHEMAS;
+
   // Static Bridge Methods
   static extractReactArtifact = extractReactArtifact;
   static sanitizeReactCode = sanitizeReactCode;
@@ -1218,6 +1380,25 @@ export class LotCodeEngine {
       config.onEvent?.(full);
     };
 
+    const ws: AgentWorkspace = isAgentWorkspace(config.workspace)
+      ? config.workspace
+      : new VirtualWorkspace(config.workspace);
+
+    const readFiles = new Set<string>();
+    const rb = new RollbackManager();
+    const toolCtx: ToolContext = {
+      workspace: ws,
+      readFiles,
+      rollbackManager: rb,
+      mode: config.mode,
+      stage2Confirmed: config.stage2Confirmed ?? autoApply,
+      approvalToken: config.approvalToken,
+      complete,
+      depth: 0,
+      maxSubagentDepth: 1,
+      onEvent: emit,
+    };
+
     emit({
       type: "thought",
       message: `LOT CODE started in ${modeConfig.name} (${config.mode}). ${
@@ -1229,15 +1410,38 @@ export class LotCodeEngine {
       }`,
     });
 
-    const repoMap = clip(config.workspace.generateRepoMap(), 4000);
-    const fileList = config.workspace.listFiles();
+    // F11: Hierarchical AGENTS.md / LOT.md instruction auto-discovery
+    const discovered = await discoverInstructions({
+      workspace: ws,
+      workspaceRoot: ws.mode === "local" ? ws.rootDir : undefined,
+      targetFiles: config.targetFiles,
+    });
+
+    let rawRepoMap = "";
+    if (ws instanceof VirtualWorkspace) {
+      rawRepoMap = ws.generateRepoMap();
+    } else {
+      const wsFiles = await ws.getWorkspaceFiles();
+      const structured: Record<string, { path: string; content: string }> = {};
+      for (const [p, content] of Object.entries(wsFiles)) {
+        structured[p] = { path: p, content };
+      }
+      rawRepoMap = generateRepoMap(structured).formattedMap;
+    }
+
+    const repoMap = clip(rawRepoMap, 4000);
+    const fileList = await ws.listFiles();
     const targetHint =
       config.targetFiles && config.targetFiles.length
         ? `\n\nThe user points you at these files first: ${config.targetFiles.join(", ")}.`
         : "";
 
-    const conversation: ChatMessage[] = [
-      { role: "system", content: PROTOCOL },
+    const modeHint = !allowWrite
+      ? `\n\nMODE CONSTRAINT: Active mode is "${config.mode}" (read-only). Do NOT call run_bash or edit_file. Use only read_file, search_code, spawn_subagent (researcher or security_auditor), and finish.`
+      : "";
+
+    // F12: Keep PROTOCOL byte-identical at index 0; place instructions/summaries at index >= 1
+    const history: ChatMessage[] = [
       {
         role: "user",
         content:
@@ -1245,14 +1449,17 @@ export class LotCodeEngine {
           `WORKSPACE FILES (${fileList.length}):\n${fileList.join("\n") || "(empty workspace)"}\n\n` +
           `REPOSITORY MAP:\n${repoMap || "(no symbols indexed yet)"}` +
           targetHint +
-          `\n\nBegin. Reply with exactly one action.`,
+          modeHint +
+          `\n\nBegin. Reply with exactly one action in English.`,
       },
     ];
+    let rollingSummary = "";
 
     let summary = "";
     let success = false;
     let malformedStreak = 0;
     let iterations = 0;
+    let latestVerification: DiffVerificationSummary | undefined;
 
     for (let i = 0; i < maxIterations; i++) {
       if (Date.now() - startTime > totalBudgetMs) {
@@ -1265,9 +1472,19 @@ export class LotCodeEngine {
       }
       iterations = i + 1;
 
+      const ctxWindow = buildFastInfiniteContext(PROTOCOL, history, rollingSummary, {
+        discoveredInstructions: discovered.mergedPrompt,
+      });
+      const hasPostMsg = Boolean(discovered.mergedPrompt.trim() || ctxWindow.updatedSummary.trim());
+      const keptCount = ctxWindow.optimizedMessages.length - 1 - (hasPostMsg ? 1 : 0);
+      if (keptCount > 0 && keptCount < history.length) {
+        history.splice(0, history.length - keptCount);
+      }
+      rollingSummary = ctxWindow.updatedSummary;
+
       let reply: string;
       try {
-        reply = await complete(conversation);
+        reply = await complete(ctxWindow.optimizedMessages);
       } catch (err: any) {
         emit({ type: "error", message: `Model call failed: ${err?.message || "unknown error"}` });
         summary = "The coding model could not be reached. No changes were applied.";
@@ -1276,7 +1493,7 @@ export class LotCodeEngine {
 
       const action = parseAction(reply);
       if (action.thought) emit({ type: "thought", message: action.thought });
-      conversation.push({ role: "assistant", content: reply });
+      history.push({ role: "assistant", content: reply });
 
       if (!action.parsed) {
         malformedStreak++;
@@ -1286,124 +1503,598 @@ export class LotCodeEngine {
           emit({ type: "done", message: summary });
           break;
         }
-        conversation.push({
+        history.push({
           role: "user",
-          content: "<observation>Your reply had no valid <action>. Reply with exactly one action in the required format.</observation>",
+          content: "<observation>Your reply had no valid <action>. Reply with exactly one action in English using the required format.</observation>",
         });
         continue;
       }
       malformedStreak = 0;
 
+      if (action.name === "finish") {
+        summary = action.body || "Task complete.";
+        success = true;
+        if (modeConfig.enforceSecurityReview && generatedDiffs.length && !latestVerification) {
+          emit({
+            type: "verification",
+            message: `Review: ${generatedDiffs.length} file change(s) generated. ${
+              autoApply ? "Applied automatically." : "Apply from the diff viewer when you're satisfied."
+            }`,
+          });
+        }
+        emit({ type: "done", message: summary });
+        break;
+      }
+
+      // F13: Reasoning-blind 2-stage HITL guard before executing any tool
+      const normalizedToolName =
+        action.name === "search"
+          ? "search_code"
+          : action.name === "bash" || action.name === "exec"
+            ? "run_bash"
+            : action.name === "subagent"
+              ? "spawn_subagent"
+              : action.name;
+
+      const isWriteAction = normalizedToolName === "edit_file" || normalizedToolName === "create_file";
+      const isExecAction = normalizedToolName === "run_bash";
+      const normalizedRole = String(action.role || "researcher").trim().toLowerCase();
+      const isMutatingSubagent =
+        normalizedToolName === "spawn_subagent" &&
+        normalizedRole !== "researcher" &&
+        normalizedRole !== "security_auditor";
+
+      const hitlArgs: Record<string, unknown> = {
+        path: action.path,
+        query: action.query,
+        command: action.command ?? (isExecAction ? action.body : undefined),
+        cwd: action.cwd,
+        role: action.role,
+        targetFiles: action.targetFiles,
+      };
+
+      const stage2Confirmed = isExecAction
+        ? config.stage2Confirmed
+        : isWriteAction || isMutatingSubagent
+          ? config.stage2Confirmed ?? (autoApply ? true : undefined)
+          : undefined;
+
+      const hitlDecision = evaluateTwoStage(
+        { toolName: normalizedToolName, args: hitlArgs, thought: action.thought },
+        {
+          mode: config.mode,
+          stage2Confirmed,
+          approvalToken: config.approvalToken,
+          workspaceRoot: ws.rootDir,
+        }
+      );
+
       let observation = "";
 
-      switch (action.name) {
+      if (hitlDecision.decision === "DENY") {
+        // In read-only modes (plan/audit), safe file edit proposals are still surfaced as unapplied diffs
+        if (isWriteAction && !allowWrite && hitlDecision.policyRule === "READ_ONLY_MODE_RESTRICTED") {
+          const targetPath = action.path || "";
+          if (!targetPath) {
+            observation = "Missing path attribute.";
+          } else {
+            generatedDiffs.push({
+              filePath: targetPath,
+              diff: action.body,
+              newContent: action.body,
+              requiresApproval: true,
+              applied: false,
+            });
+            emit({
+              type: "diff_generated",
+              message: `Proposed change to ${targetPath} (not applied — ${config.mode} mode is read-only)`,
+              diffBlock: {
+                filePath: targetPath,
+                diff: action.body,
+                newContent: action.body,
+                requiresApproval: true,
+                applied: false,
+              },
+            });
+            observation = `Proposed change to ${targetPath} recorded (read-only mode; not applied to the workspace).`;
+          }
+        } else {
+          emit({
+            type: "tool_result",
+            toolName: normalizedToolName,
+            message: `Action blocked by HITL Guard (${hitlDecision.policyRule}): ${hitlDecision.reason}`,
+          });
+          observation = `Action blocked by security policy (${hitlDecision.policyRule}): ${hitlDecision.reason}. Choose an allowed action (read_file, search_code, or finish).`;
+        }
+        history.push({ role: "user", content: `<observation>\n${observation}\n</observation>` });
+        continue;
+      }
+
+      switch (normalizedToolName) {
         case "list_files": {
           emit({ type: "tool_call", toolName: "list_files", message: "Listing workspace files" });
-          const files = config.workspace.listFiles();
+          const files = await ws.listFiles();
           observation = files.length ? files.join("\n") : "(workspace is empty)";
           emit({ type: "tool_result", toolName: "list_files", message: `${files.length} file(s)` });
           break;
         }
 
         case "read_file": {
-          const path = action.path || "";
-          emit({ type: "tool_call", toolName: "read_file", toolArgs: { path }, message: `Reading ${path}` });
-          const file = config.workspace.getFile(path);
-          observation = file ? clip(file.content, 3000) : `File not found: ${path}`;
+          const filePath = action.path || "";
           emit({
-            type: "tool_result",
+            type: "tool_call",
             toolName: "read_file",
-            message: file ? `Read ${path} (${file.content.length} chars)` : `Missing ${path}`,
+            toolArgs: { path: filePath, startLine: action.startLine, endLine: action.endLine },
+            message: `Reading ${filePath}`,
           });
+          try {
+            const readRes = await readFileTool(
+              { path: filePath, startLine: action.startLine, endLine: action.endLine },
+              toolCtx
+            );
+            observation = readRes.found
+              ? clip(readRes.content, 4000)
+              : readRes.error || `File not found: ${filePath}`;
+            emit({
+              type: "tool_result",
+              toolName: "read_file",
+              message: readRes.found
+                ? `Read ${readRes.filePath} (${readRes.totalLines} lines)`
+                : `Missing ${filePath}`,
+            });
+          } catch (err: any) {
+            emit({ type: "error", message: err?.message || `Failed to read ${filePath}` });
+            observation = `Error reading ${filePath}: ${err?.message || "unknown error"}`;
+          }
           break;
         }
 
-        case "search": {
+        case "search_code": {
           const query = action.query || "";
-          emit({ type: "tool_call", toolName: "search", toolArgs: { query }, message: `Searching for "${query}"` });
-          const results = config.workspace.search(query).slice(0, 15);
-          observation = results.length
-            ? results.map((r) => `${r.path}:${r.line}: ${r.text}`).join("\n")
-            : `No matches for "${query}".`;
-          emit({ type: "tool_result", toolName: "search", message: `${results.length} match(es)` });
+          emit({
+            type: "tool_call",
+            toolName: "search_code",
+            toolArgs: {
+              query,
+              path: action.path,
+              maxResults: action.maxResults,
+              includeRepoMap: action.includeRepoMap,
+              isRegex: action.isRegex,
+            },
+            message: `Searching for "${query}"`,
+          });
+          const searchRes = await searchCodeTool(
+            {
+              query,
+              path: action.path,
+              maxResults: action.maxResults ?? 15,
+              includeRepoMap: action.includeRepoMap,
+              isRegex: action.isRegex,
+              caseSensitive: action.caseSensitive,
+            },
+            toolCtx
+          );
+          if (searchRes.error) {
+            observation = `Search error: ${searchRes.error}`;
+          } else {
+            const lines = searchRes.matches.map((r) => `${r.path}:${r.line}: ${r.text}`);
+            const meta = `total_count=${searchRes.total_count}, truncated=${searchRes.truncated}`;
+            const symInfo =
+              searchRes.repoMapSymbols && searchRes.repoMapSymbols.length
+                ? `\nTop RepoMap symbols: ${searchRes.repoMapSymbols
+                    .slice(0, 5)
+                    .map((s) => `${s.filePath}#${s.name}`)
+                    .join(", ")}`
+                : "";
+            observation = lines.length
+              ? `${lines.join("\n")}\n(${meta})${symInfo}`
+              : `No matches for "${query}" (${meta}).`;
+          }
+          emit({
+            type: "tool_result",
+            toolName: "search_code",
+            message: `${searchRes.matches.length}/${searchRes.total_count} match(es)`,
+          });
           break;
         }
 
         case "create_file":
         case "edit_file": {
-          const path = action.path || "";
-          if (!path) {
+          const targetPath = action.path || "";
+          if (!targetPath) {
             observation = "Missing path attribute.";
             break;
           }
-          if (!action.body.trim()) {
-            observation = `No content provided for ${path}.`;
-            break;
+
+          let editPayload: {
+            path: string;
+            search?: string;
+            replace?: string;
+            patch?: string;
+            content?: string;
+          };
+
+          if (action.name === "create_file") {
+            if (!action.body) {
+              observation = `No content provided for ${targetPath}.`;
+              break;
+            }
+            editPayload = { path: targetPath, content: action.body };
+          } else if (action.search !== undefined || action.replace !== undefined) {
+            editPayload = { path: targetPath, search: action.search, replace: action.replace };
+          } else if (action.content !== undefined) {
+            editPayload = { path: targetPath, content: action.content };
+          } else if (action.patch !== undefined) {
+            editPayload = { path: targetPath, patch: action.patch };
+          } else {
+            if (!action.body.trim()) {
+              observation = `No content provided for ${targetPath}.`;
+              break;
+            }
+            const looksLikePatch =
+              /<<<<<<<\s*SEARCH/i.test(action.body) || /^@@\s+-\d+/m.test(action.body);
+            editPayload = looksLikePatch
+              ? { path: targetPath, patch: action.body }
+              : { path: targetPath, content: action.body };
           }
 
           emit({
             type: "tool_call",
             toolName: action.name,
-            toolArgs: { path },
-            message: `${action.name === "create_file" ? "Writing" : "Editing"} ${path}`,
+            toolArgs: { path: targetPath },
+            message: `${action.name === "create_file" ? "Writing" : "Editing"} ${targetPath}`,
           });
 
-          if (!allowWrite) {
-            generatedDiffs.push({ filePath: path, diff: action.body, requiresApproval: true, applied: false });
+          // Stage 2 requires confirmation in `act` mode when `autoApply === false`: stage diff without mutating disk
+          if (hitlDecision.decision === "REQUIRE_CONFIRMATION") {
+            const canonical = normalizeToolPath(targetPath, ws.mode);
+            const existedBefore = await ws.fileExists(canonical);
+            if (existedBefore && !readFiles.has(canonical)) {
+              const errMsg = `Read-before-edit required: call read_file on "${canonical}" before editing an existing file.`;
+              emit({ type: "error", message: errMsg });
+              observation = errMsg;
+              break;
+            }
+            const originalContent = existedBefore ? ((await ws.readFile(canonical)) ?? "") : "";
+            const proposed = computeProposedEditContent(originalContent, existedBefore, canonical, editPayload);
+            if (!proposed.ok) {
+              emit({ type: "error", message: `Could not prepare diff for ${canonical}: ${proposed.error}` });
+              observation = `Failed to prepare diff for ${canonical}: ${proposed.error}`;
+              break;
+            }
+
+            let finalContent = proposed.newContent;
+            let stagedVerification: DiffVerificationSummary;
+
+            if (config.runVerification === false) {
+              const syntaxRes = validateSyntaxPreWrite(canonical, proposed.newContent);
+              if (!syntaxRes.ok) {
+                stagedVerification = {
+                  status: "failed",
+                  syntaxOk: false,
+                  lintTypecheckOk: false,
+                  testsOk: false,
+                  attempts: 1,
+                  errors: syntaxRes.errors,
+                };
+                latestVerification = stagedVerification;
+                emit({
+                  type: "verification",
+                  message: `Pre-write verification failed for ${canonical}: ${syntaxRes.errors.join("; ")}`,
+                  verification: stagedVerification,
+                });
+                emit({ type: "error", message: `Syntax check failed for ${canonical}: ${syntaxRes.errors.join("; ")}` });
+                observation = `Pre-write syntax check failed for ${canonical}: ${syntaxRes.errors.join("; ")}`;
+                break;
+              }
+              stagedVerification = {
+                status: "unverified",
+                syntaxOk: true,
+                lintTypecheckOk: false,
+                testsOk: false,
+                attempts: 0,
+                errors: [],
+              };
+              latestVerification = stagedVerification;
+              emit({
+                type: "verification",
+                message: `Verification skipped (runVerification=false) for ${canonical}; syntax check passed (awaiting approval).`,
+                verification: stagedVerification,
+              });
+            } else {
+              emit({
+                type: "verification",
+                message: `Running verification pipeline for ${canonical} (staged preview)...`,
+                verification: {
+                  status: "running",
+                  syntaxOk: false,
+                  lintTypecheckOk: false,
+                  testsOk: false,
+                  attempts: 1,
+                  errors: [],
+                },
+              });
+
+              const overlayWs = new StagedOverlayWorkspace(ws, { [canonical]: proposed.newContent });
+              try {
+                const healRes = await executeSelfHealingLoop(canonical, proposed.newContent, {
+                  maxAttempts: 3,
+                  workspace: overlayWs,
+                  ...config.verificationOptions,
+                });
+                finalContent = healRes.finalCode;
+                stagedVerification = healRes.verification;
+              } finally {
+                await overlayWs.destroy();
+              }
+
+              latestVerification = stagedVerification;
+              emit({
+                type: "verification",
+                message:
+                  stagedVerification.status === "passed"
+                    ? `Verification passed for ${canonical} (${stagedVerification.attempts} attempt(s), awaiting approval).`
+                    : `Verification failed for ${canonical}: ${stagedVerification.errors.join("; ")}`,
+                verification: stagedVerification,
+              });
+
+              if (!stagedVerification.syntaxOk) {
+                emit({ type: "error", message: `Syntax check failed for ${canonical}: ${stagedVerification.errors.join("; ")}` });
+                observation = `Pre-write syntax check failed for ${canonical}: ${stagedVerification.errors.join("; ")}`;
+                break;
+              }
+            }
+
+            const unified = generateUnifiedDiff(canonical, originalContent, finalContent);
+            generatedDiffs.push({
+              filePath: canonical,
+              diff: unified,
+              newContent: finalContent,
+              requiresApproval: true,
+              applied: false,
+              verification: stagedVerification,
+            });
             emit({
               type: "diff_generated",
-              message: `Proposed change to ${path} (not applied — ${config.mode} mode is read-only)`,
-              diffBlock: { filePath: path, diff: action.body, requiresApproval: true, applied: false },
+              message: `Prepared change to ${canonical} — awaiting your approval`,
+              verification: stagedVerification,
+              diffBlock: {
+                filePath: canonical,
+                diff: unified,
+                newContent: finalContent,
+                requiresApproval: true,
+                applied: false,
+                verification: stagedVerification,
+              },
             });
-            observation = `Proposed change to ${path} recorded (read-only mode; not applied to the workspace).`;
+            observation =
+              stagedVerification.status === "passed"
+                ? `Prepared verified diff for ${canonical} (requires approval before writing to workspace).`
+                : stagedVerification.status === "unverified"
+                  ? `Prepared unverified diff for ${canonical} (requires approval before writing to workspace).`
+                  : `Prepared diff for ${canonical} with verification failures (${stagedVerification.errors.join("; ")}); requires approval before writing to workspace.`;
             break;
           }
 
-          const result = config.workspace.applyPatch(path, action.body);
-          appliedPatches.push(result);
-          const requiresApproval = !autoApply;
-          generatedDiffs.push({ filePath: path, diff: action.body, requiresApproval, applied: result.success });
+          // Confirmed / auto-apply edit via F8 edit_file tool
+          const editRes = await editFileTool(editPayload, toolCtx);
 
-          if (result.success) {
-            const updated = config.workspace.getFile(path);
-            emit({
-              type: "diff_generated",
-              message: `${action.name === "create_file" ? "Created" : "Edited"} ${path} (${result.appliedLines} change(s))${
-                requiresApproval ? " — awaiting your approval" : ""
-              }`,
-              diffBlock: { filePath: path, diff: updated?.content ?? action.body, requiresApproval, applied: true },
+          if (!editRes.applied) {
+            if (!editRes.syntaxCheck.ok) {
+              const failedSyntaxVerification: DiffVerificationSummary = {
+                status: "failed",
+                syntaxOk: false,
+                lintTypecheckOk: false,
+                testsOk: false,
+                attempts: 1,
+                errors: editRes.syntaxCheck.errors,
+              };
+              latestVerification = failedSyntaxVerification;
+              emit({
+                type: "verification",
+                message: `Verification failed for ${editRes.filePath}: ${editRes.syntaxCheck.errors.join("; ")}`,
+                verification: failedSyntaxVerification,
+              });
+            }
+            appliedPatches.push({
+              filePath: editRes.filePath,
+              success: false,
+              appliedLines: 0,
+              rejectedLines: 1,
+              error: editRes.error,
             });
-            observation = `Applied to ${path}. ${result.appliedLines} change(s), ${result.rejectedLines} rejected.`;
-          } else {
-            emit({ type: "error", message: `Could not apply change to ${path}: ${result.error}` });
-            observation = `Failed to apply to ${path}: ${result.error}. If a SEARCH block didn't match, read the file again and retry.`;
+            emit({
+              type: "error",
+              message: `Could not apply change to ${editRes.filePath}: ${editRes.error}`,
+            });
+            observation = `Failed to apply to ${editRes.filePath}: ${editRes.error}`;
+            break;
+          }
+
+          const preEditContent = rb.getSnapshot(editRes.snapshotId)?.originalContent ?? "";
+          let finalContent = editRes.newContent;
+          let verificationSummary: DiffVerificationSummary = {
+            status: "unverified",
+            syntaxOk: editRes.syntaxCheck.ok,
+            lintTypecheckOk: false,
+            testsOk: false,
+            attempts: 0,
+            errors: [],
+          };
+
+          if (config.runVerification !== false) {
+            emit({
+              type: "verification",
+              message: `Running verification pipeline for ${editRes.filePath}...`,
+              verification: {
+                status: "running",
+                syntaxOk: true,
+                lintTypecheckOk: false,
+                testsOk: false,
+                attempts: 1,
+                errors: [],
+              },
+            });
+
+            const healRes = await executeSelfHealingLoop(editRes.filePath, editRes.newContent, {
+              maxAttempts: 3,
+              workspace: ws,
+              ...config.verificationOptions,
+            });
+            finalContent = healRes.finalCode;
+            if (finalContent !== editRes.newContent) {
+              await ws.writeFile(editRes.filePath, finalContent);
+            }
+            verificationSummary = healRes.verification;
+          }
+
+          latestVerification = verificationSummary;
+          emit({
+            type: "verification",
+            message:
+              verificationSummary.status === "passed"
+                ? `Verification passed for ${editRes.filePath} (${verificationSummary.attempts} attempt(s)).`
+                : verificationSummary.status === "unverified"
+                  ? `Verification skipped (runVerification=false) for ${editRes.filePath}; syntax check passed.`
+                  : `Verification failed for ${editRes.filePath}: ${verificationSummary.errors.join("; ")}`,
+            verification: verificationSummary,
+          });
+
+          const finalDiff = generateUnifiedDiff(editRes.filePath, preEditContent, finalContent);
+          const requiresApproval = !autoApply;
+
+          appliedPatches.push({
+            filePath: editRes.filePath,
+            success: true,
+            appliedLines: finalContent.split(/\r?\n/).length,
+            rejectedLines: 0,
+            newContent: finalContent,
+          });
+          generatedDiffs.push({
+            filePath: editRes.filePath,
+            diff: finalDiff,
+            newContent: finalContent,
+            requiresApproval,
+            applied: true,
+            verification: verificationSummary,
+          });
+
+          emit({
+            type: "diff_generated",
+            message: `${action.name === "create_file" ? "Created" : "Edited"} ${editRes.filePath}${
+              requiresApproval ? " — awaiting your approval" : ""
+            }`,
+            verification: verificationSummary,
+            diffBlock: {
+              filePath: editRes.filePath,
+              diff: finalDiff,
+              newContent: finalContent,
+              requiresApproval,
+              applied: true,
+              verification: verificationSummary,
+            },
+          });
+
+          observation =
+            verificationSummary.status === "passed"
+              ? `Applied and verified ${editRes.filePath} cleanly.`
+              : verificationSummary.status === "unverified"
+                ? `Applied ${editRes.filePath} (syntax check passed; full verification skipped with runVerification=false).`
+                : `Applied ${editRes.filePath}, but verification reported failures: ${verificationSummary.errors.join("; ")}`;
+          break;
+        }
+
+        case "run_bash": {
+          const command = action.command ?? action.body ?? "";
+          emit({
+            type: "tool_call",
+            toolName: "run_bash",
+            toolArgs: { command, cwd: action.cwd, timeoutMs: action.timeoutMs },
+            message: `Running command: ${command}`,
+          });
+
+          if (hitlDecision.decision === "REQUIRE_CONFIRMATION") {
+            emit({
+              type: "error",
+              message: `Command requires Stage 2 human confirmation: ${command}`,
+            });
+            observation = `Command execution blocked pending Stage 2 confirmation: ${hitlDecision.reason}`;
+            break;
+          }
+
+          try {
+            const bashRes = await runBashTool(
+              {
+                command,
+                cwd: action.cwd,
+                timeoutMs: action.timeoutMs,
+                maxOutputBytes: action.maxOutputBytes,
+              },
+              toolCtx
+            );
+            emit({
+              type: "tool_result",
+              toolName: "run_bash",
+              message: `Command exited with code ${bashRes.exitCode}${bashRes.truncated ? " (truncated)" : ""}`,
+            });
+            observation =
+              `exitCode=${bashRes.exitCode}, truncated=${bashRes.truncated}\n` +
+              (bashRes.stdout ? `STDOUT:\n${clip(bashRes.stdout, 2000)}\n` : "") +
+              (bashRes.stderr ? `STDERR:\n${clip(bashRes.stderr, 1000)}` : "");
+          } catch (err: any) {
+            emit({ type: "error", message: err?.message || "Command execution failed" });
+            observation = `Command error: ${err?.message || "unknown error"}`;
           }
           break;
         }
 
-        case "finish": {
-          summary = action.body || "Task complete.";
-          success = true;
-          if (modeConfig.enforceSecurityReview && generatedDiffs.length) {
+        case "spawn_subagent": {
+          const role = (action.role || "researcher") as SubagentRole;
+          const subPrompt = action.body || action.query || "";
+          emit({
+            type: "tool_call",
+            toolName: "spawn_subagent",
+            toolArgs: { role, targetFiles: action.targetFiles, maxIterations: action.maxIterations },
+            message: `Spawning isolated ${role} subagent`,
+          });
+
+          if (hitlDecision.decision === "REQUIRE_CONFIRMATION") {
             emit({
-              type: "verification",
-              message: `Review: ${generatedDiffs.length} file change(s) generated. ${
-                autoApply ? "Applied automatically." : "Apply from the diff viewer when you're satisfied."
-              }`,
+              type: "error",
+              message: `Subagent (${role}) requires Stage 2 human confirmation.`,
             });
+            observation = `Subagent delegation (${role}) blocked pending Stage 2 confirmation: ${hitlDecision.reason}`;
+            break;
           }
-          emit({ type: "done", message: summary });
+
+          const subRes = await spawnSubagentTool(
+            {
+              role,
+              prompt: subPrompt,
+              targetFiles: action.targetFiles,
+              maxIterations: action.maxIterations,
+            },
+            toolCtx
+          );
+          emit({
+            type: "tool_result",
+            toolName: "spawn_subagent",
+            message: `Subagent (${subRes.role}) finished in ${subRes.durationMs}ms (${subRes.filesRead.length} file(s) read)`,
+          });
+          observation =
+            `Subagent (${subRes.role}) summary: ${subRes.summary}\n` +
+            `Files read: ${subRes.filesRead.join(", ") || "none"}\n` +
+            (subRes.findings.length ? `Findings:\n- ${subRes.findings.join("\n- ")}` : "Findings: none");
           break;
         }
 
         default: {
-          observation = `Unknown action "${action.name}". Use list_files, read_file, search, create_file, edit_file, or finish.`;
+          observation = `Unknown action "${action.name}". Use read_file, search_code, edit_file, run_bash, spawn_subagent, or finish.`;
           break;
         }
       }
 
-      if (action.name === "finish") break;
-      conversation.push({ role: "user", content: `<observation>\n${observation}\n</observation>` });
+      history.push({ role: "user", content: `<observation>\n${observation}\n</observation>` });
     }
 
     if (!summary) {
@@ -1417,10 +2108,11 @@ export class LotCodeEngine {
       autoApplied: autoApply && allowWrite,
       generatedDiffs,
       appliedPatches,
-      finalFiles: config.workspace.getAllFiles(),
+      finalFiles: await ws.getWorkspaceFiles(),
       steps,
       iterations,
       durationMs: Date.now() - startTime,
+      verification: latestVerification,
     };
   }
 }

@@ -289,7 +289,7 @@ export const AutonomousActionCard: React.FC<WorkspaceCanvasProps<ActionCardPaylo
                 ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/30"
                 : status === "rejected"
                 ? "bg-red-500/20 text-red-300 border border-red-500/30"
-                : "bg-amber-500/20 text-amber-300 border border-amber-500/30 animate-pulse"
+                : "bg-amber-500/20 text-amber-300 border border-amber-500/30"
             }`}
           >
             {status === "completed" && <CheckCircle2 className="w-3 h-3" />}
@@ -562,7 +562,7 @@ export const AutonomousActionCard: React.FC<WorkspaceCanvasProps<ActionCardPaylo
                               act.status === "success"
                                 ? "bg-emerald-950 text-emerald-400"
                                 : act.status === "running"
-                                ? "bg-blue-950 text-blue-400 animate-pulse"
+                                ? "bg-blue-950 text-blue-400"
                                 : "bg-zinc-800 text-zinc-500"
                             }`}
                           >

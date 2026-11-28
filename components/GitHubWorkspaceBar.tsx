@@ -158,7 +158,7 @@ export function GitHubWorkspaceBar({
               className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-950/60 border border-emerald-800/80 text-emerald-300 font-mono text-[11px] shrink-0"
               title={`${fileCount} files in active workspace`}
             >
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
               <span>● {fileCount} modified file{fileCount !== 1 ? 's' : ''}</span>
             </span>
           )}

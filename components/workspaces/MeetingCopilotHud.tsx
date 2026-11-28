@@ -262,7 +262,7 @@ export const MeetingCopilotHud: React.FC<WorkspaceCanvasProps<MeetingCopilotPayl
             onClick={toggleRecording}
             className={`px-3 py-1 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-all shadow-md ${
               isRecording
-                ? "bg-rose-600 hover:bg-rose-500 text-white animate-pulse"
+                ? "bg-rose-600 hover:bg-rose-500 text-white"
                 : "bg-zinc-800 hover:bg-zinc-700 text-zinc-200 border border-zinc-700"
             }`}
           >
@@ -292,7 +292,7 @@ export const MeetingCopilotHud: React.FC<WorkspaceCanvasProps<MeetingCopilotPayl
         <div className="absolute top-2 left-4 text-[10px] font-mono text-zinc-500 flex items-center gap-1">
           <span
             className={`w-1.5 h-1.5 rounded-full ${
-              isRecording ? "bg-rose-500 animate-ping" : "bg-zinc-600"
+              isRecording ? "bg-rose-500" : "bg-zinc-600"
             }`}
           />
           <span>{isRecording ? "Streaming Whisper ASR" : "Microphone Idle"}</span>

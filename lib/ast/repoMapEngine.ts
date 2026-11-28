@@ -5,13 +5,77 @@
  * and formats top definitions within a strict token budget for LLM context injection.
  */
 
-import { AstSymbol, FileImport, FileParseResult, RepoMapResult, TopSymbolSummary } from "./types";
+import { createHash } from "crypto";
+import {
+  AstSymbol,
+  FileImport,
+  FileParseResult,
+  RepoMapCacheEntry,
+  RepoMapCacheStats,
+  RepoMapOptions,
+  RepoMapResult,
+  TopSymbolSummary
+} from "./types";
 import { parseTypeScriptFile } from "./tsAstParser";
 import { parsePythonFile } from "./pythonAstParser";
 
 export * from "./types";
 export { parseTypeScriptAst, parseTypeScriptFile } from "./tsAstParser";
 export { parsePythonAst, parsePythonFile } from "./pythonAstParser";
+
+const defaultParseCache = new Map<string, RepoMapCacheEntry>();
+let cumulativeCacheHits = 0;
+let cumulativeCacheMisses = 0;
+
+export function estimateRepoMapTokens(text: string): number {
+  return Math.ceil((text || "").length / 4);
+}
+
+export function getRepoMapCacheStats(): RepoMapCacheStats {
+  return {
+    hits: cumulativeCacheHits,
+    misses: cumulativeCacheMisses,
+    size: defaultParseCache.size,
+  };
+}
+
+export function clearRepoMapCache(): void {
+  defaultParseCache.clear();
+  cumulativeCacheHits = 0;
+  cumulativeCacheMisses = 0;
+}
+
+function hashContent(content: string): string {
+  if (typeof createHash === "function") {
+    return createHash("sha256").update(content, "utf8").digest("hex");
+  }
+  // Browser-bundle safe deterministic fallback when webpack aliases crypto: false
+  let h1 = 0x811c9dc5;
+  let h2 = 0x811c9dc5;
+  for (let i = 0; i < content.length; i++) {
+    const ch = content.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 0x01000193);
+    h2 = Math.imul(h2 ^ (ch + i), 0x85ebca6b);
+  }
+  return (h1 >>> 0).toString(16).padStart(8, "0") + (h2 >>> 0).toString(16).padStart(8, "0");
+}
+
+function cloneFileParseResult(res: FileParseResult): FileParseResult {
+  return {
+    filePath: res.filePath,
+    symbols: res.symbols.map((s) => ({
+      ...s,
+      outgoingRefs: Array.isArray(s.outgoingRefs) ? [...s.outgoingRefs] : new Set(s.outgoingRefs),
+      incomingRefs: undefined,
+      pageRank: undefined,
+    })),
+    imports: res.imports.map((imp) => ({
+      ...imp,
+      specifiers: imp.specifiers.map((sp) => ({ ...sp })),
+    })),
+    exports: [...res.exports],
+  };
+}
 
 interface ResolvedGraphNode {
   symbol: AstSymbol;
@@ -287,28 +351,75 @@ export function computePageRank(
   return ranks;
 }
 
+function renderMapForSymbolCount(
+  sortedSymbols: AstSymbol[],
+  count: number,
+  totalFileCount: number,
+  maxTokens: number
+): string {
+  const selected = sortedSymbols.slice(0, count);
+  const fileGroups = new Map<string, AstSymbol[]>();
+  for (const sym of selected) {
+    if (!fileGroups.has(sym.filePath)) {
+      fileGroups.set(sym.filePath, []);
+    }
+    fileGroups.get(sym.filePath)!.push(sym);
+  }
+
+  const sortedFiles = Array.from(fileGroups.entries()).sort((a, b) => {
+    const topA = a[1][0]?.pageRank || 0;
+    const topB = b[1][0]?.pageRank || 0;
+    if (topB !== topA) return topB - topA;
+    return a[0].localeCompare(b[0]);
+  });
+
+  let output = "### LOT WORKSPACE REPOSITORY TOPOLOGY MAP\n";
+  output += `Total indexed symbols: ${sortedSymbols.length} across ${totalFileCount} files (PageRank d=0.85)\n\n`;
+
+  for (const [filePath, fileSyms] of sortedFiles) {
+    const fileRank = (fileSyms[0]?.pageRank || 0).toFixed(4);
+    output += `📁 **${filePath}** (Top Rank: ${fileRank})\n`;
+    for (const sym of fileSyms) {
+      const docStr = sym.docstring ? `\n    // ${sym.docstring}` : "";
+      output += `  ├── [${sym.kind}] ${sym.signature}${docStr} (line ${sym.line})\n`;
+    }
+  }
+
+  if (count < sortedSymbols.length) {
+    output += `\n... (+${sortedSymbols.length - count} more symbols omitted to fit ${maxTokens} token budget)\n`;
+  }
+
+  return output.trim();
+}
+
 /**
  * Format repository map within configurable token budget (~1,500 tokens default)
+ * Uses O(log N) binary search over PageRank-sorted symbols to maximize definitions within maxTokens.
  */
 export function formatRepoMap(
   symbols: AstSymbol[],
   maxTokens = 1500
 ): { formattedMap: string; tokenEstimate: number; topSymbols: TopSymbolSummary[] } {
   if (symbols.length === 0) {
+    const emptyMap = "### LOT REPOSITORY TOPOLOGY MAP\n(No symbols detected)";
     return {
-      formattedMap: "### LOT REPOSITORY TOPOLOGY MAP\n(No symbols detected)",
-      tokenEstimate: 12,
+      formattedMap: emptyMap,
+      tokenEstimate: estimateRepoMapTokens(emptyMap),
       topSymbols: []
     };
   }
 
-  // Target character limit (~4 chars per token)
-  const maxChars = maxTokens * 4;
+  // Deterministic sort: PageRank descending, then filePath, line, name
+  const sortedSymbols = [...symbols].sort((a, b) => {
+    const rankDiff = (b.pageRank || 0) - (a.pageRank || 0);
+    if (rankDiff !== 0) return rankDiff;
+    const fileCmp = a.filePath.localeCompare(b.filePath);
+    if (fileCmp !== 0) return fileCmp;
+    if (a.line !== b.line) return a.line - b.line;
+    return a.name.localeCompare(b.name);
+  });
 
-  // Sort all symbols by PageRank descending
-  const sortedSymbols = [...symbols].sort((a, b) => (b.pageRank || 0) - (a.pageRank || 0));
-
-  // Build top symbols summary list
+  // Build top symbols summary list (all indexed symbols preserved for callers)
   const topSymbols: TopSymbolSummary[] = sortedSymbols.map(s => ({
     id: s.id,
     name: s.name,
@@ -318,66 +429,55 @@ export function formatRepoMap(
     pageRank: Number((s.pageRank || 0).toFixed(6))
   }));
 
-  // Group symbols by file path
-  const fileGroups = new Map<string, AstSymbol[]>();
-  for (const sym of sortedSymbols) {
-    if (!fileGroups.has(sym.filePath)) {
-      fileGroups.set(sym.filePath, []);
-    }
-    fileGroups.get(sym.filePath)!.push(sym);
+  if (maxTokens <= 0) {
+    const zeroBudgetMap = "### LOT WORKSPACE REPOSITORY TOPOLOGY MAP\n(0 symbols included; 0 token budget)";
+    return {
+      formattedMap: zeroBudgetMap,
+      tokenEstimate: estimateRepoMapTokens(zeroBudgetMap),
+      topSymbols
+    };
   }
 
-  // Order file groups by highest-ranked symbol in each file
-  const sortedFiles = Array.from(fileGroups.entries()).sort((a, b) => {
-    const topA = a[1][0]?.pageRank || 0;
-    const topB = b[1][0]?.pageRank || 0;
-    return topB - topA;
-  });
+  const distinctFiles = new Set(sortedSymbols.map((s) => s.filePath));
+  const totalFileCount = distinctFiles.size;
 
-  let output = "### LOT WORKSPACE REPOSITORY TOPOLOGY MAP\n";
-  output += `Total indexed symbols: ${symbols.length} across ${sortedFiles.length} files (PageRank d=0.85)\n\n`;
-
-  let currentChars = output.length;
-  let includedCount = 0;
-  let truncated = false;
-
-  for (const [filePath, fileSyms] of sortedFiles) {
-    if (currentChars >= maxChars - 100) {
-      truncated = true;
-      break;
-    }
-
-    const fileRank = (fileSyms[0]?.pageRank || 0).toFixed(4);
-    let fileBlock = `📁 **${filePath}** (Top Rank: ${fileRank})\n`;
-
-    for (const sym of fileSyms) {
-      const docStr = sym.docstring ? `\n    // ${sym.docstring}` : "";
-      const symLine = `  ├── [${sym.kind}] ${sym.signature}${docStr} (line ${sym.line})\n`;
-
-      if (currentChars + fileBlock.length + symLine.length > maxChars) {
-        truncated = true;
-        break;
-      }
-
-      fileBlock += symLine;
-      includedCount++;
-    }
-
-    output += fileBlock;
-    currentChars = output.length;
-
-    if (truncated) break;
+  // Fast path: full map fits inside budget
+  const fullMap = renderMapForSymbolCount(sortedSymbols, sortedSymbols.length, totalFileCount, maxTokens);
+  if (estimateRepoMapTokens(fullMap) <= maxTokens) {
+    return {
+      formattedMap: fullMap,
+      tokenEstimate: estimateRepoMapTokens(fullMap),
+      topSymbols
+    };
   }
 
-  if (truncated && includedCount < symbols.length) {
-    output += `\n... (+${symbols.length - includedCount} more symbols omitted to fit ${maxTokens} token budget)\n`;
+  // O(log N) binary search for maximal symbol count fitting within maxTokens
+  let lo = 0;
+  let hi = sortedSymbols.length - 1;
+  let bestCount = 0;
+  let bestText = renderMapForSymbolCount(sortedSymbols, 0, totalFileCount, maxTokens);
+
+  while (lo <= hi) {
+    const mid = Math.floor((lo + hi) / 2);
+    const candidate = renderMapForSymbolCount(sortedSymbols, mid, totalFileCount, maxTokens);
+    if (estimateRepoMapTokens(candidate) <= maxTokens) {
+      bestCount = mid;
+      bestText = candidate;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
   }
 
-  const tokenEstimate = Math.ceil(output.length / 4);
+  // Tiny-budget guard: if even 0 symbols (header + omission footer) exceeds maxTokens
+  if (bestCount === 0 && estimateRepoMapTokens(bestText) > maxTokens) {
+    const maxChars = Math.max(0, Math.floor(maxTokens * 4));
+    bestText = bestText.slice(0, maxChars).trimEnd();
+  }
 
   return {
-    formattedMap: output.trim(),
-    tokenEstimate,
+    formattedMap: bestText,
+    tokenEstimate: estimateRepoMapTokens(bestText),
     topSymbols
   };
 }
@@ -387,20 +487,59 @@ export function formatRepoMap(
  */
 export function generateRepoMap(
   files: Record<string, { path: string; content: string }>,
-  maxTokens = 1500
+  maxTokensOrOptions: number | RepoMapOptions = 1500
 ): RepoMapResult {
+  const options: RepoMapOptions =
+    typeof maxTokensOrOptions === "number"
+      ? { maxTokens: maxTokensOrOptions }
+      : maxTokensOrOptions || {};
+
+  const maxTokens = options.maxTokens ?? 1500;
+  const useCache = options.useCache !== false;
+  const activeCache = options.cache ?? defaultParseCache;
+  const usingDefaultCache = !options.cache;
+
+  let runHits = 0;
+  let runMisses = 0;
+
   const parseResults = new Map<string, FileParseResult>();
 
-  // 1. Parse all workspace files based on language extension
+  // 1. Parse all workspace files based on language extension (with SHA-256 content-hash cache)
   for (const [rawPath, file] of Object.entries(files)) {
     const cleanPath = (file.path || rawPath).replace(/\\/g, "/");
     const content = file.content || "";
+    const isTsLike = /\.(ts|tsx|js|jsx|mts|cts|mjs|cjs)$/i.test(cleanPath);
+    const isPy = /\.py$/i.test(cleanPath);
 
-    if (/\.(ts|tsx|js|jsx|mts|cts|mjs|cjs)$/i.test(cleanPath)) {
-      parseResults.set(cleanPath, parseTypeScriptFile(cleanPath, content));
-    } else if (/\.py$/i.test(cleanPath)) {
-      parseResults.set(cleanPath, parsePythonFile(cleanPath, content));
+    if (!isTsLike && !isPy) {
+      continue;
     }
+
+    const contentHash = hashContent(content);
+    const cached = useCache ? activeCache.get(cleanPath) : undefined;
+
+    if (cached && cached.hash === contentHash) {
+      runHits++;
+      if (usingDefaultCache) cumulativeCacheHits++;
+      parseResults.set(cleanPath, cloneFileParseResult(cached.result));
+      continue;
+    }
+
+    runMisses++;
+    if (usingDefaultCache) cumulativeCacheMisses++;
+
+    const parsed = isTsLike
+      ? parseTypeScriptFile(cleanPath, content)
+      : parsePythonFile(cleanPath, content);
+
+    if (useCache) {
+      activeCache.set(cleanPath, {
+        hash: contentHash,
+        result: cloneFileParseResult(parsed),
+      });
+    }
+
+    parseResults.set(cleanPath, parsed);
   }
 
   // 2. Build symbol reference graph
@@ -422,6 +561,11 @@ export function generateRepoMap(
     formattedMap,
     tokenEstimate,
     symbolCount: allSymbols.length,
-    topSymbols
+    topSymbols,
+    cacheStats: {
+      hits: runHits,
+      misses: runMisses,
+      size: activeCache.size,
+    },
   };
 }

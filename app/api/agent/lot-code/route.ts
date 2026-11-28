@@ -1,17 +1,16 @@
 import { NextRequest, NextResponse } from "next/server";
 import { LotCodeEngine, AgentStepEvent } from "@/lib/agent/lotCodeEngine";
-import { LotCodeWorkspace } from "@/lib/agent/lotCodeWorkspace";
 import { LotAgentMode, LOT_MODES } from "@/lib/agent/modes";
 import { verifyJwt } from "@/lib/auth";
 import { checkRateLimit } from "@/lib/rateLimiter";
 import { isModelConfigured } from "@/lib/agent/modelClient";
+import { AgentWorkspace, WorkspaceMode, createAgentWorkspace } from "@/lib/workspace";
 
 export const runtime = "nodejs";
 // The agent runs a multi-step model loop; give it more than the default budget.
 export const maxDuration = 60;
 
-const MAX_WORKSPACE_FILES = 200;
-const MAX_WORKSPACE_BYTES = 5 * 1024 * 1024;
+const VALID_WORKSPACE_MODES = new Set<WorkspaceMode>(["virtual", "local", "cloud"]);
 
 export async function POST(req: NextRequest) {
   try {
@@ -39,7 +38,16 @@ export async function POST(req: NextRequest) {
     }
 
     const body = await req.json();
-    const { prompt, mode = "act", targetFiles = [], workspaceFiles = {}, autoApply } = body;
+    const {
+      prompt,
+      mode = "act",
+      targetFiles = [],
+      workspaceFiles = {},
+      autoApply,
+      workspaceMode,
+      backend,
+      workspaceConfig = {},
+    } = body || {};
 
     if (!prompt || typeof prompt !== "string" || !prompt.trim()) {
       return NextResponse.json(
@@ -63,6 +71,14 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    const requestedMode = (workspaceMode ?? backend ?? "virtual") as string;
+    if (!VALID_WORKSPACE_MODES.has(requestedMode as WorkspaceMode)) {
+      return NextResponse.json(
+        { error: `Unknown workspaceMode "${requestedMode}". Expected one of: virtual, local, cloud.` },
+        { status: 400 }
+      );
+    }
+
     if (!Array.isArray(targetFiles) || targetFiles.some((f) => typeof f !== "string")) {
       return NextResponse.json({ error: "targetFiles must be an array of strings" }, { status: 400 });
     }
@@ -71,33 +87,71 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "workspaceFiles must be an object" }, { status: 400 });
     }
 
-    const workspaceEntries = Object.entries(workspaceFiles as Record<string, unknown>);
-    if (workspaceEntries.length > MAX_WORKSPACE_FILES) {
-      return NextResponse.json(
-        { error: `Workspace exceeds the ${MAX_WORKSPACE_FILES} file limit.` },
-        { status: 413 }
-      );
-    }
-    let totalBytes = 0;
-    for (const [filePath, content] of workspaceEntries) {
+    const normalizedFiles: Record<string, string> = {};
+    for (const [filePath, content] of Object.entries(workspaceFiles as Record<string, unknown>)) {
       if (typeof content !== "string") {
         return NextResponse.json(
           { error: `Workspace file "${filePath}" must be a string.` },
           { status: 400 }
         );
       }
-      totalBytes += Buffer.byteLength(content, "utf-8");
-    }
-    if (totalBytes > MAX_WORKSPACE_BYTES) {
-      return NextResponse.json({ error: "Workspace payload is too large." }, { status: 413 });
+      normalizedFiles[filePath] = content;
     }
 
-    const workspace = new LotCodeWorkspace(workspaceFiles);
+    if (workspaceConfig !== null && (typeof workspaceConfig !== "object" || Array.isArray(workspaceConfig))) {
+      return NextResponse.json({ error: "workspaceConfig must be an object" }, { status: 400 });
+    }
 
-    // If workspace is empty, provide default project scaffolding
-    if (workspace.listFiles().length === 0) {
-      workspace.setFile("src/index.ts", `// Application Entrypoint\nexport const version = "1.0.0";\n`);
-      workspace.setFile("package.json", `{\n  "name": "lot-project",\n  "version": "1.0.0"\n}\n`);
+    const cfg = (workspaceConfig || {}) as Record<string, any>;
+    let workspace: AgentWorkspace;
+    let isEphemeral = false;
+
+    try {
+      if (requestedMode === "local") {
+        if (!cfg.rootDir || typeof cfg.rootDir !== "string") {
+          return NextResponse.json(
+            { error: "workspaceConfig.rootDir is required for local workspace mode." },
+            { status: 400 }
+          );
+        }
+        const useWorktree = Boolean(cfg.useWorktree);
+        isEphemeral = useWorktree && cfg.cleanupWorktreeOnDestroy !== false;
+        workspace = await createAgentWorkspace({
+          mode: "local",
+          rootDir: cfg.rootDir,
+          useWorktree,
+          branch: typeof cfg.branch === "string" ? cfg.branch : undefined,
+          worktreeDir: typeof cfg.worktreeDir === "string" ? cfg.worktreeDir : undefined,
+          baseRef: typeof cfg.baseRef === "string" ? cfg.baseRef : undefined,
+          cleanupWorktreeOnDestroy: isEphemeral,
+        });
+      } else if (requestedMode === "cloud") {
+        isEphemeral = !cfg.sandboxId;
+        workspace = await createAgentWorkspace({
+          mode: "cloud",
+          rootDir: typeof cfg.rootDir === "string" ? cfg.rootDir : undefined,
+          sandboxId: typeof cfg.sandboxId === "string" ? cfg.sandboxId : undefined,
+          template: typeof cfg.template === "string" ? cfg.template : undefined,
+          timeoutSeconds: typeof cfg.timeoutSeconds === "number" ? cfg.timeoutSeconds : undefined,
+          apiKey: typeof cfg.apiKey === "string" ? cfg.apiKey : undefined,
+          baseUrl: typeof cfg.baseUrl === "string" ? cfg.baseUrl : undefined,
+          initialFiles: Object.keys(normalizedFiles).length > 0 ? normalizedFiles : undefined,
+        });
+      } else {
+        workspace = await createAgentWorkspace({
+          mode: "virtual",
+          initialFiles: normalizedFiles,
+        });
+        // Provide default project scaffolding strictly for empty virtual workspaces
+        if ((await workspace.listFiles()).length === 0) {
+          await workspace.writeFile("src/index.ts", `// Application Entrypoint\nexport const version = "1.0.0";\n`);
+          await workspace.writeFile("package.json", `{\n  "name": "lot-project",\n  "version": "1.0.0"\n}\n`);
+        }
+      }
+    } catch (wsErr: any) {
+      const msg = wsErr?.message || "Failed to initialize workspace.";
+      const status = msg.includes("E2B_API_KEY") ? 503 : 400;
+      return NextResponse.json({ error: msg }, { status });
     }
 
     const encoder = new TextEncoder();
@@ -139,6 +193,9 @@ export async function POST(req: NextRequest) {
           timestamp: Date.now(),
         });
       } finally {
+        if (isEphemeral) {
+          await workspace.destroy?.().catch(() => {});
+        }
         await writeChain.catch(() => {});
         await writer.close().catch(() => {});
       }

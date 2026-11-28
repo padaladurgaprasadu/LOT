@@ -99,7 +99,7 @@ export function TopAuthBar({ user, onOpenAuth, onLogout }: TopAuthBarProps) {
               <div className="mt-2.5 px-2.5 py-2 rounded-xl bg-neutral-900/40 border border-neutral-800/50 space-y-1.5 text-[11px]">
                 <div className="flex items-center justify-between text-neutral-400">
                   <span className="flex items-center gap-1.5">
-                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
                     <span>Infinite Memory</span>
                   </span>
                   <span className="font-mono text-[10px] text-neutral-500">Active</span>

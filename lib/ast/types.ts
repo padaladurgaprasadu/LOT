@@ -53,9 +53,27 @@ export interface TopSymbolSummary {
   pageRank: number;
 }
 
+export interface RepoMapCacheStats {
+  hits: number;
+  misses: number;
+  size: number;
+}
+
+export interface RepoMapCacheEntry {
+  hash: string;
+  result: FileParseResult;
+}
+
+export interface RepoMapOptions {
+  maxTokens?: number;
+  cache?: Map<string, RepoMapCacheEntry>;
+  useCache?: boolean;
+}
+
 export interface RepoMapResult {
   formattedMap: string; // Compact definition string within token budget
   tokenEstimate: number; // Estimated token count (~4 chars per token)
   symbolCount: number; // Total symbols indexed
   topSymbols: TopSymbolSummary[];
+  cacheStats?: RepoMapCacheStats;
 }

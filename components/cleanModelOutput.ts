@@ -15,6 +15,42 @@ const ALLOWED_HERO_TYPES = new Set([
   "DISH",
 ]);
 
+const WATERMARK_LINE_RE =
+  /^(?:web\s+grounded|powered\s+by|generated\s+by|model:|provider:)[^\n]*(?:nvidia|nemotron|deepseek|llama|groq|openai|gpt-?4|anthropic|claude|google|gemini|qwen|cursor|pollinations|chatgpt|minimax|browser-use)[^\n]*$/gim;
+
+const WATERMARK_TOKEN_RE =
+  /\b(?:NVIDIA\s+NIM|Nemotron(?:\s*[-–]?\s*[\d.a-z]+)*|DeepSeek[-\s]*R1|Llama[-\s]*3\.3[-\s]*70B|Groq|OpenAI|GPT-4o?|Anthropic|Claude(?:\s+[\d.]+)?|Google\s+Gemini|Gemini(?:\s+[\d.]+\s+\w+)?|Qwen[-\s]*2\.5[-\s]*Coder|Cursor\s+Diff|Pollinations\.AI|Pollinations|ChatGPT)\b/gi;
+
+const HINGLISH_PROSE_TOKEN_RE =
+  /\b(?:bhai|yaar|bilkul|mast|karo|dekho|kya\s+hota(?:\s+hai)?|likho|samjhao|achha|theek\s+hai|aapka|isko|ye\s+code)\b/gi;
+
+const INDIC_PROSE_CHAR_RE = /[\u0900-\u0D7F]+/g;
+
+function sanitizeNonCodeProse(text: string): string {
+  const parts = text.split(/(```[\s\S]*?```)/g);
+  return parts
+    .map((segment, idx) => {
+      if (idx % 2 === 1 && segment.startsWith("```")) {
+        return segment;
+      }
+      let out = segment
+        .replace(WATERMARK_LINE_RE, "")
+        .replace(WATERMARK_TOKEN_RE, "LOT AI")
+        .replace(INDIC_PROSE_CHAR_RE, "");
+
+      if (HINGLISH_PROSE_TOKEN_RE.test(out)) {
+        out = out.replace(HINGLISH_PROSE_TOKEN_RE, "").replace(/\s{2,}/g, " ");
+        if (!out.replace(/[^\w]/g, "").trim()) {
+          out = "Here is the verified technical response in English.";
+        }
+      }
+      return out;
+    })
+    .join("")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
 export function cleanModelOutput(
   rawText?: string | null,
   userPrompt?: string | null
@@ -128,8 +164,9 @@ export function cleanModelOutput(
     }
 
     text = text.replace(/\[FOLLOWUPS:[\s\S]*$/i, "").trim();
-    // Fix unclosed "**Heading:" lines
+    // Fix unclosed "**Heading:" lines and sanitize watermarks / Hinglish / Indic prose outside code blocks
     text = text.replace(/^(\s*(?:[-*]|\d+\.)?\s*)\*\*([^*\n]{2,80}:)(?!\*\*)/gm, "$1**$2**");
+    text = sanitizeNonCodeProse(text);
 
     return {
       heroEntity,
