@@ -18,6 +18,7 @@ import {
   ShieldCheck,
   Globe,
   Brain,
+  CornerDownRight,
 } from "lucide-react";
 import { Message } from "@/lib/types";
 import { ThreeSceneRunner } from "./ThreeSceneRunner";
@@ -740,13 +741,15 @@ export const MessageItem: React.FC<MessageItemProps> = ({
                 {followUps.map((question, idx) => (
                   <button
                     key={idx}
+                    type="button"
                     onClick={() => onSelectFollowUp?.(question)}
-                    className="group flex items-center justify-between w-full text-left py-1.5 px-0 text-sm text-neutral-400 hover:text-white transition-colors duration-150 focus:outline-none"
+                    className="group flex items-start gap-2.5 w-full text-left py-1.5 px-0 text-sm text-neutral-400 hover:text-white transition-colors duration-150 focus:outline-none"
                   >
+                    <CornerDownRight
+                      className="w-3.5 h-3.5 text-neutral-500 group-hover:text-white shrink-0 mt-1 transition-colors"
+                      aria-hidden="true"
+                    />
                     <span className="group-hover:underline underline-offset-4">{question}</span>
-                    <span className="text-neutral-600 group-hover:text-neutral-300 group-hover:translate-x-1 transition-all ml-3 shrink-0">
-                      →
-                    </span>
                   </button>
                 ))}
               </div>

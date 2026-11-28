@@ -114,10 +114,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 aria-checked={theme === "light"}
                 aria-label="Toggle Dark or Light theme"
                 onClick={onToggleTheme}
-                className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-zinc-900 border border-zinc-700 hover:border-zinc-500 text-xs font-medium text-zinc-100 transition-colors shrink-0"
+                className="inline-flex items-center gap-2.5 px-2.5 py-1.5 rounded-full bg-zinc-900 border border-zinc-700 hover:border-zinc-500 text-xs font-medium text-zinc-100 transition-colors shrink-0"
               >
-                {theme === "dark" ? <Moon className="w-3.5 h-3.5" /> : <Sun className="w-3.5 h-3.5 text-amber-400" />}
+                {theme === "dark" ? <Moon className="w-3.5 h-3.5 text-zinc-200" /> : <Sun className="w-3.5 h-3.5 text-amber-400" />}
                 <span>{theme === "dark" ? "Dark" : "Light"}</span>
+                <span
+                  aria-hidden="true"
+                  className={`w-8 h-4 rounded-full p-0.5 flex items-center transition-colors ${
+                    theme === "light" ? "bg-zinc-300 justify-end" : "bg-zinc-700 justify-start"
+                  }`}
+                >
+                  <span className="w-3 h-3 rounded-full bg-white" />
+                </span>
               </button>
             </div>
           )}
