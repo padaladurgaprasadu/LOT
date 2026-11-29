@@ -292,7 +292,7 @@ export function LotAgentIDE({
   const currentFileObj = files[activeFile];
 
   return (
-    <div className="w-full lg:w-[50%] xl:w-[52%] h-full border-l border-neutral-800 bg-neutral-950 flex flex-col text-neutral-100 select-none overflow-hidden shrink-0">
+    <div className="w-full lg:w-[50%] xl:w-[52%] h-full pt-[60px] border-l border-neutral-800 bg-neutral-950 flex flex-col text-neutral-100 select-none overflow-hidden shrink-0">
       {/* Top Bar: Mode Switcher + Rollback + Verification + Self-Heal Toggle + Close */}
       <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 border-b border-neutral-800 bg-black">
         <div className="flex items-center gap-1.5 bg-neutral-900/90 p-1 rounded-xl border border-neutral-800">

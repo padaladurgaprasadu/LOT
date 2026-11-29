@@ -203,7 +203,7 @@ export const CognitiveStream: React.FC<CognitiveStreamProps> = ({
       {/* Main Cognitive Message Stream (Top subheader and Show Canvas removed for clean UI/UX) */}
       <div
         ref={scrollContainerRef}
-        className="flex-1 overflow-y-auto custom-scrollbar px-3 sm:px-4 py-4 space-y-4"
+        className="flex-1 overflow-y-auto custom-scrollbar px-3 sm:px-4 pt-[72px] pb-4 space-y-4"
       >
       {(() => {
         const safeMessages = Array.isArray(messages)

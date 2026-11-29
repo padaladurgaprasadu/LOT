@@ -27,13 +27,13 @@ export const Header: React.FC<HeaderProps> = ({
   onToggleTheme,
 }) => {
   return (
-    <header className="sticky top-0 z-30 flex items-center justify-between w-full px-4 sm:px-6 py-3.5 bg-black min-h-[60px] border-b border-neutral-900">
+    <header className="absolute top-0 left-0 right-0 z-30 flex items-center justify-between w-full px-4 sm:px-6 py-3 min-h-[60px] bg-black/45 supports-[backdrop-filter]:bg-black/35 backdrop-blur-xl border-b border-white/[0.08]">
       {/* Always Visible: Toggle Sidebar Button & Detailed High-Res LOT Logo */}
       <div className="flex items-center space-x-3.5">
         <button
           onClick={onToggleSidebar}
           aria-label="Toggle Sidebar"
-          className="text-zinc-300 hover:text-white transition-colors focus:outline-none p-1.5 rounded-lg hover:bg-zinc-900 active:scale-95"
+          className="text-zinc-200 hover:text-white transition-colors focus:outline-none p-1.5 rounded-lg hover:bg-white/[0.08] active:scale-95"
           title="Toggle Sidebar"
         >
           <PanelLeft className="w-5 h-5" />
@@ -60,8 +60,8 @@ export const Header: React.FC<HeaderProps> = ({
             onClick={onTogglePreview}
             className={`hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-medium transition-colors ${
               isPreviewOpen
-                ? "bg-zinc-900 border-zinc-600 text-white"
-                : "bg-transparent border-zinc-800 text-zinc-400 hover:text-white hover:border-zinc-700"
+                ? "bg-white/[0.12] border-white/25 text-white"
+                : "bg-white/[0.04] border-white/10 text-zinc-300 hover:text-white hover:border-white/20"
             }`}
             title="Toggle ( Code | Preview ) Web & Android Sandbox"
           >
@@ -78,7 +78,7 @@ export const Header: React.FC<HeaderProps> = ({
             aria-checked={theme === "light"}
             aria-label="Switch Dark or Light theme"
             onClick={onToggleTheme}
-            className="inline-flex items-center gap-2 px-2.5 py-1 rounded-full border border-zinc-800 bg-[#111114] hover:border-zinc-600 text-xs font-medium text-zinc-200 transition-colors"
+            className="inline-flex items-center gap-2 px-2.5 py-1 rounded-full border border-white/10 bg-white/[0.06] hover:border-white/25 text-xs font-medium text-zinc-100 transition-colors"
             title={theme === "dark" ? "Switch to Light Mode" : "Switch to Dark Mode"}
           >
             <span className="flex items-center justify-center">
