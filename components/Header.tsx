@@ -28,14 +28,14 @@ export const Header: React.FC<HeaderProps> = ({
 
   return (
     <header
-      className={`pointer-events-none absolute top-0 left-0 right-0 z-30 flex items-center justify-between w-full px-4 sm:px-6 pt-3 pb-4 min-h-[58px] transition-colors ${
+      className={`absolute top-0 left-0 right-0 z-30 flex items-center justify-between w-full px-4 sm:px-6 py-3 min-h-[60px] backdrop-blur-xl border-b transition-colors ${
         isLight
-          ? "bg-gradient-to-b from-white/55 via-white/15 to-transparent"
-          : "bg-gradient-to-b from-black/50 via-black/10 to-transparent"
+          ? "bg-white/65 supports-[backdrop-filter]:bg-white/50 border-black/[0.08]"
+          : "bg-black/45 supports-[backdrop-filter]:bg-black/35 border-white/[0.08]"
       }`}
     >
       {/* Left: Sidebar Toggle & LOT Brand */}
-      <div className="pointer-events-auto flex items-center space-x-3.5">
+      <div className="flex items-center space-x-3.5">
         <button
           onClick={onToggleSidebar}
           aria-label="Toggle Sidebar"
@@ -67,7 +67,7 @@ export const Header: React.FC<HeaderProps> = ({
       </div>
 
       {/* Right: Contextual Code | Preview only when active (no theme switch at top right) */}
-      <div className="pointer-events-auto flex items-center gap-2.5">
+      <div className="flex items-center gap-2.5">
         {showPreviewButton && onTogglePreview && (
           <button
             type="button"
@@ -75,7 +75,7 @@ export const Header: React.FC<HeaderProps> = ({
             className={`hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-medium transition-colors ${
               isPreviewOpen
                 ? "bg-white/[0.12] border-white/25 text-white"
-                : "bg-black/30 border-white/10 text-zinc-200 hover:text-white hover:border-white/20"
+                : "bg-white/[0.04] border-white/10 text-zinc-300 hover:text-white hover:border-white/20"
             }`}
             title="Toggle ( Code | Preview ) Web & Android Sandbox"
           >
