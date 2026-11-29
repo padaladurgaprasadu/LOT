@@ -28,10 +28,10 @@ export const Header: React.FC<HeaderProps> = ({
 
   return (
     <header
-      className={`pointer-events-none absolute top-0 left-0 right-0 z-30 flex items-center justify-between w-full px-4 sm:px-6 pt-3 pb-5 min-h-[64px] transition-colors ${
+      className={`pointer-events-none absolute top-0 left-0 right-0 z-30 flex items-center justify-between w-full px-4 sm:px-6 pt-3 pb-4 min-h-[58px] transition-colors ${
         isLight
-          ? "bg-gradient-to-b from-white/85 via-white/40 to-transparent"
-          : "bg-gradient-to-b from-black/80 via-black/35 to-transparent"
+          ? "bg-gradient-to-b from-white/55 via-white/15 to-transparent"
+          : "bg-gradient-to-b from-black/50 via-black/10 to-transparent"
       }`}
     >
       {/* Left: Sidebar Toggle & LOT Brand */}
