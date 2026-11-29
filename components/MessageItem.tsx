@@ -46,14 +46,34 @@ export function cleanAndNormalizeMarkdown(content: string): string {
   if (!content) return "";
   let formatted = content;
 
-  // 0a. Strip <think>...</think> blocks completely (even while streaming)
+  // 0a. Strip <think>...</think> blocks and orphan </think> completely (even while streaming)
   formatted = formatted
     .replace(/<think>[\s\S]*?<\/think>/gi, "")
     .replace(/<think>[\s\S]*/gi, "")
+    .replace(/^[\s\S]*?<\/think>\s*/i, "")
     .trim();
 
-  // 0b. Extract/Strip [HERO: Entity Name] tag if present
-  formatted = formatted.replace(/^\[HERO:\s*(.+?)\]\s*/im, "").trim();
+  // Strip leaked internal instruction monologue at response start before formatting markers
+  const leadingMetaMatch = formatted.match(
+    /^(?:The\s+user\s+is\s+asking|The\s+user\s+wants\s+to\s+know|Okay,\s+the\s+user\s+is\s+asking)\b[^\n`]*?(?:\[HERO:|\n{2,}|(?=#{1,6}\s)|\n(?=\*\*[A-Z]))/i
+  );
+  if (
+    leadingMetaMatch &&
+    /(?:HERO\s+tag|\[HERO:|follow-?ups?\s+at\s+the\s+end|Verified\s+URL|follow\s+the\s+format|no\s+external\s+URLs\s+needed)/i.test(
+      leadingMetaMatch[0]
+    )
+  ) {
+    const stripLen = leadingMetaMatch[0].endsWith("[HERO:")
+      ? leadingMetaMatch[0].length - "[HERO:".length
+      : leadingMetaMatch[0].length;
+    formatted = formatted.slice(stripLen).trim();
+  }
+
+  // 0b. Extract/Strip [HERO: Entity Name] tag anywhere in prose (including optional heading prefix)
+  formatted = formatted
+    .replace(/(?:^|\n)[ \t]*(?:#{1,6}[ \t]*)?\[HERO:\s*[^\]]+\]\s*/gim, "\n")
+    .replace(/\[HERO:\s*[^\]]+\]\s*/gim, "")
+    .trim();
 
   // 0. Strip opening echo heading — model sometimes starts with a heading that is
   //    EXACTLY a generic word like "## Greeting", "## Answer", "## Response".

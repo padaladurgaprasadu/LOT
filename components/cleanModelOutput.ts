@@ -81,7 +81,24 @@ export function cleanModelOutput(
     let text = safeRaw
       .replace(/<think>[\s\S]*?<\/think>/gi, "")
       .replace(/<think>[\s\S]*/gi, "")
+      .replace(/^[\s\S]*?<\/think>\s*/i, "")
       .trim();
+
+    // Strip leaked internal instruction monologue at the very start of non-code responses
+    const leadingMetaMatch = text.match(
+      /^(?:The\s+user\s+is\s+asking|The\s+user\s+wants\s+to\s+know|Okay,\s+the\s+user\s+is\s+asking)\b[^\n`]*?(?:\[HERO:|\n{2,}|(?=#{1,6}\s)|\n(?=\*\*[A-Z]))/i
+    );
+    if (
+      leadingMetaMatch &&
+      /(?:HERO\s+tag|\[HERO:|follow-?ups?\s+at\s+the\s+end|Verified\s+URL|follow\s+the\s+format|no\s+external\s+URLs\s+needed)/i.test(
+        leadingMetaMatch[0]
+      )
+    ) {
+      const stripLen = leadingMetaMatch[0].endsWith("[HERO:")
+        ? leadingMetaMatch[0].length - "[HERO:".length
+        : leadingMetaMatch[0].length;
+      text = text.slice(stripLen).trim();
+    }
 
     // 1. Extract and Strip [DEEP_STEP]...[/DEEP_STEP] tags
     const deepSteps: DeepStep[] = [];
@@ -123,13 +140,16 @@ export function cleanModelOutput(
     }
     text = text.replace(/\[LOT_SOURCES\][\s\S]*$/, "");
 
-    // 3. Extract and Strip [HERO: ...] tag
+    // 3. Extract and Strip [HERO: ...] tag (anywhere in non-code text)
     let heroEntity: string | null = null;
-    const heroMatch = text.match(/^\[HERO:\s*([^\]]+)\]\s*/i);
+    const heroMatch = text.match(/\[HERO:\s*([^\]]+)\]/i);
 
     if (heroMatch) {
       const rawTag = heroMatch[1].trim();
-      text = text.replace(heroMatch[0], "").trim();
+      text = text
+        .replace(/(?:^|\n)[ \t]*(?:#{1,6}[ \t]*)?\[HERO:\s*[^\]]+\]\s*/gi, "\n")
+        .replace(/\[HERO:\s*[^\]]+\]\s*/gi, "")
+        .trim();
 
       if (rawTag.toUpperCase() !== "NONE") {
         if (rawTag.includes("|")) {

@@ -873,23 +873,27 @@ export default function Home() {
                       }
                 )
               );
+              continue;
             }
 
-            if (data.type === "reasoning" && typeof data.delta === "string" && data.delta) {
-              setConversations((prev) =>
-                prev.map((c) =>
-                  c.id !== targetConvId
-                    ? c
-                    : {
-                        ...c,
-                        messages: c.messages.map((m) =>
-                          m.id === assistantMessageId
-                            ? { ...m, streamStatus: "thinking", reasoning: `${m.reasoning || ""}${data.delta}` }
-                            : m
-                        ),
-                      }
-                )
-              );
+            if (data.type === "reasoning") {
+              if (typeof data.delta === "string" && data.delta) {
+                setConversations((prev) =>
+                  prev.map((c) =>
+                    c.id !== targetConvId
+                      ? c
+                      : {
+                          ...c,
+                          messages: c.messages.map((m) =>
+                            m.id === assistantMessageId
+                              ? { ...m, streamStatus: "thinking", reasoning: `${m.reasoning || ""}${data.delta}` }
+                              : m
+                          ),
+                        }
+                  )
+                );
+              }
+              continue;
             }
 
             // Capture model + mode metadata from SSE stream
@@ -933,7 +937,11 @@ export default function Home() {
             }
 
             const delta = data.choices?.[0]?.delta;
-            const chunk = delta?.content ?? data.delta ?? (data.message && !streamedRaw ? data.message : null);
+            const isContentEvent = !data.type || data.type === "content" || data.type === "text";
+            const chunk =
+              delta?.content ??
+              (isContentEvent ? data.delta : null) ??
+              (data.message && !streamedRaw ? data.message : null);
             if (chunk) {
               streamedRaw += chunk;
               // Push incoming network chunk into smooth pacer queue

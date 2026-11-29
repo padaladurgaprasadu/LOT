@@ -373,6 +373,7 @@ Follow these strict rules in every response:
 
 1. STRUCTURE & QUALITY:
    - Start directly with a clear, high-value, structured answer.
+   - NEVER narrate your internal thought process, prompt rules, or formatting plan (e.g., NEVER write "The user is asking...", "I need to output a HERO tag...", or "Provide follow-ups at the end.").
    - Use clean Markdown: bold key terms, structured bullet points, and numbered steps.
    - For code, always write complete, production-ready code inside language-tagged code blocks (e.g. \`\`\`python, \`\`\`tsx).
 
@@ -612,6 +613,10 @@ STRICT CITATION & ACCURACY RULES:
                     }, timeoutDuration);
 
                     const isEverydayOnly = !isDeepIntent && !isCodingIntent;
+                    const allowVisibleReasoning =
+                      isCodingIntent ||
+                      body.deepResearch === true ||
+                      intentClassification.intent === "ACADEMIC_RESEARCH";
                     const nimPayload: Record<string, any> = {
                       model: candidate,
                       messages: modelMessages,
@@ -624,7 +629,7 @@ STRICT CITATION & ACCURACY RULES:
                       max_tokens: typeof body.maxTokens === "number" ? body.maxTokens : 4096,
                       stream: true,
                     };
-                    if (isEverydayOnly && candidate.includes("nemotron")) {
+                    if (!allowVisibleReasoning && candidate.includes("nemotron")) {
                       nimPayload.chat_template_kwargs = { enable_thinking: false };
                     }
 
@@ -660,7 +665,7 @@ STRICT CITATION & ACCURACY RULES:
                           try {
                             const parsed = JSON.parse(dataStr);
                             const reasoningChunk = parsed.choices?.[0]?.delta?.reasoning_content || "";
-                            if (reasoningChunk) {
+                            if (reasoningChunk && allowVisibleReasoning) {
                               if (!streamStarted && timeoutId) {
                                 clearTimeout(timeoutId);
                               }
