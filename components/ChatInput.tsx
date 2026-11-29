@@ -72,6 +72,7 @@ export const ChatInput: React.FC<ChatInputProps> = ({
   const [attachment, setAttachment] = useState<Attachment | null>(null);
   const [isListening, setIsListening] = useState(false);
   const [isTranscribing, setIsTranscribing] = useState(false);
+  const [isScanningFile, setIsScanningFile] = useState(false);
   const [plusMenuOpen, setPlusMenuOpen] = useState(false);
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -321,14 +322,19 @@ export const ChatInput: React.FC<ChatInputProps> = ({
       return;
     }
 
-    // 2. Images -> Multi-modal attachment
-    if (file.type.startsWith("image/")) {
+    // 2. Images -> Direct LOT-1 Vision multimodal attachment
+    if (
+      file.type.startsWith("image/") ||
+      /\.(png|jpg|jpeg|webp)$/i.test(file.name)
+    ) {
       reader.onload = (event) => {
         const dataUrl = event.target?.result as string;
         setAttachment({
           name: file.name,
-          type: file.type,
+          type: file.type || "image/png",
           dataUrl,
+          scanKind: "Image",
+          scanSummary: "Ready for LOT-1 Vision scan",
         });
         setPlusMenuOpen(false);
       };
@@ -336,10 +342,64 @@ export const ChatInput: React.FC<ChatInputProps> = ({
       return;
     }
 
-    // 3. Text/Code Files -> Inlined prompt context
+    // 3. Documents (PDF / DOCX / PPTX) -> Route through /api/scan (Docling / ZIP XML / PDF extractor)
+    if (
+      file.type === "application/pdf" ||
+      file.type.includes("officedocument") ||
+      /\.(pdf|docx|pptx)$/i.test(file.name)
+    ) {
+      setIsScanningFile(true);
+      reader.onload = async (event) => {
+        const dataUrl = event.target?.result as string;
+        try {
+          const res = await fetch("/api/scan", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              filename: file.name,
+              mimeType: file.type,
+              dataUrl,
+            }),
+          });
+          const data = res.ok ? await res.json() : null;
+          const result = data?.result;
+          setAttachment({
+            name: file.name,
+            type: file.type || "application/pdf",
+            dataUrl: "",
+            extractedText: result?.extractedText || "",
+            scanKind: "Document",
+            scanSummary: result?.summary || "Document scanned & indexed",
+            chunksCount: Array.isArray(result?.chunks) ? result.chunks.length : 0,
+          });
+        } catch {
+          setAttachment({
+            name: file.name,
+            type: file.type || "application/pdf",
+            dataUrl,
+            scanKind: "Document",
+            scanSummary: "Document attached",
+          });
+        } finally {
+          setIsScanningFile(false);
+          setPlusMenuOpen(false);
+        }
+      };
+      reader.readAsDataURL(file);
+      return;
+    }
+
+    // 4. Plain Text & Code Files -> Chunked attachment + short inline option
     reader.onload = (event) => {
-      const content = event.target?.result as string;
-      setInput((prev) => `${prev}\n\n\`\`\`${file.name}\n${content.slice(0, 4000)}\n\`\`\`\n`);
+      const content = (event.target?.result as string) || "";
+      setAttachment({
+        name: file.name,
+        type: file.type || "text/plain",
+        dataUrl: "",
+        extractedText: content.slice(0, 48000),
+        scanKind: "PlainOrCode",
+        scanSummary: `Indexed text (${Math.max(1, Math.ceil(content.length / 800))} chunks)`,
+      });
       setPlusMenuOpen(false);
     };
     reader.readAsText(file);
@@ -354,21 +414,28 @@ export const ChatInput: React.FC<ChatInputProps> = ({
 
   return (
     <div className="w-full max-w-3xl mx-auto px-3 sm:px-4 pb-2 sm:pb-3 pb-safe">
-      {/* Attachment Preview Card if image attached */}
+      {/* Attachment Preview / Scan Status Card */}
+      {isScanningFile && (
+        <div className="mb-2 flex items-center space-x-2 bg-[#141417] border border-zinc-800 rounded-xl px-3 py-2 max-w-xs text-xs text-zinc-300">
+          <span>Scanning file & indexing chunks...</span>
+        </div>
+      )}
       {attachment && (
         <div className="mb-2 flex items-center space-x-2 bg-[#141417] border border-zinc-800 rounded-xl p-2 max-w-xs animate-in fade-in duration-100">
-          {attachment.type.startsWith("image/") ? (
+          {attachment.type.startsWith("image/") && attachment.dataUrl ? (
             <img
               src={attachment.dataUrl}
               alt={attachment.name}
               className="w-10 h-10 object-cover rounded-lg"
             />
           ) : (
-            <FileCode className="w-6 h-6 text-zinc-400" />
+            <FileCode className="w-6 h-6 text-zinc-400 shrink-0" />
           )}
           <div className="flex-1 min-w-0">
             <p className="text-xs text-white truncate font-medium">{attachment.name}</p>
-            <span className="text-[10px] text-zinc-500">Ready for analysis</span>
+            <span className="text-[10px] text-zinc-400 truncate block">
+              {attachment.scanSummary || "Ready for analysis"}
+            </span>
           </div>
           <button
             type="button"
@@ -449,7 +516,7 @@ export const ChatInput: React.FC<ChatInputProps> = ({
                       type="file"
                       onChange={handleFileUpload}
                       className="hidden"
-                      accept=".png,.jpg,.jpeg,.webp,.pdf,.txt,.js,.ts,.tsx,.jsx,.py,.html,.css,.json,.md,.mp3,.wav,.m4a,.ogg,.webm"
+                      accept=".png,.jpg,.jpeg,.webp,.pdf,.docx,.pptx,.txt,.js,.ts,.tsx,.jsx,.py,.html,.css,.json,.md,.csv,.rs,.go,.mp3,.wav,.m4a,.ogg,.webm"
                     />
                   </label>
                   <label className="flex items-center space-x-2.5 px-3.5 py-2 text-xs text-zinc-300 hover:text-white hover:bg-[#1c1c21] cursor-pointer transition-colors">

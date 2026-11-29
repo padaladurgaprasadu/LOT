@@ -51,6 +51,7 @@ export interface CognitiveStreamProps {
   onStopGeneration?: () => void;
   onEditMessage?: (id: string, text: string) => void;
   onShareMessage?: (msg: Message) => void;
+  onFeedback?: (msg: Message, isPositive: boolean, userPrompt?: string) => void;
   onOpenActionInCanvas?: (actionPayload: any) => void;
   searchFocus?: IndustryFocus;
   onSearchFocusChange?: (focus: IndustryFocus) => void;
@@ -156,6 +157,7 @@ export const CognitiveStream: React.FC<CognitiveStreamProps> = ({
   onStopGeneration,
   onEditMessage,
   onShareMessage,
+  onFeedback,
   onOpenActionInCanvas,
   searchFocus = "all",
   onSearchFocusChange,
@@ -249,6 +251,7 @@ export const CognitiveStream: React.FC<CognitiveStreamProps> = ({
                   onShareMessage={onShareMessage}
                   onEditMessage={handleEditMessageInternal}
                   onSelectFollowUp={(q) => onSendMessage(q)}
+                  onFeedback={onFeedback}
                 />
               </div>
 

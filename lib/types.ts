@@ -14,6 +14,10 @@ export interface Attachment {
   name: string;
   type: string;
   dataUrl: string;
+  extractedText?: string;
+  scanKind?: "Image" | "Document" | "PlainOrCode";
+  scanSummary?: string;
+  chunksCount?: number;
 }
 
 export interface Message {

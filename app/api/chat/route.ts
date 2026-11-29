@@ -60,6 +60,16 @@ import {
   sanitizeUntrustedWebText,
   verifyAndDeduplicateSources,
 } from "@/lib/intelligence/policyGuard";
+import {
+  chunkText,
+  classifyFile,
+  LearnedSkill,
+  selectRelevantSkills,
+} from "@/lib/scannerEngine";
+import {
+  extractDocumentTextServer,
+  loadLearnedSkillsServer,
+} from "@/lib/scannerServer";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -79,6 +89,14 @@ export interface ChatApiRequest {
   maxTokens?: number;
   summary?: string;
   existingSummary?: string;
+  attachment?: {
+    name?: string;
+    type?: string;
+    dataUrl?: string;
+    extractedText?: string;
+    scanKind?: "Image" | "Document" | "PlainOrCode";
+  };
+  learnedSkills?: Array<Partial<LearnedSkill>>;
 }
 
 export interface ChatApiResponse {
@@ -286,7 +304,16 @@ export async function POST(req: Request): Promise<Response> {
         intentClassification.intent === "PCB_HARDWARE" ||
         intentClassification.intent === "PYTHON_WASM");
 
-    const isSimpleGreeting = /^(hi|hello|hey|greetings|good\s+(morning|afternoon|evening|day)|hola|howdy|sup)\b[!.? ]*$/i.test(query);
+    const attachment = body.attachment && typeof body.attachment === "object" ? body.attachment : undefined;
+    const attachmentName = typeof attachment?.name === "string" ? attachment.name : "attachment";
+    const attachmentType = typeof attachment?.type === "string" ? attachment.type : "";
+    const attachmentDataUrl = typeof attachment?.dataUrl === "string" ? attachment.dataUrl : "";
+    const attachmentKind = attachment ? classifyFile(attachmentName, attachmentType) : null;
+    const hasImageAttachment = Boolean(attachment && attachmentKind === "Image" && attachmentDataUrl);
+
+    const isSimpleGreeting =
+      !attachment &&
+      /^(hi|hello|hey|greetings|good\s+(morning|afternoon|evening|day)|hola|howdy|sup)\b[!.? ]*$/i.test(query);
     const isStreaming = body.stream === true || req.headers.get("accept") === "text/event-stream";
 
     const resolveSearchAndContext = async (
@@ -445,7 +472,76 @@ STRICT CITATION & ACCURACY RULES:
       groundingSystemContent = `\n\n[VERIFIED REAL-TIME GROUNDING - USE ONLY THESE EXACT URLS IF LINKS ARE NEEDED]:\n${groundingSnippet}\n\nStrictly adhere to the verified URLs above. NEVER invent or hallucinate URLs.`;
     }
 
-      const fullSystemPrompt = baseSystemPrompt + domainDirective + groundingSystemContent;
+      // Unified Doc/File/Image Scanner Context Injection
+      let attachmentContextBlock = "";
+      if (attachment && attachmentKind !== "Image") {
+        let extractedDocText =
+          typeof attachment.extractedText === "string" ? attachment.extractedText.trim() : "";
+        let needsVisionOcr = false;
+
+        if (!extractedDocText && attachmentDataUrl) {
+          const parsedDoc = await extractDocumentTextServer(attachmentName, attachmentDataUrl);
+          extractedDocText = parsedDoc.text;
+          needsVisionOcr = parsedDoc.needsVisionOcr;
+        }
+
+        if (extractedDocText) {
+          const docChunks = chunkText(attachmentName, "workspace_docs", extractedDocText, 1200, 120).slice(0, 6);
+          const formattedChunks = docChunks
+            .map((c) => `[Chunk ${c.chunkIndex + 1}]:\n${c.text}`)
+            .join("\n\n");
+          attachmentContextBlock = `\n\n[SCANNED FILE CONTEXT (${attachmentName})]:\n${formattedChunks}\n\nAnswer accurately based on this extracted file content.`;
+        } else if (needsVisionOcr) {
+          attachmentContextBlock = `\n\n[SCANNED FILE NOTE (${attachmentName})]: This document appears to be a scanned/image-based PDF with minimal embedded text. Ask the user to attach a page image/screenshot if verbatim visual OCR is needed.`;
+        }
+      } else if (hasImageAttachment) {
+        attachmentContextBlock = `\n\n[LOT-1 VISION MODE ACTIVE]: Inspect the attached image (${attachmentName}) thoroughly. Extract any visible text, tables, formulas, receipts, code, or circuit details accurately.`;
+      }
+
+      // Autonomous Self-Learning Memory (gated verified rules only)
+      const serverSkills = loadLearnedSkillsServer(sessionId);
+      const clientSkills: LearnedSkill[] = Array.isArray(body.learnedSkills)
+        ? body.learnedSkills
+            .filter(
+              (s: Partial<LearnedSkill> | null | undefined): s is Partial<LearnedSkill> & {
+                rule: string;
+                triggerPattern: string;
+              } =>
+                Boolean(s && typeof s.rule === "string" && typeof s.triggerPattern === "string")
+            )
+            .map(
+              (
+                s: Partial<LearnedSkill> & { rule: string; triggerPattern: string },
+                idx: number
+              ): LearnedSkill => ({
+                id: s.id || `client_${idx}`,
+                userId: s.userId || sessionId,
+                namespace: s.namespace || "learned_skills",
+                triggerPattern: s.triggerPattern,
+                rule: s.rule,
+                verifiedBy:
+                  s.verifiedBy && (s.verifiedBy as string) !== "Unverified"
+                    ? s.verifiedBy
+                    : "UserThumbsUp",
+                createdAt: s.createdAt || Date.now(),
+              })
+            )
+        : [];
+      const mergedSkills = [...clientSkills, ...serverSkills];
+      const matchedSkills = selectRelevantSkills(mergedSkills, query, 3);
+      const learnedSkillBlock =
+        matchedSkills.length > 0
+          ? `\n\n[VERIFIED LEARNED SKILLS FROM PRIOR SESSIONS]:\n${matchedSkills
+              .map((s, i) => `${i + 1}. (${s.verifiedBy}) ${s.rule}`)
+              .join("\n")}`
+          : "";
+
+      const fullSystemPrompt =
+        baseSystemPrompt +
+        domainDirective +
+        groundingSystemContent +
+        attachmentContextBlock +
+        learnedSkillBlock;
 
       const { optimizedMessages, updatedSummary } = await buildInfiniteContext(
         openaiClient,
@@ -453,6 +549,23 @@ STRICT CITATION & ACCURACY RULES:
         rawMessages as any,
         body.summary || body.existingSummary || ""
       );
+
+      // Attach multimodal image_url to final user message when an image is attached
+      if (hasImageAttachment && attachmentDataUrl) {
+        for (let idx = optimizedMessages.length - 1; idx >= 0; idx--) {
+          if (optimizedMessages[idx].role === "user") {
+            const textPart =
+              typeof optimizedMessages[idx].content === "string" && optimizedMessages[idx].content.trim()
+                ? optimizedMessages[idx].content
+                : "Scan this image thoroughly: extract readable text/tables verbatim (OCR) and answer clearly.";
+            (optimizedMessages[idx] as any).content = [
+              { type: "text", text: textPart },
+              { type: "image_url", image_url: { url: attachmentDataUrl } },
+            ];
+            break;
+          }
+        }
+      }
 
       return {
         liveSources,
@@ -476,7 +589,12 @@ STRICT CITATION & ACCURACY RULES:
         intentClassification.requiresWebSearch === true ||
         body.deepResearch === true;
 
-      const modeCandidates = isCodingIntent
+      const modeCandidates = hasImageAttachment
+        ? [
+            VERIFIED_NIM_MODELS.TOOLS_MULTIMODAL,
+            VERIFIED_NIM_MODELS.FLAGSHIP_BACKUP,
+          ]
+        : isCodingIntent
         ? NIM_CODING_CANDIDATES
         : isDeepIntent
         ? NIM_DEEP_CANDIDATES
@@ -492,6 +610,8 @@ STRICT CITATION & ACCURACY RULES:
 
       const preferredModel = isIndiaTimeQuery
         ? "LOT Server Clock (IST)"
+        : hasImageAttachment
+        ? VERIFIED_NIM_MODELS.TOOLS_MULTIMODAL
         : rawModel && !deprecatedAliases.has(rawModel)
         ? rawModel
         : modeCandidates[0];

@@ -20,6 +20,7 @@ import { FileDiffRecord, parseLiveAgentStream } from "@/lib/agentPatcher";
 import { LotUser, getLocalUser, setLocalUser, supabase, extractFirstName } from "@/lib/authClient";
 import { saveChatSession, deleteChatSession } from "@/lib/chatStorage";
 import { pushSessionToCloud, deleteSessionFromCloud, syncAllSessionsWithCloud } from "@/lib/cloudSync";
+import { LearnedSkill, selectRelevantSkills } from "@/lib/scannerEngine";
 import {
   DEFAULT_USER,
   getStoredModel,
@@ -366,6 +367,58 @@ export default function Home() {
     }
   };
 
+  const LEARNED_SKILLS_KEY = "lot_learned_skills_v1";
+
+  const getStoredLearnedSkills = (): LearnedSkill[] => {
+    if (typeof window === "undefined") return [];
+    try {
+      const raw = localStorage.getItem(LEARNED_SKILLS_KEY);
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  };
+
+  const recordVerifiedLearning = async (payload: {
+    taskSummary: string;
+    initialError?: string;
+    verifiedSolution: string;
+    signal: "UserThumbsUp" | "UserCorrection" | "TestsPassed" | "QuoteHashVerified";
+  }) => {
+    try {
+      const res = await fetch("/api/learn", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          userId: user?.id || userProfile.email || "guest",
+          ...payload,
+        }),
+      });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (data?.accepted && data?.skill && typeof window !== "undefined") {
+        const existing = getStoredLearnedSkills();
+        const next = [
+          data.skill as LearnedSkill,
+          ...existing.filter((s) => s.rule !== data.skill.rule),
+        ].slice(0, 60);
+        localStorage.setItem(LEARNED_SKILLS_KEY, JSON.stringify(next));
+      }
+    } catch {
+      // Non-blocking test-time learning trace
+    }
+  };
+
+  const handleMessageFeedback = (msg: Message, isPositive: boolean, userPrompt?: string) => {
+    if (!isPositive || !msg.content.trim()) return;
+    recordVerifiedLearning({
+      taskSummary: userPrompt?.trim() || msg.content.slice(0, 120),
+      verifiedSolution: msg.content.slice(0, 600),
+      signal: "UserThumbsUp",
+    });
+  };
+
   const handleEditMessage = (messageId: string, content: string) => {
     // Track which turn is being edited so submitting replaces it and regenerates from that point
     setEditingMessageId(messageId);
@@ -458,6 +511,23 @@ export default function Home() {
         : -1;
     const baseMessages =
       editIndex >= 0 ? currentConv.messages.slice(0, editIndex) : currentConv.messages;
+
+    // Gated UserCorrection test-time self-learning when editing a prior prompt
+    if (editIndex >= 0 && currentConv && content.trim()) {
+      const priorUserPrompt = currentConv.messages[editIndex]?.content || "";
+      const priorAssistantReply =
+        currentConv.messages[editIndex + 1]?.role === "assistant"
+          ? currentConv.messages[editIndex + 1]?.content || ""
+          : "";
+      if (priorUserPrompt && priorAssistantReply) {
+        recordVerifiedLearning({
+          taskSummary: priorUserPrompt,
+          initialError: priorAssistantReply.slice(0, 220),
+          verifiedSolution: content.trim(),
+          signal: "UserCorrection",
+        });
+      }
+    }
 
     const userMessage: Message = {
       id: nextMessageId(),
@@ -622,6 +692,7 @@ export default function Home() {
             mode: activeMode,
             customPrompt,
             attachment,
+            learnedSkills: selectRelevantSkills(getStoredLearnedSkills(), content, 3),
             searchFocus: activeFocus,
             forceWebSearch: options?.forceWebSearch,
             stream: true,
@@ -1384,6 +1455,7 @@ export default function Home() {
                 onStopGeneration={handleStopGeneration}
                 onEditMessage={handleEditMessage}
                 onShareMessage={() => setShareOpen(true)}
+                onFeedback={handleMessageFeedback}
                 searchFocus={searchFocus}
                 onSearchFocusChange={setSearchFocus}
                 onOpenScheduleTasks={() => setScheduleTasksOpen(true)}

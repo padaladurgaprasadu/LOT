@@ -40,6 +40,7 @@ interface MessageItemProps {
   onEditMessage?: (messageId: string, content: string) => void;
   onShareMessage?: (message: Message) => void;
   onSelectFollowUp?: (question: string) => void;
+  onFeedback?: (message: Message, isPositive: boolean, userPrompt?: string) => void;
 }
 
 export function cleanAndNormalizeMarkdown(content: string): string {
@@ -173,6 +174,7 @@ export const MessageItem: React.FC<MessageItemProps> = ({
   onEditMessage,
   onShareMessage,
   onSelectFollowUp,
+  onFeedback,
 }) => {
   const [copied, setCopied] = useState(false);
   const [liked, setLiked] = useState<boolean | null>(null);
@@ -277,7 +279,15 @@ export const MessageItem: React.FC<MessageItemProps> = ({
         <div className="bg-[#242429] text-white px-4 py-2.5 rounded-2xl rounded-tr-sm text-[15px] sm:text-base font-sans break-words border border-zinc-700/60 max-w-[85%] sm:max-w-[75%] shadow-sm">
           {message.attachment && (
             <div className="mb-2 flex items-center space-x-2 bg-zinc-900/60 px-2.5 py-1.5 rounded-lg border border-zinc-700 text-xs">
-              <ImageIcon className="w-4 h-4 text-blue-400" />
+              {message.attachment.type.startsWith("image/") && message.attachment.dataUrl ? (
+                <img
+                  src={message.attachment.dataUrl}
+                  alt={message.attachment.name}
+                  className="w-8 h-8 object-cover rounded shrink-0"
+                />
+              ) : (
+                <ImageIcon className="w-4 h-4 text-zinc-300 shrink-0" />
+              )}
               <span className="text-zinc-200 truncate">{message.attachment.name}</span>
             </div>
           )}
@@ -732,16 +742,28 @@ export const MessageItem: React.FC<MessageItemProps> = ({
               <Share2 className="w-3.5 h-3.5" />
             </button>
             <button
-              onClick={() => setLiked(liked === true ? null : true)}
+              onClick={() => {
+                const next = liked === true ? null : true;
+                setLiked(next);
+                if (next === true && onFeedback) {
+                  onFeedback(message, true, userPrompt);
+                }
+              }}
               className={`p-1 rounded-md hover:bg-zinc-800/60 transition-colors ${
                 liked === true ? "text-emerald-400" : "text-zinc-400 hover:text-white"
               }`}
-              title="Good response"
+              title="Good response (save verified pattern)"
             >
               <ThumbsUp className="w-3.5 h-3.5" />
             </button>
             <button
-              onClick={() => setLiked(liked === false ? null : false)}
+              onClick={() => {
+                const next = liked === false ? null : false;
+                setLiked(next);
+                if (next === false && onFeedback) {
+                  onFeedback(message, false, userPrompt);
+                }
+              }}
               className={`p-1 rounded-md hover:bg-zinc-800/60 transition-colors ${
                 liked === false ? "text-red-400" : "text-zinc-400 hover:text-white"
               }`}

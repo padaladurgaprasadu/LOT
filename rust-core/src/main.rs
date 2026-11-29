@@ -1,10 +1,15 @@
 mod acp;
 mod rag;
+mod scanner;
 mod web;
 
 use acp::{
     evaluate_hitl_gate, mcp_tool_catalog, verify_delegated_quote, DelegatedQuote,
     DirectNimKeyPool, GateDecision, LotModelTier, PermissionTier, ToolAction, NIM_BASE_URL,
+};
+use scanner::{
+    build_evolver_prompt, build_vision_scan_payload, chunk_text, classify_file,
+    distill_verified_skill, ExecutionEpisode, ScanInputKind, ScanResult,
 };
 use axum::{
     extract::{Query, State},
@@ -103,6 +108,32 @@ struct SyncQuery {
     email: String,
 }
 
+#[derive(Debug, Deserialize)]
+struct ScanClassifyRequest {
+    filename: String,
+    #[serde(default)]
+    content: Option<String>,
+    #[serde(default = "default_chunk_size")]
+    chunk_size: usize,
+    #[serde(default = "default_chunk_overlap")]
+    overlap: usize,
+}
+
+fn default_chunk_size() -> usize {
+    800
+}
+
+fn default_chunk_overlap() -> usize {
+    120
+}
+
+#[derive(Debug, Deserialize)]
+struct VisionScanRequest {
+    mime_type: String,
+    base64_data: String,
+    prompt: String,
+}
+
 #[derive(Debug, Serialize)]
 struct HealthResponse {
     service: &'static str,
@@ -158,6 +189,9 @@ async fn main() {
         .route("/api/verify-quote", post(verify_quote))
         .route("/api/rag/search", post(rag_search))
         .route("/api/rag/upsert", post(rag_upsert))
+        .route("/api/scan/classify", post(scan_classify))
+        .route("/api/scan/vision", post(scan_vision))
+        .route("/api/learn/distill", post(learn_distill))
         .route("/api/mcp/tools", get(list_mcp_tools))
         .route("/api/sync/chats", get(get_synced_chats).post(upsert_synced_chats))
         .layer(cors)
@@ -256,6 +290,78 @@ async fn rag_upsert(
     {
         Ok(()) => Json(json!({ "ok": true })),
         Err(err) => Json(json!({ "ok": false, "error": err })),
+    }
+}
+
+async fn scan_classify(Json(req): Json<ScanClassifyRequest>) -> Json<Value> {
+    let kind = classify_file(&req.filename);
+    let extracted_text = req.content.unwrap_or_default();
+    let chunks = match kind {
+        ScanInputKind::PlainOrCode if !extracted_text.trim().is_empty() => chunk_text(
+            &req.filename,
+            "workspace_docs",
+            &extracted_text,
+            req.chunk_size,
+            req.overlap,
+        ),
+        _ => Vec::new(),
+    };
+    let route = match kind {
+        ScanInputKind::Image => "lot-1-vision",
+        ScanInputKind::Document => "docling-sidecar",
+        ScanInputKind::PlainOrCode => "utf8-qdrant-chunker",
+    };
+    let result = ScanResult {
+        kind,
+        summary: format!("Routed {} via {}", req.filename, route),
+        extracted_text,
+        chunks,
+    };
+    Json(json!({ "route": route, "result": result }))
+}
+
+async fn scan_vision(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<VisionScanRequest>,
+) -> Result<Json<Value>, (StatusCode, String)> {
+    let payload = build_vision_scan_payload(&req.mime_type, &req.base64_data, &req.prompt);
+    let api_key = state.nim_pool.next_key();
+    let resp = state
+        .http
+        .post(format!("{NIM_BASE_URL}/chat/completions"))
+        .bearer_auth(api_key)
+        .json(&payload)
+        .send()
+        .await
+        .map_err(|e| (StatusCode::BAD_GATEWAY, format!("Vision upstream error: {e}")))?;
+
+    if !resp.status().is_success() {
+        let code = resp.status();
+        let text = resp.text().await.unwrap_or_default();
+        return Err((StatusCode::BAD_GATEWAY, format!("Vision HTTP {code}: {text}")));
+    }
+
+    let parsed: Value = resp
+        .json()
+        .await
+        .map_err(|e| (StatusCode::BAD_GATEWAY, format!("Invalid Vision JSON: {e}")))?;
+    Ok(Json(parsed))
+}
+
+async fn learn_distill(Json(ep): Json<ExecutionEpisode>) -> Json<Value> {
+    match distill_verified_skill(&ep) {
+        Some(skill) => {
+            let evolver_prompt = build_evolver_prompt(&skill.rule);
+            Json(json!({
+                "accepted": true,
+                "skill": skill,
+                "evolver_prompt": evolver_prompt
+            }))
+        }
+        None => Json(json!({
+            "accepted": false,
+            "reason": "Unverified signals are rejected to prevent memory poisoning"
+        })),
     }
 }
 
