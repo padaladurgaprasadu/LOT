@@ -1418,7 +1418,6 @@ export default function Home() {
           isPreviewOpen={isAgentWorkspaceOpen}
           onTogglePreview={() => setIsAgentWorkspaceOpen((prev) => !prev)}
           theme={theme}
-          onToggleTheme={handleToggleTheme}
           user={user}
           onOpenAuth={() => {
             setAuthReason(undefined);
