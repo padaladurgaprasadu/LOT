@@ -348,18 +348,22 @@ export async function POST(req: Request): Promise<Response> {
             }
             liveSources = await verifyAndDeduplicateSources(query, rawCollected, 5);
 
-            // Skip raw HTML extraction on fast-changing live ticker pages (SSR HTML often holds stale dates while search snippets hold live JS-rendered rates)
+            // Skip redundant scraping only when live ticker sources already carry verified numeric quotes
             const isTickerPageQuery =
               rewritePlan.topic === "live_ticker" ||
               /\b(gold|silver|price|rate|stock|nifty|sensex|btc|usd|petrol|diesel|weather)\b/i.test(query);
+            const hasLiveNumericQuote = liveSources.some(
+              (s) => s.liveVerified || /[₹$€£°]\s*\d|\b\d{1,3}(?:,\d{2,3})+\b/.test(s.snippet)
+            );
+            const extractTargets = liveSources
+              .map((s) => s.url)
+              .filter((u) => !/news\.google\.com\/rss\//i.test(u))
+              .slice(0, 3);
 
-            if (liveSources.length > 0 && !isTickerPageQuery) {
+            if (liveSources.length > 0 && !(isTickerPageQuery && hasLiveNumericQuote) && extractTargets.length > 0) {
               try {
                 const extracted = await Promise.race([
-                  extractDeepPages(
-                    liveSources.slice(0, 3).map((s) => s.url),
-                    query
-                  ),
+                  extractDeepPages(extractTargets, query),
                   new Promise<never[]>((resolve) => setTimeout(() => resolve([]), 4500)),
                 ]);
                 const extractedMap = new Map(extracted.map((p) => [p.url, p.content]));
@@ -451,16 +455,26 @@ Follow these strict rules in every response:
         )
         .join("\n\n---\n\n");
 
+      const hasLiveTickerNumbers = liveSources.some((s) =>
+        /[₹$€£°]\s*\d|\b\d{1,3}(?:,\d{2,3})+\b|\b\d{2,6}\.\d+\b/.test(s.snippet)
+      );
+      const isTickerQueryForPrompt =
+        /\b(gold|silver|price|rate|stock|nifty|sensex|btc|bitcoin|usd|petrol|diesel|weather|temperature)\b/i.test(query);
+      const missingNumbersGuard =
+        isTickerQueryForPrompt && !hasLiveTickerNumbers
+          ? `\n7. STRICT NO-FABRICATION GATE: None of the retrieved snippets above contain verified live numeric figures. DO NOT invent, estimate, or output prices/rates/temperatures from training memory. Explicitly state that live numeric quotes were unavailable from the current search results and share only the verified source links.`
+          : "";
+
       groundingSystemContent = `\n\n[LIVE REAL-TIME WEB GROUNDING DATA - FETCHED RIGHT NOW (${currentDateTime})]:
 ${liveSnippet}
 
 STRICT CITATION & ACCURACY RULES:
 1. Treat the live search context above as the primary source of truth over your training memory.
 2. Cross-verify numbers, dates, and entity names across the retrieved sources before stating them. Do NOT mix units (per gram vs per 10 grams, USD vs INR) or extrapolate unstated figures.
-3. When answering live rates, prices, or financial queries (such as gold/silver rates, taxes, or RBI figures), present exact figures with clear units (e.g., 24K, 22K, 18K per 1 gram and 10 grams in ₹ INR), city/regional rates if available in the sources, and a clean Markdown table.
+3. When answering live rates, prices, or financial queries (such as gold/silver rates, taxes, or RBI figures), ONLY quote figures explicitly grounded in the retrieved extracts above (24K, 22K, 18K per 1 gram and 10 grams in ₹ INR — if a source quotes per 1 gram, 10 grams = 1g × 10), city/regional rates if available in the sources, and a clean Markdown table. Never substitute old memorized figures.
 4. Cite facts inline using exact numbered Markdown links like [[1]](exact-url) or [Source Name](exact-url).
 5. NEVER invent, modify, or hallucinate URLs or numbers. Only use exact URLs and figures from the search results above; if a requested figure is absent across sources, explicitly state it was not found.
-6. Prioritize the most recent timestamps when multiple sources provide conflicting information.`;
+6. Prioritize the most recent timestamps when multiple sources provide conflicting information.${missingNumbersGuard}`;
     } else if (searchResults && searchResults.length > 0) {
       const groundingSnippet = searchResults
         .map(

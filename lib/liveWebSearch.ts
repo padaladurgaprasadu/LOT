@@ -23,6 +23,22 @@ export interface LiveSource {
   snippet: string;
   publishedDate?: string;
   domain: string;
+  liveVerified?: boolean;
+}
+
+function decodeHtmlAndXmlEntities(raw: string): string {
+  return raw
+    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1")
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&#x27;|&apos;/g, "'")
+    .replace(/&nbsp;/g, " ")
+    .replace(/&#8377;|&#x20b9;/gi, "₹")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
 export interface SearchOutput {
@@ -215,22 +231,18 @@ async function searchDuckDuckGoFallback(query: string): Promise<LiveSource[]> {
     let m: RegExpExecArray | null;
     while ((m = itemRegex.exec(xml)) !== null && sources.length < 6) {
       const block = m[1];
-      const title = (block.match(/<title>([\s\S]*?)<\/title>/i)?.[1] || 'News Source')
-        .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
-        .replace(/<[^>]+>/g, '')
-        .trim();
+      const title = decodeHtmlAndXmlEntities(
+        block.match(/<title>([\s\S]*?)<\/title>/i)?.[1] || 'News Source'
+      );
       const link = (block.match(/<link>([\s\S]*?)<\/link>/i)?.[1] || '').trim();
       const pubDate = (block.match(/<pubDate>([\s\S]*?)<\/pubDate>/i)?.[1] || '').trim();
-      const desc = (block.match(/<description>([\s\S]*?)<\/description>/i)?.[1] || title)
-        .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
-        .replace(/<[^>]+>/g, ' ')
-        .replace(/\s+/g, ' ')
-        .trim();
+      const rawDesc = block.match(/<description>([\s\S]*?)<\/description>/i)?.[1] || title;
+      const desc = decodeHtmlAndXmlEntities(rawDesc);
       if (!link.startsWith('http')) continue;
       sources.push({
         title,
         url: link,
-        snippet: sanitizeUntrustedWebText(desc.slice(0, 400)),
+        snippet: sanitizeUntrustedWebText((desc || title).slice(0, 400)),
         publishedDate: pubDate || undefined,
         domain: extractDomain(link),
       });
@@ -238,6 +250,205 @@ async function searchDuckDuckGoFallback(query: string): Promise<LiveSource[]> {
   } catch {}
 
   return sources;
+}
+
+/** Parses structured HTML table rows cleanly without external HTML dependencies. */
+function extractHtmlTableRows(html: string): string[] {
+  const rows: string[] = [];
+  const trRegex = /<tr\b[^>]*>([\s\S]*?)<\/tr>/gi;
+  let m: RegExpExecArray | null;
+  while ((m = trRegex.exec(html)) !== null) {
+    const cleanRow = m[1]
+      .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+      .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+      .replace(/&nbsp;/gi, ' ')
+      .replace(/&#8377;|&#x20b9;/gi, '₹')
+      .replace(/<t[dh]\b[^>]*>/gi, ' | ')
+      .replace(/<[^>]+>/g, ' ')
+      .replace(/\s+/g, ' ')
+      .replace(/^\s*\|\s*/, '')
+      .trim();
+    if (cleanRow) rows.push(cleanRow);
+  }
+  return rows;
+}
+
+/** Direct Zero-Key Live Feed Fetcher for Indian Gold/Silver/Fuel/Indices, Weather & Crypto tickers. */
+async function fetchDirectLiveTickerSources(query: string): Promise<LiveSource[]> {
+  const tasks: Promise<LiveSource | null>[] = [];
+  const isGlobalNonIndiaAsset = /\b(aapl|msft|nvda|tsla|googl|amzn|meta|spy|qqq|comex|lbma)\b/i.test(query) &&
+    !/\b(india|inr|mumbai|delhi|chennai|hyderabad|kolkata|bangalore|vijayawada|andhra)\b/i.test(query);
+
+  // 1. Live Indian Bullion / Gold / Silver / Fuel / Sensex / Nifty / USD-INR rates
+  if (!isGlobalNonIndiaAsset && /\b(gold|silver|bullion|24k|22k|18k|petrol|diesel|sensex|nifty)\b/i.test(query)) {
+    // 1a. Goodreturns via Jina Reader (city-wise 24K/22K/18K + ticker strip)
+    tasks.push(
+      (async (): Promise<LiveSource | null> => {
+        try {
+          const target = /\bsilver\b/i.test(query) && !/\bgold\b/i.test(query)
+            ? 'https://www.goodreturns.in/silver-rates/'
+            : 'https://www.goodreturns.in/gold-rates/';
+          const res = await fetch(`https://r.jina.ai/${target}`, {
+            headers: { Accept: 'text/plain', 'X-Timeout': '4' },
+            signal: AbortSignal.timeout(4500),
+          });
+          if (!res.ok) return null;
+          const md = await res.text();
+          const blocks: string[] = [];
+
+          const tickerLine = md.split(/\r?\n/).find((l) => /22k Gold|Silver₹|Sensex|Nifty/i.test(l));
+          if (tickerLine) blocks.push(tickerLine.replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').trim());
+
+          const cityIdx = md.indexOf('Indian Major Cities Gold Rates Today');
+          if (cityIdx !== -1) {
+            blocks.push(md.slice(cityIdx, cityIdx + 900).replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').trim());
+          }
+          const tenDayIdx = md.indexOf('Gold Rate in India for Last 10 Days');
+          if (tenDayIdx !== -1) {
+            blocks.push(md.slice(tenDayIdx, tenDayIdx + 450).trim());
+          }
+          if (/\bsilver\b/i.test(query) && blocks.length === 0) {
+            const lines = md
+              .split(/\r?\n/)
+              .filter((l) => /₹|\d{2},\d{3}|silver|1 gram|1 kg/i.test(l) && !/!\[Image/i.test(l))
+              .slice(0, 15);
+            if (lines.length > 0) blocks.push(lines.join('\n'));
+          }
+
+          const extract = sanitizeUntrustedWebText(blocks.join('\n\n')).slice(0, 1800);
+          if (!/\d{3,}/.test(extract)) return null;
+
+          return {
+            title: 'Goodreturns Live Gold & Market Rates Today (India)',
+            url: target,
+            snippet: extract,
+            publishedDate: new Date().toUTCString(),
+            domain: 'goodreturns.in',
+            liveVerified: true,
+          };
+        } catch {
+          return null;
+        }
+      })()
+    );
+
+    // 1b. Direct Bullions.co.in HTML extraction (per 1g, 10g, 100g, 1kg + Silver + Live MCX IST)
+    tasks.push(
+      (async (): Promise<LiveSource | null> => {
+        try {
+          const res = await fetch('https://bullions.co.in/', {
+            headers: {
+              'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+            },
+            signal: AbortSignal.timeout(4000),
+          });
+          if (!res.ok) return null;
+          const html = await res.text();
+          const rows = extractHtmlTableRows(html)
+            .filter((r) => /Gold 24 Karat|Gold 22 Karat|Gold 18 Karat|Silver 999|Live exchange rates/i.test(r))
+            .slice(0, 8)
+            .map((r) => r.slice(0, 260));
+          const extract = sanitizeUntrustedWebText(
+            `Units in Bullions table: 1 gram | 10 grams | 100 grams | 1 kg | 1 oz | 1 tola\n${rows.join('\n')}`
+          ).slice(0, 1800);
+          if (!/\d{3,}/.test(extract)) return null;
+
+          return {
+            title: 'Bullions.co.in — Live India Gold (24K/22K/18K) & Silver Rates',
+            url: 'https://bullions.co.in/',
+            snippet: extract,
+            publishedDate: new Date().toUTCString(),
+            domain: 'bullions.co.in',
+            liveVerified: true,
+          };
+        } catch {
+          return null;
+        }
+      })()
+    );
+  }
+
+  // 2. Live Weather via Open-Meteo (zero-key global forecast)
+  if (/\b(weather|temperature|forecast|humidity|rain)\b/i.test(query)) {
+    tasks.push(
+      (async (): Promise<LiveSource | null> => {
+        try {
+          const cleanedPlace = query
+            .replace(/\b(what|is|the|today|todays|current|live|now|weather|temperature|forecast|humidity|rain|in|at|for|of|update|updates|check)\b/gi, ' ')
+            .replace(/[^\p{L}\s-]/gu, ' ')
+            .replace(/\s+/g, ' ')
+            .trim();
+          const place = cleanedPlace || 'Hyderabad';
+          const geoRes = await fetch(
+            `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(place)}&count=1`,
+            { signal: AbortSignal.timeout(2500) }
+          );
+          if (!geoRes.ok) return null;
+          const geo = await geoRes.json();
+          const hit = geo?.results?.[0];
+          if (!hit) return null;
+
+          const wxRes = await fetch(
+            `https://api.open-meteo.com/v1/forecast?latitude=${hit.latitude}&longitude=${hit.longitude}&current=temperature_2m,relative_humidity_2m,apparent_temperature,wind_speed_10m&timezone=auto`,
+            { signal: AbortSignal.timeout(2500) }
+          );
+          if (!wxRes.ok) return null;
+          const wx = await wxRes.json();
+          const c = wx?.current;
+          if (!c || typeof c.temperature_2m !== 'number') return null;
+
+          return {
+            title: `Open-Meteo Live Weather — ${hit.name}, ${hit.country || ''}`.trim(),
+            url: 'https://open-meteo.com/',
+            snippet: `Observed at ${c.time} (${wx.timezone}): Temperature ${c.temperature_2m}°C, Feels Like ${c.apparent_temperature}°C, Humidity ${c.relative_humidity_2m}%, Wind ${c.wind_speed_10m} km/h.`,
+            publishedDate: new Date().toUTCString(),
+            domain: 'open-meteo.com',
+            liveVerified: true,
+          };
+        } catch {
+          return null;
+        }
+      })()
+    );
+  }
+
+  // 3. Live Crypto prices via CoinGecko zero-key API
+  if (/\b(bitcoin|btc|ethereum|eth|solana|sol|dogecoin|doge)\b/i.test(query)) {
+    tasks.push(
+      (async (): Promise<LiveSource | null> => {
+        try {
+          const res = await fetch(
+            'https://api.coingecko.com/api/v3/simple/price?ids=bitcoin,ethereum,solana,dogecoin&vs_currencies=usd,inr&include_24hr_change=true',
+            { signal: AbortSignal.timeout(3000) }
+          );
+          if (!res.ok) return null;
+          const data = await res.json();
+          const lines = Object.entries(data).map(
+            ([coin, vals]: [string, any]) =>
+              `${coin.toUpperCase()}: $${vals.usd?.toLocaleString?.() ?? vals.usd} USD | ₹${vals.inr?.toLocaleString?.('en-IN') ?? vals.inr} INR (24h: ${Number(vals.usd_24h_change || 0).toFixed(2)}%)`
+          );
+          if (lines.length === 0) return null;
+          return {
+            title: 'CoinGecko Live Crypto Prices (USD & INR)',
+            url: 'https://www.coingecko.com/',
+            snippet: lines.join('\n'),
+            publishedDate: new Date().toUTCString(),
+            domain: 'coingecko.com',
+            liveVerified: true,
+          };
+        } catch {
+          return null;
+        }
+      })()
+    );
+  }
+
+  if (tasks.length === 0) return [];
+  const settled = await Promise.allSettled(tasks);
+  return settled
+    .filter((r): r is PromiseFulfilledResult<LiveSource | null> => r.status === 'fulfilled')
+    .map((r) => r.value)
+    .filter((s): s is LiveSource => Boolean(s));
 }
 
 // Main Orchestrator with Automatic Failover, Live URL Verification & Deduplication
@@ -252,15 +463,22 @@ export async function executeInstantWebSearch(query: string): Promise<SearchOutp
   let provider: SearchOutput['provider'] = 'none';
   const isTickerQuery = LIVE_TICKER_REGEX.test(query);
 
-  // Combine Tavily + Serper (India gl="in") in parallel when both keys exist for higher factual accuracy
+  // Combine Direct Live Ticker Sources + Tavily/Serper in parallel when relevant
   const hasTavily = Boolean(process.env.TAVILY_API_KEY);
   const hasSerper = Boolean(process.env.SERPER_API_KEY);
 
+  const directTickerPromise = isTickerQuery ? fetchDirectLiveTickerSources(query) : Promise.resolve([]);
+
   if (hasTavily && hasSerper) {
-    const [tavilyRes, serperRes] = await Promise.allSettled([
+    const [directRes, tavilyRes, serperRes] = await Promise.allSettled([
+      directTickerPromise,
       searchTavily(query),
       searchSerper(query),
     ]);
+    if (directRes.status === 'fulfilled' && directRes.value.length > 0) {
+      rawSources.push(...directRes.value);
+      provider = 'cache';
+    }
     if (serperRes.status === 'fulfilled' && serperRes.value.length > 0) {
       rawSources.push(...serperRes.value);
       provider = 'serper';
@@ -270,15 +488,37 @@ export async function executeInstantWebSearch(query: string): Promise<SearchOutp
       provider = provider === 'none' ? 'tavily' : provider;
     }
   } else if (hasTavily) {
-    try {
-      rawSources = await searchTavily(query);
-      if (rawSources.length > 0) provider = 'tavily';
-    } catch {}
+    const [directRes, tavilyRes] = await Promise.allSettled([
+      directTickerPromise,
+      searchTavily(query),
+    ]);
+    if (directRes.status === 'fulfilled' && directRes.value.length > 0) {
+      rawSources.push(...directRes.value);
+      provider = 'cache';
+    }
+    if (tavilyRes.status === 'fulfilled' && tavilyRes.value.length > 0) {
+      rawSources.push(...tavilyRes.value);
+      provider = 'tavily';
+    }
   } else if (hasSerper) {
-    try {
-      rawSources = await searchSerper(query);
-      if (rawSources.length > 0) provider = 'serper';
-    } catch {}
+    const [directRes, serperRes] = await Promise.allSettled([
+      directTickerPromise,
+      searchSerper(query),
+    ]);
+    if (directRes.status === 'fulfilled' && directRes.value.length > 0) {
+      rawSources.push(...directRes.value);
+      provider = 'cache';
+    }
+    if (serperRes.status === 'fulfilled' && serperRes.value.length > 0) {
+      rawSources.push(...serperRes.value);
+      provider = 'serper';
+    }
+  } else {
+    const directRes = await directTickerPromise.catch(() => [] as LiveSource[]);
+    if (directRes.length > 0) {
+      rawSources.push(...directRes);
+      provider = 'duckduckgo';
+    }
   }
 
   if (rawSources.length === 0) {

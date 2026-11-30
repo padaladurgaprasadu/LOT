@@ -322,12 +322,15 @@ export async function probeUrlLive(rawUrl: string, timeoutMs = 2400): Promise<bo
  * are strictly excluded, while open HTTP 200-399 pages rank ahead of WAF-protected live sites.
  */
 export async function verifyAndDeduplicateSources<
-  T extends { title?: string; snippet?: string; url: string; domain?: string }
+  T extends { title?: string; snippet?: string; url: string; domain?: string; liveVerified?: boolean }
 >(query: string, sources: T[], topK = 5): Promise<T[]> {
   if (!sources || sources.length === 0) return [];
   const candidates = preRerankSources(query, sources, Math.max(topK * 2, 8), 2);
   const probeResults = await Promise.all(
     candidates.map(async (src) => {
+      if (src.liveVerified && isSafePublicUrl(src.url)) {
+        return { src, status: "open" as const };
+      }
       const status = await probeUrlStatus(src.url, 2200);
       return { src, status };
     })
