@@ -20,6 +20,7 @@ import { FileDiffRecord, parseLiveAgentStream } from "@/lib/agentPatcher";
 import { LotUser, getLocalUser, setLocalUser, supabase, extractFirstName } from "@/lib/authClient";
 import { saveChatSession, deleteChatSession } from "@/lib/chatStorage";
 import { pushSessionToCloud, deleteSessionFromCloud, syncAllSessionsWithCloud } from "@/lib/cloudSync";
+import { subscribeCrossDeviceSync } from "@/lib/lotSyncClient";
 import { LearnedSkill, selectRelevantSkills } from "@/lib/scannerEngine";
 import {
   DEFAULT_USER,
@@ -130,6 +131,7 @@ export default function Home() {
       });
     }
 
+    let supaSubscription: { unsubscribe: () => void } | null = null;
     if (supabase) {
       supabase.auth.getUser().then(({ data }) => {
         if (!isMounted) return;
@@ -154,6 +156,35 @@ export default function Home() {
           });
         }
       });
+
+      const { data: authListener } = supabase.auth.onAuthStateChange((_event, session) => {
+        if (!isMounted) return;
+        if (session?.user) {
+          const cleanName =
+            session.user.user_metadata?.full_name ||
+            extractFirstName(null, session.user.email) ||
+            "Prasad";
+          const supaUser: LotUser = {
+            id: session.user.id,
+            email: session.user.email || "",
+            name: cleanName,
+            plan: "free",
+          };
+          setUser(supaUser);
+          setLocalUser(supaUser);
+          setUserProfile({
+            id: supaUser.id,
+            name: supaUser.name,
+            email: supaUser.email,
+            isLoggedIn: true,
+          });
+        } else if (_event === "SIGNED_OUT") {
+          setUser(null);
+          setLocalUser(null);
+          setUserProfile(DEFAULT_USER);
+        }
+      });
+      supaSubscription = authListener.subscription;
     }
 
     fetch("/api/auth/me")
@@ -169,13 +200,12 @@ export default function Home() {
           };
           setUserProfile(profile);
           setStoredUserProfile(profile);
-        } else {
-          const guest: UserProfile = { id: "guest", name: "Guest User", email: "", isLoggedIn: false };
-          setUserProfile(guest);
+        } else if (!local) {
+          setUserProfile((prev) => (prev.isLoggedIn ? prev : DEFAULT_USER));
         }
       })
       .catch(() => {
-        if (isMounted) {
+        if (isMounted && !local) {
           const stored = getStoredUserProfile();
           setUserProfile(stored || DEFAULT_USER);
         }
@@ -200,10 +230,11 @@ export default function Home() {
 
     return () => {
       isMounted = false;
+      supaSubscription?.unsubscribe();
     };
   }, []);
 
-  // Trigger two-way local-first cloud sync automatically whenever a user logs in
+  // Trigger two-way local-first cloud sync + live Realtime WebSocket sync across devices
   useEffect(() => {
     if (!user?.id) return;
     let isMounted = true;
@@ -212,10 +243,48 @@ export default function Home() {
       setConversations(synced as any);
       setStoredConversations(synced as any);
     });
+
+    const unsubscribeRealtime = subscribeCrossDeviceSync(user.id, {
+      onSessionUpsert: (snapshot) => {
+        if (!isMounted || !snapshot?.id) return;
+        const incomingConv: Conversation = {
+          id: snapshot.id,
+          title: snapshot.title || "New Chat",
+          messages: Array.isArray(snapshot.messages) ? snapshot.messages : [],
+          rollingSummary: snapshot.rolling_summary || "",
+          summary: snapshot.rolling_summary || "",
+          updatedAt: Number(snapshot.updated_at) || Date.now(),
+          createdAt: Number(snapshot.updated_at) || Date.now(),
+          modelId: selectedModel,
+        };
+        saveChatSession(incomingConv as any);
+        setConversations((prev) => {
+          const existing = prev.find((c) => c.id === incomingConv.id);
+          if (existing && existing.updatedAt >= incomingConv.updatedAt) {
+            return prev;
+          }
+          const filtered = prev.filter((c) => c.id !== incomingConv.id);
+          const next = [incomingConv, ...filtered].sort((a, b) => b.updatedAt - a.updatedAt);
+          setStoredConversations(next);
+          return next;
+        });
+      },
+      onSessionDelete: (deletedId) => {
+        if (!isMounted || !deletedId) return;
+        deleteChatSession(deletedId);
+        setConversations((prev) => {
+          const next = prev.filter((c) => c.id !== deletedId);
+          setStoredConversations(next);
+          return next;
+        });
+      },
+    });
+
     return () => {
       isMounted = false;
+      unsubscribeRealtime();
     };
-  }, [user?.id]);
+  }, [user?.id, selectedModel]);
 
   // Switch mode handler: updates conversational mode
   const handleSelectMode = (newMode: LotOsMode) => {
@@ -1424,6 +1493,7 @@ export default function Home() {
             setAuthOpen(true);
           }}
           onLogout={() => {
+            supabase?.auth.signOut().catch(() => {});
             setUser(null);
             setLocalUser(null);
             setUserProfile(DEFAULT_USER);

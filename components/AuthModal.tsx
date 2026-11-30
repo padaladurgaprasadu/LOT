@@ -31,6 +31,7 @@ export function AuthModal({
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
 
   if (!isOpen) return null;
 
@@ -56,10 +57,18 @@ export function AuthModal({
   };
 
   const loginLocally = () => {
-    const cleanName = name || extractFirstName(null, email) || "Prasad";
+    const normalizedEmail = (email || "user@lot.local").trim().toLowerCase();
+    const cleanName = name || extractFirstName(null, normalizedEmail) || "Prasad";
+    // Deterministic same-email local ID fallback when Supabase keys are absent
+    let hash = 2166136261;
+    for (let i = 0; i < normalizedEmail.length; i++) {
+      hash ^= normalizedEmail.charCodeAt(i);
+      hash = Math.imul(hash, 16777619);
+    }
+    const stableId = `local_${(hash >>> 0).toString(16)}`;
     const fallbackUser: LotUser = {
-      id: crypto.randomUUID(),
-      email: email || "user@lot.local",
+      id: stableId,
+      email: normalizedEmail,
       name: cleanName,
       plan: "free",
     };
@@ -78,6 +87,7 @@ export function AuthModal({
   const handleEmailAuth = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    setNotice(null);
     setLoading(true);
 
     try {
@@ -90,6 +100,12 @@ export function AuthModal({
             options: { data: { full_name: cleanName } },
           });
           if (signUpErr) throw signUpErr;
+
+          if (data.user && !data.session) {
+            setNotice("Account created! Check your email inbox to confirm your address, then sign in.");
+            setMode("login");
+            return;
+          }
 
           if (data.user) {
             const loggedUser: LotUser = {
@@ -234,6 +250,7 @@ export function AuthModal({
             onClick={() => {
               setMode("login");
               setError(null);
+              setNotice(null);
             }}
             className={`rounded-lg py-1.5 text-xs font-medium transition ${
               mode === "login"
@@ -248,6 +265,7 @@ export function AuthModal({
             onClick={() => {
               setMode("signup");
               setError(null);
+              setNotice(null);
             }}
             className={`rounded-lg py-1.5 text-xs font-medium transition ${
               mode === "signup"
@@ -333,6 +351,12 @@ export function AuthModal({
               className="w-full rounded-xl border border-neutral-800 bg-neutral-900 px-3.5 py-2.5 text-sm text-white placeholder-neutral-500 outline-none focus:border-neutral-600"
             />
           </div>
+
+          {notice && (
+            <p className="rounded-lg bg-emerald-950/60 border border-emerald-800/70 px-3 py-2 text-xs text-emerald-300">
+              {notice}
+            </p>
+          )}
 
           {error && (
             <div className="space-y-2">

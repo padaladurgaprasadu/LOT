@@ -1,4 +1,5 @@
 mod acp;
+mod db_auth;
 mod rag;
 mod scanner;
 mod web;
@@ -7,13 +8,17 @@ use acp::{
     evaluate_hitl_gate, mcp_tool_catalog, verify_delegated_quote, DelegatedQuote,
     DirectNimKeyPool, GateDecision, LotModelTier, PermissionTier, ToolAction, NIM_BASE_URL,
 };
+use db_auth::{
+    connect_postgres, insert_user_message, list_user_threads, upsert_user_thread,
+    verify_supabase_jwt, DbMessage, DbThread,
+};
 use scanner::{
     build_evolver_prompt, build_vision_scan_payload, chunk_text, classify_file,
     distill_verified_skill, ExecutionEpisode, ScanInputKind, ScanResult,
 };
 use axum::{
     extract::{Query, State},
-    http::{HeaderValue, Method, StatusCode},
+    http::{HeaderMap, HeaderValue, Method, StatusCode},
     response::sse::{Event, KeepAlive, Sse},
     routing::{get, post},
     Json, Router,
@@ -22,6 +27,7 @@ use futures_util::{Stream, StreamExt};
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use sqlx::PgPool;
 use std::{
     collections::HashMap,
     convert::Infallible,
@@ -31,13 +37,17 @@ use std::{
     time::Duration,
 };
 use tower_http::cors::{Any, CorsLayer};
-use tracing::info;
+use tracing::{info, warn};
+use uuid::Uuid;
 
 struct AppState {
     http: Client,
     nim_pool: DirectNimKeyPool,
     searxng_url: String,
     rag: rag::QdrantRag,
+    pg: Option<PgPool>,
+    supabase_url: String,
+    supabase_anon_key: String,
     synced_chats: RwLock<HashMap<String, Vec<Value>>>,
 }
 
@@ -142,6 +152,28 @@ struct HealthResponse {
     zero_litellm: bool,
     zero_ollama: bool,
     nim_keys_loaded: usize,
+    postgres_connected: bool,
+    supabase_auth_configured: bool,
+}
+
+#[derive(Debug, Deserialize)]
+struct UpsertThreadPayload {
+    id: Option<Uuid>,
+    title: String,
+    #[serde(default = "default_thread_mode")]
+    mode: String,
+}
+
+fn default_thread_mode() -> String {
+    "everyday".to_string()
+}
+
+#[derive(Debug, Deserialize)]
+struct InsertMessagePayload {
+    id: Option<Uuid>,
+    thread_id: Uuid,
+    role: String,
+    content: String,
 }
 
 #[tokio::main]
@@ -168,12 +200,35 @@ async fn main() {
     let qdrant_url = env::var("QDRANT_URL").unwrap_or_else(|_| "http://localhost:6333".into());
     let qdrant_col = env::var("QDRANT_COLLECTION").unwrap_or_else(|_| "lot_docs".into());
     let searxng_url = env::var("SEARXNG_URL").unwrap_or_else(|_| "http://localhost:8080".into());
+    let supabase_url = env::var("SUPABASE_URL")
+        .or_else(|_| env::var("NEXT_PUBLIC_SUPABASE_URL"))
+        .unwrap_or_default();
+    let supabase_anon_key = env::var("SUPABASE_ANON_KEY")
+        .or_else(|_| env::var("NEXT_PUBLIC_SUPABASE_ANON_KEY"))
+        .unwrap_or_default();
+
+    let pg = match env::var("DATABASE_URL") {
+        Ok(db_url) if !db_url.trim().is_empty() => match connect_postgres(db_url.trim()).await {
+            Ok(pool) => {
+                info!("Connected PostgreSQL pool (sqlx) for same-email cross-device sync");
+                Some(pool)
+            }
+            Err(err) => {
+                warn!("Postgres connect failed (falling back to stateless mode): {err}");
+                None
+            }
+        },
+        _ => None,
+    };
 
     let state = Arc::new(AppState {
         rag: rag::QdrantRag::new(http.clone(), qdrant_url, qdrant_col),
         http,
         nim_pool,
         searxng_url,
+        pg,
+        supabase_url,
+        supabase_anon_key,
         synced_chats: RwLock::new(HashMap::new()),
     });
 
@@ -194,6 +249,8 @@ async fn main() {
         .route("/api/learn/distill", post(learn_distill))
         .route("/api/mcp/tools", get(list_mcp_tools))
         .route("/api/sync/chats", get(get_synced_chats).post(upsert_synced_chats))
+        .route("/api/sync/threads", get(list_db_threads).post(upsert_db_thread))
+        .route("/api/sync/messages", post(insert_db_message))
         .layer(cors)
         .with_state(state);
 
@@ -215,7 +272,87 @@ async fn health(State(state): State<Arc<AppState>>) -> Json<HealthResponse> {
         zero_litellm: true,
         zero_ollama: true,
         nim_keys_loaded: state.nim_pool.key_count(),
+        postgres_connected: state.pg.is_some(),
+        supabase_auth_configured: !state.supabase_url.is_empty() && !state.supabase_anon_key.is_empty(),
     })
+}
+
+async fn list_db_threads(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, (StatusCode, String)> {
+    let user = verify_supabase_jwt(
+        &state.http,
+        &state.supabase_url,
+        &state.supabase_anon_key,
+        &headers,
+    )
+    .await?;
+    let pool = state.pg.as_ref().ok_or((
+        StatusCode::SERVICE_UNAVAILABLE,
+        "DATABASE_URL Postgres pool is not connected".to_string(),
+    ))?;
+    let threads = list_user_threads(pool, user.id)
+        .await
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, format!("Postgres query error: {e}")))?;
+    Ok(Json(json!({ "user": user, "threads": threads })))
+}
+
+async fn upsert_db_thread(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(req): Json<UpsertThreadPayload>,
+) -> Result<Json<Value>, (StatusCode, String)> {
+    let user = verify_supabase_jwt(
+        &state.http,
+        &state.supabase_url,
+        &state.supabase_anon_key,
+        &headers,
+    )
+    .await?;
+    let pool = state.pg.as_ref().ok_or((
+        StatusCode::SERVICE_UNAVAILABLE,
+        "DATABASE_URL Postgres pool is not connected".to_string(),
+    ))?;
+    let thread = DbThread {
+        id: req.id.unwrap_or_else(Uuid::new_v4),
+        user_id: user.id,
+        title: req.title,
+        mode: req.mode,
+    };
+    upsert_user_thread(pool, &thread)
+        .await
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, format!("Postgres upsert error: {e}")))?;
+    Ok(Json(json!({ "ok": true, "thread": thread })))
+}
+
+async fn insert_db_message(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(req): Json<InsertMessagePayload>,
+) -> Result<Json<Value>, (StatusCode, String)> {
+    let user = verify_supabase_jwt(
+        &state.http,
+        &state.supabase_url,
+        &state.supabase_anon_key,
+        &headers,
+    )
+    .await?;
+    let pool = state.pg.as_ref().ok_or((
+        StatusCode::SERVICE_UNAVAILABLE,
+        "DATABASE_URL Postgres pool is not connected".to_string(),
+    ))?;
+    let msg = DbMessage {
+        id: req.id.unwrap_or_else(Uuid::new_v4),
+        thread_id: req.thread_id,
+        user_id: user.id,
+        role: req.role,
+        content: req.content,
+    };
+    insert_user_message(pool, &msg)
+        .await
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, format!("Postgres insert error: {e}")))?;
+    Ok(Json(json!({ "ok": true, "message": msg })))
 }
 
 async fn list_mcp_tools() -> Json<Value> {
