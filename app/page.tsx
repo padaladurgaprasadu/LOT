@@ -234,15 +234,28 @@ export default function Home() {
     };
   }, []);
 
-  // Trigger two-way local-first cloud sync + live Realtime WebSocket sync across devices
+  // Trigger two-way local-first cloud sync + live Realtime WebSocket + tab-focus sync across devices
   useEffect(() => {
     if (!user?.id) return;
     let isMounted = true;
-    syncAllSessionsWithCloud(user.id).then((synced) => {
-      if (!isMounted || synced.length === 0) return;
-      setConversations(synced as any);
-      setStoredConversations(synced as any);
-    });
+    const runCloudMerge = () => {
+      syncAllSessionsWithCloud(user.id).then((synced) => {
+        if (!isMounted || synced.length === 0) return;
+        setConversations(synced as any);
+        setStoredConversations(synced as any);
+      });
+    };
+    runCloudMerge();
+
+    const handleVisibilityOrFocus = () => {
+      if (typeof document === "undefined" || document.visibilityState === "visible") {
+        runCloudMerge();
+      }
+    };
+    if (typeof window !== "undefined") {
+      window.addEventListener("focus", handleVisibilityOrFocus);
+      document.addEventListener("visibilitychange", handleVisibilityOrFocus);
+    }
 
     const unsubscribeRealtime = subscribeCrossDeviceSync(user.id, {
       onSessionUpsert: (snapshot) => {
@@ -283,6 +296,10 @@ export default function Home() {
     return () => {
       isMounted = false;
       unsubscribeRealtime();
+      if (typeof window !== "undefined") {
+        window.removeEventListener("focus", handleVisibilityOrFocus);
+        document.removeEventListener("visibilitychange", handleVisibilityOrFocus);
+      }
     };
   }, [user?.id, selectedModel]);
 
@@ -1134,6 +1151,7 @@ export default function Home() {
           if (c.id !== targetConvId) return c;
           return {
             ...c,
+            updatedAt: Date.now(),
             messages: c.messages.map((m) => {
               if (m.id === assistantMessageId) {
                 const thinkMatch = streamedRaw.match(/<think>([\s\S]*?)(?:<\/think>|$)/i);

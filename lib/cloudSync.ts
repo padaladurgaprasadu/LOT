@@ -6,25 +6,52 @@ import {
   saveChatSession,
 } from "./chatStorage";
 
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function isValidSupabaseUuid(userId?: string | null): userId is string {
+  return Boolean(userId && UUID_REGEX.test(userId));
+}
+
+function sanitizeMessagesForCloud(messages: any[]): any[] {
+  if (!Array.isArray(messages)) return [];
+  return messages.map((m) => {
+    if (!m || typeof m !== "object") return m;
+    const att = m.attachment;
+    if (att && typeof att.dataUrl === "string" && att.dataUrl.length > 40000) {
+      return {
+        ...m,
+        attachment: {
+          ...att,
+          dataUrl: "",
+        },
+      };
+    }
+    return m;
+  });
+}
+
 // 1. Push a single chat session to Supabase in the background
 export async function pushSessionToCloud(
   session: ChatSession,
   userId?: string | null
 ): Promise<void> {
-  if (!userId || !isSupabaseConfigured || !supabase) return;
+  if (!isValidSupabaseUuid(userId) || !isSupabaseConfigured || !supabase) return;
 
   try {
-    await supabase.from("lot_chat_sessions").upsert(
+    const { error } = await supabase.from("lot_chat_sessions").upsert(
       {
         id: session.id,
         user_id: userId,
         title: session.title,
-        messages: session.messages,
+        messages: sanitizeMessagesForCloud(session.messages),
         rolling_summary: session.rollingSummary || session.summary || "",
         updated_at: session.updatedAt || Date.now(),
       },
       { onConflict: "id" }
     );
+    if (error) {
+      console.warn("Background cloud upsert error:", error.message);
+    }
   } catch (err) {
     console.error("Background cloud upsert failed:", err);
   }
@@ -35,7 +62,7 @@ export async function deleteSessionFromCloud(
   sessionId: string,
   userId?: string | null
 ): Promise<void> {
-  if (!userId || !isSupabaseConfigured || !supabase) return;
+  if (!isValidSupabaseUuid(userId) || !isSupabaseConfigured || !supabase) return;
 
   try {
     await supabase
@@ -53,7 +80,7 @@ export async function syncAllSessionsWithCloud(
   userId: string
 ): Promise<ChatSession[]> {
   const localSessions = await getAllChatSessions();
-  if (!isSupabaseConfigured || !supabase || !userId) {
+  if (!isValidSupabaseUuid(userId) || !isSupabaseConfigured || !supabase) {
     return localSessions;
   }
 
@@ -116,17 +143,20 @@ export async function syncAllSessionsWithCloud(
 
     // Batch-upload any unsynced local chats to Supabase
     if (sessionsToPushUp.length > 0) {
-      await supabase.from("lot_chat_sessions").upsert(
+      const { error: upsertErr } = await supabase.from("lot_chat_sessions").upsert(
         sessionsToPushUp.map((s) => ({
           id: s.id,
           user_id: userId,
           title: s.title,
-          messages: s.messages,
+          messages: sanitizeMessagesForCloud(s.messages),
           rolling_summary: s.rollingSummary || s.summary || "",
           updated_at: s.updatedAt,
         })),
         { onConflict: "id" }
       );
+      if (upsertErr) {
+        console.warn("Batch cloud sync upsert error:", upsertErr.message);
+      }
     }
 
     const unified = Array.from(mergedMap.values());

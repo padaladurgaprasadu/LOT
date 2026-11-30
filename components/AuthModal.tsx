@@ -92,17 +92,24 @@ export function AuthModal({
 
     try {
       if (isSupabaseConfigured && supabase) {
+        const originUrl =
+          typeof window !== "undefined" ? window.location.origin : "https://lot-ai.vercel.app";
         if (mode === "signup") {
           const cleanName = name || extractFirstName(null, email) || "Prasad";
           const { data, error: signUpErr } = await supabase.auth.signUp({
             email,
             password,
-            options: { data: { full_name: cleanName } },
+            options: {
+              data: { full_name: cleanName },
+              emailRedirectTo: originUrl,
+            },
           });
           if (signUpErr) throw signUpErr;
 
           if (data.user && !data.session) {
-            setNotice("Account created! Check your email inbox to confirm your address, then sign in.");
+            setNotice(
+              `Account created! Check your inbox (${email}) to confirm, then click the link to return to ${originUrl}.`
+            );
             setMode("login");
             return;
           }
