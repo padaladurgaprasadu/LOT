@@ -1,5 +1,5 @@
 // components/AuthModal.tsx
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import {
   supabase,
   isSupabaseConfigured,
@@ -32,6 +32,26 @@ export function AuthModal({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [oauthEnabled, setOauthEnabled] = useState<{ google: boolean; github: boolean } | null>(null);
+
+  useEffect(() => {
+    if (!isOpen || !isSupabaseConfigured) return;
+    const sbUrl = (process.env.NEXT_PUBLIC_SUPABASE_URL || "").replace(/\/+$/, "");
+    const sbKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "";
+    if (!sbUrl || !sbKey) return;
+
+    fetch(`${sbUrl}/auth/v1/settings`, { headers: { apikey: sbKey } })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((cfg) => {
+        if (cfg?.external) {
+          setOauthEnabled({
+            google: Boolean(cfg.external.google),
+            github: Boolean(cfg.external.github),
+          });
+        }
+      })
+      .catch(() => {});
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
@@ -181,6 +201,32 @@ export function AuthModal({
     setError(null);
     if (isSupabaseConfigured && supabase) {
       try {
+        // Verify provider is actually enabled in Supabase before triggering full-page OAuth redirect
+        let providerActive = oauthEnabled?.[provider];
+        if (providerActive === undefined) {
+          const sbUrl = (process.env.NEXT_PUBLIC_SUPABASE_URL || "").replace(/\/+$/, "");
+          const sbKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "";
+          if (sbUrl && sbKey) {
+            const cfg = await fetch(`${sbUrl}/auth/v1/settings`, { headers: { apikey: sbKey } })
+              .then((r) => (r.ok ? r.json() : null))
+              .catch(() => null);
+            if (cfg?.external) {
+              const nextState = {
+                google: Boolean(cfg.external.google),
+                github: Boolean(cfg.external.github),
+              };
+              setOauthEnabled(nextState);
+              providerActive = nextState[provider];
+            }
+          }
+        }
+        if (providerActive === false) {
+          const label = provider.charAt(0).toUpperCase() + provider.slice(1);
+          setError(
+            `${label} sign-in is not enabled on Supabase yet. Use Email & Password below with the same email on both devices to sync chats.`
+          );
+          return;
+        }
         const { error: oauthErr } = await supabase.auth.signInWithOAuth({
           provider,
           options: { redirectTo: typeof window !== "undefined" ? window.location.origin : "" },
@@ -291,33 +337,41 @@ export function AuthModal({
           </button>
         </div>
 
-        {/* OAuth Buttons */}
-        <div className="space-y-2.5 mb-4">
-          <button
-            type="button"
-            onClick={() => handleOAuth("google")}
-            className="flex w-full items-center justify-center gap-2.5 rounded-xl border border-neutral-800 bg-neutral-900/80 py-2.5 text-xs font-medium text-neutral-200 hover:bg-neutral-800 transition active:scale-[0.99]"
-          >
-            <span className="font-bold text-sm">G</span>
-            <span>Continue with Google</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => handleOAuth("github")}
-            className="flex w-full items-center justify-center gap-2.5 rounded-xl border border-neutral-800 bg-neutral-900/80 py-2.5 text-xs font-medium text-neutral-200 hover:bg-neutral-800 transition active:scale-[0.99]"
-          >
-            <span className="text-sm">⌘</span>
-            <span>Continue with GitHub</span>
-          </button>
-        </div>
+        {/* OAuth Buttons (only render enabled providers when Supabase settings are known) */}
+        {(!isSupabaseConfigured || oauthEnabled === null || oauthEnabled.google || oauthEnabled.github) && (
+          <>
+            <div className="space-y-2.5 mb-4">
+              {(!isSupabaseConfigured || oauthEnabled === null || oauthEnabled.google) && (
+                <button
+                  type="button"
+                  onClick={() => handleOAuth("google")}
+                  className="flex w-full items-center justify-center gap-2.5 rounded-xl border border-neutral-800 bg-neutral-900/80 py-2.5 text-xs font-medium text-neutral-200 hover:bg-neutral-800 transition active:scale-[0.99]"
+                >
+                  <span className="font-bold text-sm">G</span>
+                  <span>Continue with Google</span>
+                </button>
+              )}
+              {(!isSupabaseConfigured || oauthEnabled === null || oauthEnabled.github) && (
+                <button
+                  type="button"
+                  onClick={() => handleOAuth("github")}
+                  className="flex w-full items-center justify-center gap-2.5 rounded-xl border border-neutral-800 bg-neutral-900/80 py-2.5 text-xs font-medium text-neutral-200 hover:bg-neutral-800 transition active:scale-[0.99]"
+                >
+                  <span className="text-sm">⌘</span>
+                  <span>Continue with GitHub</span>
+                </button>
+              )}
+            </div>
 
-        <div className="relative my-4 flex items-center justify-center">
-          <div className="w-full border-t border-neutral-800" />
-          <span className="bg-neutral-950 px-3 text-[11px] uppercase tracking-wider text-neutral-500">
-            or
-          </span>
-          <div className="w-full border-t border-neutral-800" />
-        </div>
+            <div className="relative my-4 flex items-center justify-center">
+              <div className="w-full border-t border-neutral-800" />
+              <span className="bg-neutral-950 px-3 text-[11px] uppercase tracking-wider text-neutral-500">
+                or
+              </span>
+              <div className="w-full border-t border-neutral-800" />
+            </div>
+          </>
+        )}
 
         {/* Email & Password Form */}
         <form onSubmit={handleEmailAuth} className="space-y-3">
