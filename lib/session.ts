@@ -43,7 +43,7 @@ export function migrateGuestConversationsToUser(userId: string): number {
         return {
           ...conv,
           projectId: `user_${userId}`,
-          updatedAt: Date.now(),
+          updatedAt: conv.updatedAt || Date.now(),
         };
       }
       return conv;

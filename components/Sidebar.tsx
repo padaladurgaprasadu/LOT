@@ -38,6 +38,8 @@ interface SidebarProps {
   onOpenSettings: () => void;
   userProfile: UserProfile;
   isCloudSynced?: boolean;
+  syncStatus?: "idle" | "syncing" | "synced" | "error";
+  syncError?: string | null;
   onSyncNow?: () => void;
   isCanvasVisible?: boolean;
   onToggleCanvas?: () => void;
@@ -128,6 +130,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onOpenSettings,
   userProfile,
   isCloudSynced = false,
+  syncStatus = "idle",
+  syncError = null,
   onSyncNow,
 }) => {
   const [searchQuery, setSearchQuery] = useState("");
@@ -407,10 +411,19 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     ? userProfile.name || "User"
                     : userProfile.name || "Guest User"}
                 </span>
-                <span className="text-[10px] text-zinc-500 font-medium truncate leading-none">
+                <span
+                  className={`text-[10px] font-medium truncate leading-none ${
+                    syncStatus === "error" ? "text-amber-400" : "text-zinc-500"
+                  }`}
+                  title={syncError || undefined}
+                >
                   {userProfile.isLoggedIn
                     ? isCloudSynced
-                      ? `Synced • ${userProfile.email}`
+                      ? syncStatus === "syncing"
+                        ? `Syncing • ${userProfile.email}`
+                        : syncStatus === "error"
+                          ? `Sync paused • Tap retry`
+                          : `Synced • ${userProfile.email}`
                       : `Local only • Sign in to sync`
                     : "Signed Out"}
                 </span>
@@ -423,9 +436,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   type="button"
                   onClick={onSyncNow}
                   className="p-1.5 text-zinc-400 hover:text-white rounded-md hover:bg-zinc-800 transition-colors"
-                  title="Sync chats across devices now"
+                  title={
+                    syncError
+                      ? `Sync error (${syncError}) — click to retry`
+                      : "Sync chats across devices now"
+                  }
                 >
-                  <RefreshCw className="w-3.5 h-3.5" />
+                  <RefreshCw className={`w-3.5 h-3.5 ${syncStatus === "syncing" ? "animate-spin" : ""}`} />
                 </button>
               )}
               <button

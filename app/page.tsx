@@ -19,7 +19,7 @@ import { AgentFile, AgentStep } from "@/lib/lotSuperAgent";
 import { FileDiffRecord, parseLiveAgentStream } from "@/lib/agentPatcher";
 import { LotUser, getLocalUser, setLocalUser, supabase, isSupabaseConfigured, extractFirstName } from "@/lib/authClient";
 import { saveChatSession, deleteChatSession } from "@/lib/chatStorage";
-import { pushSessionToCloud, deleteSessionFromCloud, syncAllSessionsWithCloud, isValidSupabaseUuid } from "@/lib/cloudSync";
+import { pushSessionToCloud, deleteSessionFromCloud, syncAllSessionsWithCloudDetailed, isValidSupabaseUuid } from "@/lib/cloudSync";
 import { subscribeCrossDeviceSync } from "@/lib/lotSyncClient";
 import { LearnedSkill, selectRelevantSkills } from "@/lib/scannerEngine";
 import {
@@ -69,6 +69,12 @@ export default function Home() {
   const [authOpen, setAuthOpen] = useState(false);
   const [authReason, setAuthReason] = useState<string | undefined>();
   const [user, setUser] = useState<LotUser | null>(null);
+  const [syncStatus, setSyncStatus] = useState<"idle" | "syncing" | "synced" | "error">("idle");
+  const [syncError, setSyncError] = useState<string | null>(null);
+  const userIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    userIdRef.current = user?.id || null;
+  }, [user?.id]);
   const [shareOpen, setShareOpen] = useState(false);
   const [lotCodeOpen, setLotCodeOpen] = useState(false);
 
@@ -141,7 +147,7 @@ export default function Home() {
 
     let supaSubscription: { unsubscribe: () => void } | null = null;
     if (supabase) {
-      supabase.auth.getUser().then(({ data }) => {
+      supabase.auth.getUser().then(({ data, error }) => {
         if (!isMounted) return;
         if (data?.user) {
           const cleanName =
@@ -162,7 +168,7 @@ export default function Home() {
             email: supaUser.email,
             isLoggedIn: true,
           });
-        } else {
+        } else if (!error || error.status === 401 || error.status === 403) {
           setUser(null);
           setLocalUser(null);
           setUserProfile(DEFAULT_USER);
@@ -246,16 +252,52 @@ export default function Home() {
     };
   }, []);
 
+  const persistConversationSnapshot = useCallback((session?: Conversation | null) => {
+    if (!session?.id) return;
+    saveChatSession(session as any);
+    const activeUid = userIdRef.current;
+    if (isValidSupabaseUuid(activeUid)) {
+      pushSessionToCloud(session as any, activeUid).then((res) => {
+        if (res.ok) {
+          setSyncStatus("synced");
+          setSyncError(null);
+        } else if (res.error) {
+          setSyncStatus("error");
+          setSyncError(res.error);
+        }
+      });
+    }
+  }, []);
+
   const runCloudSyncForUser = useCallback((uid?: string | null) => {
     if (!isValidSupabaseUuid(uid)) return;
-    syncAllSessionsWithCloud(uid).then((synced) => {
-      if (!synced || synced.length === 0) return;
+    setSyncStatus("syncing");
+    syncAllSessionsWithCloudDetailed(uid).then((result) => {
+      if (result.ok) {
+        setSyncStatus("synced");
+        setSyncError(null);
+      } else {
+        setSyncStatus("error");
+        setSyncError(result.error || "Cloud sync failed");
+      }
+
+      if (!result.ok && result.sessions.length === 0) return;
+
       setConversations((prev) => {
+        const synced = result.sessions;
         const changed =
           prev.length !== synced.length ||
           synced.some((s, idx) => {
             const p = prev[idx];
-            return !p || p.id !== s.id || p.updatedAt !== s.updatedAt || (p.messages?.length || 0) !== (s.messages?.length || 0);
+            if (!p || p.id !== s.id || p.title !== s.title || p.updatedAt !== s.updatedAt) {
+              return true;
+            }
+            const pMsgs = p.messages || [];
+            const sMsgs = s.messages || [];
+            if (pMsgs.length !== sMsgs.length) return true;
+            const pLast = pMsgs[pMsgs.length - 1];
+            const sLast = sMsgs[sMsgs.length - 1];
+            return (pLast?.content?.length || 0) !== (sLast?.content?.length || 0);
           });
         if (!changed) return prev;
         setStoredConversations(synced as any);
@@ -389,8 +431,7 @@ export default function Home() {
     setStoredConversations(updated);
     const renamed = updated.find((c) => c.id === id);
     if (renamed) {
-      saveChatSession(renamed as any);
-      pushSessionToCloud(renamed as any, user?.id);
+      persistConversationSnapshot(renamed);
     }
   };
 
@@ -418,7 +459,25 @@ export default function Home() {
     if (profile.isLoggedIn) {
       migrateGuestConversationsToUser(profile.id);
       const migrated = getStoredConversations();
-      setConversations(migrated);
+      migrated.forEach((c) => {
+        saveChatSession(c as any);
+      });
+      setConversations((prev) => {
+        if (migrated.length === 0) return prev;
+        const map = new Map<string, Conversation>();
+        for (const c of prev) map.set(c.id, c);
+        for (const c of migrated) {
+          const existing = map.get(c.id);
+          if (!existing || (c.updatedAt || 0) >= (existing.updatedAt || 0)) {
+            map.set(c.id, c);
+          }
+        }
+        return Array.from(map.values()).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+      });
+      if (isValidSupabaseUuid(profile.id)) {
+        userIdRef.current = profile.id;
+        runCloudSyncForUser(profile.id);
+      }
     }
   };
 
@@ -688,8 +747,7 @@ export default function Home() {
       setStoredConversations(next);
       const sessionAfterUser = next.find((c) => c.id === targetConvId);
       if (sessionAfterUser) {
-        saveChatSession(sessionAfterUser as any);
-        pushSessionToCloud(sessionAfterUser as any, user?.id);
+        queueMicrotask(() => persistConversationSnapshot(sessionAfterUser));
       }
       return next;
     });
@@ -728,6 +786,10 @@ export default function Home() {
                 };
               });
               setStoredConversations(next);
+              const heroSession = next.find((c) => c.id === targetConvId);
+              if (heroSession) {
+                queueMicrotask(() => persistConversationSnapshot(heroSession));
+              }
               return next;
             });
           }
@@ -884,6 +946,7 @@ export default function Home() {
             if (c.id !== targetConvId) return c;
             return {
               ...c,
+              updatedAt: Date.now(),
               messages: c.messages.map((m) =>
                 m.id === assistantMessageId
                   ? {
@@ -897,6 +960,10 @@ export default function Home() {
             };
           });
           setStoredConversations(next);
+          const completedJsonSession = next.find((c) => c.id === targetConvId);
+          if (completedJsonSession) {
+            queueMicrotask(() => persistConversationSnapshot(completedJsonSession));
+          }
           return next;
         });
 
@@ -1215,8 +1282,7 @@ export default function Home() {
         setStoredConversations(next);
         const completedSession = next.find((c) => c.id === targetConvId);
         if (completedSession) {
-          saveChatSession(completedSession as any);
-          pushSessionToCloud(completedSession as any, user?.id);
+          queueMicrotask(() => persistConversationSnapshot(completedSession));
         }
         return next;
       });
@@ -1523,6 +1589,8 @@ export default function Home() {
         onOpenSettings={() => setSettingsOpen(true)}
         userProfile={userProfile}
         isCloudSynced={isValidSupabaseUuid(user?.id)}
+        syncStatus={syncStatus}
+        syncError={syncError}
         onSyncNow={() => runCloudSyncForUser(user?.id)}
         selectedModel={selectedModel}
       />
@@ -1550,9 +1618,12 @@ export default function Home() {
           }}
           onLogout={() => {
             supabase?.auth.signOut().catch(() => {});
+            userIdRef.current = null;
             setUser(null);
             setLocalUser(null);
             setUserProfile(DEFAULT_USER);
+            setSyncStatus("idle");
+            setSyncError(null);
           }}
         />
 
@@ -1681,6 +1752,7 @@ export default function Home() {
         reasonMessage={authReason}
         userProfile={userProfile}
         onSuccess={(loggedUser) => {
+          userIdRef.current = loggedUser.id;
           setUser(loggedUser);
           setUserProfile({
             id: loggedUser.id,

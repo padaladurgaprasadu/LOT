@@ -104,3 +104,13 @@ do $$ begin
     alter publication supabase_realtime add table public.messages;
   end if;
 end $$;
+
+-- 4. Grant table CRUD privileges to authenticated & service_role (RLS enforces auth.uid() = user_id)
+grant select, insert, update, delete on table public.lot_chat_sessions to authenticated, service_role;
+grant select, insert, update, delete on table public.threads to authenticated, service_role;
+grant select, insert, update, delete on table public.messages to authenticated, service_role;
+
+-- 5. Include full old rows in WAL so cross-device Realtime DELETE filters (`user_id=eq.<id>`) fire reliably
+alter table public.lot_chat_sessions replica identity full;
+alter table public.threads replica identity full;
+alter table public.messages replica identity full;
