@@ -8,8 +8,20 @@ import {
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-function isValidSupabaseUuid(userId?: string | null): userId is string {
+export function isValidSupabaseUuid(userId?: string | null): userId is string {
   return Boolean(userId && UUID_REGEX.test(userId));
+}
+
+function getAllLocalStorageBackup(): ChatSession[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const raw = localStorage.getItem("lot_conversations_v1");
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
 }
 
 function sanitizeMessagesForCloud(messages: any[]): any[] {
@@ -35,13 +47,19 @@ export async function pushSessionToCloud(
   session: ChatSession,
   userId?: string | null
 ): Promise<void> {
-  if (!isValidSupabaseUuid(userId) || !isSupabaseConfigured || !supabase) return;
+  if (!isSupabaseConfigured || !supabase) return;
+  let effectiveUserId = userId;
+  if (!isValidSupabaseUuid(effectiveUserId)) {
+    const { data } = await supabase.auth.getUser().catch(() => ({ data: { user: null } }));
+    effectiveUserId = data?.user?.id || null;
+  }
+  if (!isValidSupabaseUuid(effectiveUserId)) return;
 
   try {
     const { error } = await supabase.from("lot_chat_sessions").upsert(
       {
         id: session.id,
-        user_id: userId,
+        user_id: effectiveUserId,
         title: session.title,
         messages: sanitizeMessagesForCloud(session.messages),
         rolling_summary: session.rollingSummary || session.summary || "",
@@ -75,20 +93,39 @@ export async function deleteSessionFromCloud(
   }
 }
 
-// 3. Full two-way merge between IndexedDB (local) and Supabase (cloud) on login
+// 3. Full two-way merge between IndexedDB/localStorage (local) and Supabase (cloud)
 export async function syncAllSessionsWithCloud(
   userId: string
 ): Promise<ChatSession[]> {
-  const localSessions = await getAllChatSessions();
+  const [idbSessions, lsSessions] = await Promise.all([
+    getAllChatSessions(),
+    Promise.resolve(getAllLocalStorageBackup()),
+  ]);
+  const combinedLocalMap = new Map<string, ChatSession>();
+  for (const s of [...lsSessions, ...idbSessions]) {
+    if (!s?.id) continue;
+    const prev = combinedLocalMap.get(s.id);
+    if (!prev || (s.updatedAt || 0) >= (prev.updatedAt || 0)) {
+      combinedLocalMap.set(s.id, s);
+    }
+  }
+  const localSessions = Array.from(combinedLocalMap.values());
+
   if (!isValidSupabaseUuid(userId) || !isSupabaseConfigured || !supabase) {
     return localSessions;
   }
 
   try {
+    const { data: userData } = await supabase.auth.getUser();
+    const activeUid = userData?.user?.id;
+    if (!activeUid || activeUid !== userId) {
+      return localSessions;
+    }
+
     const { data: cloudRows, error } = await supabase
       .from("lot_chat_sessions")
       .select("*")
-      .eq("user_id", userId)
+      .eq("user_id", activeUid)
       .order("updated_at", { ascending: false });
 
     if (error) throw error;

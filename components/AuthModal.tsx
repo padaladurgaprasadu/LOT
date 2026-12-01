@@ -205,7 +205,14 @@ export function AuthModal({
           onClose();
           return;
         }
-        setError(err?.message || `OAuth authentication with ${provider} failed.`);
+        const rawMsg = String(err?.message || "");
+        if (/unsupported provider|not enabled/i.test(rawMsg)) {
+          setError(
+            `${provider.charAt(0).toUpperCase() + provider.slice(1)} sign-in is not enabled on Supabase yet. Use Email & Password above with the same email on both devices to sync chats.`
+          );
+        } else {
+          setError(rawMsg || `OAuth authentication with ${provider} failed.`);
+        }
       }
     } else {
       // Instant local login with that provider
@@ -375,7 +382,7 @@ export function AuthModal({
                 onClick={loginLocally}
                 className="w-full text-center text-xs text-neutral-400 hover:text-white underline py-1"
               >
-                Or continue instantly in Local Sovereign Mode →
+                Or continue locally on this device only (does not sync across devices) →
               </button>
             </div>
           )}

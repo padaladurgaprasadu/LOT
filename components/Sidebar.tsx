@@ -13,6 +13,7 @@ import {
   PanelLeft,
   MessageSquare,
   Sparkles,
+  RefreshCw,
 } from "lucide-react";
 import { Conversation, UserProfile } from "@/lib/types";
 import { LotOsMode } from "@/lib/lot-os/types";
@@ -36,6 +37,8 @@ interface SidebarProps {
   onOpenAuth: () => void;
   onOpenSettings: () => void;
   userProfile: UserProfile;
+  isCloudSynced?: boolean;
+  onSyncNow?: () => void;
   isCanvasVisible?: boolean;
   onToggleCanvas?: () => void;
   rightCanvasTab?: "workspace" | "diff" | "python";
@@ -124,6 +127,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onOpenAuth,
   onOpenSettings,
   userProfile,
+  isCloudSynced = false,
+  onSyncNow,
 }) => {
   const [searchQuery, setSearchQuery] = useState("");
   const [editingConvId, setEditingConvId] = useState<string | null>(null);
@@ -403,12 +408,26 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     : userProfile.name || "Guest User"}
                 </span>
                 <span className="text-[10px] text-zinc-500 font-medium truncate leading-none">
-                  {userProfile.isLoggedIn ? userProfile.email : "Signed Out"}
+                  {userProfile.isLoggedIn
+                    ? isCloudSynced
+                      ? `Synced • ${userProfile.email}`
+                      : `Local only • Sign in to sync`
+                    : "Signed Out"}
                 </span>
               </div>
             </div>
 
-            <div className="flex items-center pl-1">
+            <div className="flex items-center pl-1 gap-0.5">
+              {isCloudSynced && onSyncNow && (
+                <button
+                  type="button"
+                  onClick={onSyncNow}
+                  className="p-1.5 text-zinc-400 hover:text-white rounded-md hover:bg-zinc-800 transition-colors"
+                  title="Sync chats across devices now"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                </button>
+              )}
               <button
                 type="button"
                 onClick={onOpenSettings}

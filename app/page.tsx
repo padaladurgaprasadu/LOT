@@ -17,9 +17,9 @@ import { LotAgentIDE, VerificationReport } from "../components/LotAgentIDE";
 import { LotBrowserAgent } from "../components/LotBrowserAgent";
 import { AgentFile, AgentStep } from "@/lib/lotSuperAgent";
 import { FileDiffRecord, parseLiveAgentStream } from "@/lib/agentPatcher";
-import { LotUser, getLocalUser, setLocalUser, supabase, extractFirstName } from "@/lib/authClient";
+import { LotUser, getLocalUser, setLocalUser, supabase, isSupabaseConfigured, extractFirstName } from "@/lib/authClient";
 import { saveChatSession, deleteChatSession } from "@/lib/chatStorage";
-import { pushSessionToCloud, deleteSessionFromCloud, syncAllSessionsWithCloud } from "@/lib/cloudSync";
+import { pushSessionToCloud, deleteSessionFromCloud, syncAllSessionsWithCloud, isValidSupabaseUuid } from "@/lib/cloudSync";
 import { subscribeCrossDeviceSync } from "@/lib/lotSyncClient";
 import { LearnedSkill, selectRelevantSkills } from "@/lib/scannerEngine";
 import {
@@ -103,6 +103,10 @@ export default function Home() {
 
   // Streaming generation state
   const [isLoading, setIsLoading] = useState(false);
+  const isLoadingRef = useRef<boolean>(false);
+  useEffect(() => {
+    isLoadingRef.current = isLoading;
+  }, [isLoading]);
   const abortControllerRef = useRef<AbortController | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
 
@@ -119,9 +123,10 @@ export default function Home() {
       document.documentElement.dataset.theme = nextTheme;
     }
 
-    // Restore local user or Supabase session on mount
+    // Restore local user ONLY when offline/unconfigured OR when backed by a valid Supabase UUID
     const local = getLocalUser();
-    if (local) {
+    const hasCloudLocal = Boolean(local && (!isSupabaseConfigured || isValidSupabaseUuid(local.id)));
+    if (local && hasCloudLocal) {
       setUser(local);
       setUserProfile({
         id: local.id,
@@ -129,6 +134,9 @@ export default function Home() {
         email: local.email,
         isLoggedIn: true,
       });
+    } else if (local && isSupabaseConfigured && !isValidSupabaseUuid(local.id)) {
+      // Clear legacy local_* placeholder so user knows to sign into Supabase for cross-device sync
+      setLocalUser(null);
     }
 
     let supaSubscription: { unsubscribe: () => void } | null = null;
@@ -154,6 +162,10 @@ export default function Home() {
             email: supaUser.email,
             isLoggedIn: true,
           });
+        } else {
+          setUser(null);
+          setLocalUser(null);
+          setUserProfile(DEFAULT_USER);
         }
       });
 
@@ -234,16 +246,31 @@ export default function Home() {
     };
   }, []);
 
-  // Trigger two-way local-first cloud sync + live Realtime WebSocket + tab-focus sync across devices
+  const runCloudSyncForUser = useCallback((uid?: string | null) => {
+    if (!isValidSupabaseUuid(uid)) return;
+    syncAllSessionsWithCloud(uid).then((synced) => {
+      if (!synced || synced.length === 0) return;
+      setConversations((prev) => {
+        const changed =
+          prev.length !== synced.length ||
+          synced.some((s, idx) => {
+            const p = prev[idx];
+            return !p || p.id !== s.id || p.updatedAt !== s.updatedAt || (p.messages?.length || 0) !== (s.messages?.length || 0);
+          });
+        if (!changed) return prev;
+        setStoredConversations(synced as any);
+        return synced as any;
+      });
+    });
+  }, []);
+
+  // Trigger two-way local-first cloud sync + live Realtime WebSocket + tab-focus + periodic active-tab sync
   useEffect(() => {
-    if (!user?.id) return;
+    if (!isValidSupabaseUuid(user?.id)) return;
     let isMounted = true;
     const runCloudMerge = () => {
-      syncAllSessionsWithCloud(user.id).then((synced) => {
-        if (!isMounted || synced.length === 0) return;
-        setConversations(synced as any);
-        setStoredConversations(synced as any);
-      });
+      if (!isMounted || isLoadingRef.current) return;
+      runCloudSyncForUser(user.id);
     };
     runCloudMerge();
 
@@ -254,8 +281,15 @@ export default function Home() {
     };
     if (typeof window !== "undefined") {
       window.addEventListener("focus", handleVisibilityOrFocus);
+      window.addEventListener("online", handleVisibilityOrFocus);
       document.addEventListener("visibilitychange", handleVisibilityOrFocus);
     }
+
+    const syncInterval = setInterval(() => {
+      if (typeof document === "undefined" || document.visibilityState === "visible") {
+        runCloudMerge();
+      }
+    }, 12000);
 
     const unsubscribeRealtime = subscribeCrossDeviceSync(user.id, {
       onSessionUpsert: (snapshot) => {
@@ -295,13 +329,15 @@ export default function Home() {
 
     return () => {
       isMounted = false;
+      clearInterval(syncInterval);
       unsubscribeRealtime();
       if (typeof window !== "undefined") {
         window.removeEventListener("focus", handleVisibilityOrFocus);
+        window.removeEventListener("online", handleVisibilityOrFocus);
         document.removeEventListener("visibilitychange", handleVisibilityOrFocus);
       }
     };
-  }, [user?.id, selectedModel]);
+  }, [user?.id, selectedModel, runCloudSyncForUser]);
 
   // Switch mode handler: updates conversational mode
   const handleSelectMode = (newMode: LotOsMode) => {
@@ -1486,6 +1522,8 @@ export default function Home() {
         onOpenAuth={() => setAuthOpen(true)}
         onOpenSettings={() => setSettingsOpen(true)}
         userProfile={userProfile}
+        isCloudSynced={isValidSupabaseUuid(user?.id)}
+        onSyncNow={() => runCloudSyncForUser(user?.id)}
         selectedModel={selectedModel}
       />
 
