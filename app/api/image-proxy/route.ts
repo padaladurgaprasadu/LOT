@@ -18,37 +18,72 @@ export async function GET(req: NextRequest) {
   // SSRF Protection: exact host allowlist over https only.
   // `hostname.endsWith(h)` also accepted hosts such as "evil-upload.wikimedia.org";
   // match the host exactly instead.
-  const ALLOWED_HOSTS = new Set(["upload.wikimedia.org", "en.wikipedia.org", "commons.wikimedia.org"]);
+  const ALLOWED_HOSTS = new Set([
+    "upload.wikimedia.org",
+    "thumb.wikimedia.org",
+    "en.wikipedia.org",
+    "commons.wikimedia.org",
+    "meta.wikimedia.org",
+  ]);
   const MAX_IMAGE_BYTES = 12 * 1024 * 1024;
 
-  try {
-    const parsed = new URL(imageUrl);
-    if (parsed.protocol !== "https:") {
-      return new NextResponse("Blocked: only https image sources are allowed", { status: 403 });
+  const validateAllowedUrl = (candidate: string): string | NextResponse => {
+    try {
+      const parsed = new URL(candidate);
+      if (parsed.protocol !== "https:") {
+        return new NextResponse("Blocked: only https image sources are allowed", { status: 403 });
+      }
+      if (parsed.username || parsed.password) {
+        return new NextResponse("Blocked: credentials in URL", { status: 403 });
+      }
+      if (!ALLOWED_HOSTS.has(parsed.hostname.toLowerCase())) {
+        return new NextResponse("Blocked: untrusted image source", { status: 403 });
+      }
+      return parsed.toString();
+    } catch {
+      return new NextResponse("Invalid URL", { status: 400 });
     }
-    if (parsed.username || parsed.password) {
-      return new NextResponse("Blocked: credentials in URL", { status: 403 });
-    }
-    if (!ALLOWED_HOSTS.has(parsed.hostname.toLowerCase())) {
-      return new NextResponse("Blocked: untrusted image source", { status: 403 });
-    }
-  } catch {
-    return new NextResponse("Invalid URL", { status: 400 });
+  };
+
+  const initialValidation = validateAllowedUrl(imageUrl);
+  if (initialValidation instanceof NextResponse) {
+    return initialValidation;
   }
 
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 6000);
 
   try {
-    const response = await fetch(imageUrl, {
+    let targetUrl = initialValidation;
+    let response = await fetch(targetUrl, {
       headers: {
         "User-Agent": "LOT-Sovereign-Agent/1.0 (Mozilla/5.0)",
         Accept: "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8",
       },
-      // Never follow a redirect out of the allowlisted host.
-      redirect: "error",
+      // Inspect redirects manually so we never leave the exact allowlisted host set.
+      redirect: "manual",
       signal: controller.signal,
     });
+
+    if (response.status >= 300 && response.status < 400) {
+      const location = response.headers.get("location");
+      if (location) {
+        const resolved = new URL(location, targetUrl).toString();
+        const redirCheck = validateAllowedUrl(resolved);
+        if (redirCheck instanceof NextResponse) {
+          return redirCheck;
+        }
+        targetUrl = redirCheck;
+        response = await fetch(targetUrl, {
+          headers: {
+            "User-Agent": "LOT-Sovereign-Agent/1.0 (Mozilla/5.0)",
+            Accept: "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8",
+          },
+          redirect: "error",
+          signal: controller.signal,
+        });
+      }
+    }
 
     if (!response.ok) {
       return new NextResponse(`Failed to fetch image: ${response.status}`, {

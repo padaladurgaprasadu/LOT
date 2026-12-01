@@ -178,6 +178,7 @@ export const MessageItem: React.FC<MessageItemProps> = ({
 }) => {
   const [copied, setCopied] = useState(false);
   const [liked, setLiked] = useState<boolean | null>(null);
+  const [heroFallbackFailed, setHeroFallbackFailed] = useState(false);
   const [codeOutputs, setCodeOutputs] = useState<Record<string, { output: string; isError: boolean }>>({});
   const [securityAudits, setSecurityAudits] = useState<Record<string, SecurityVulnerability[]>>({});
   const [runningCodeId, setRunningCodeId] = useState<string | null>(null);
@@ -370,7 +371,7 @@ export const MessageItem: React.FC<MessageItemProps> = ({
       )}
 
       {/* Fallback to single hero banner only if verified real place/entity and NOT technical */}
-      {!isUser && !effectiveHeroEntity && message.heroImage && message.heroImage.imageUrl && !isExcludedConcept.test(message.heroImage.title) && !isExcludedConcept.test(userPrompt) && (
+      {!isUser && !effectiveHeroEntity && !heroFallbackFailed && message.heroImage && message.heroImage.imageUrl && !isExcludedConcept.test(message.heroImage.title) && !isExcludedConcept.test(userPrompt) && (
         <div className="mb-4 w-full max-w-sm sm:max-w-md rounded-xl overflow-hidden border border-zinc-800 bg-[#111114]">
           <div className="relative w-full aspect-[16/10] max-h-56 bg-zinc-900 overflow-hidden">
             <img
@@ -379,10 +380,11 @@ export const MessageItem: React.FC<MessageItemProps> = ({
               referrerPolicy="no-referrer"
               loading="eager"
               onError={(e) => {
-                if (message.heroImage?.thumbnailUrl && e.currentTarget.src !== message.heroImage.thumbnailUrl) {
+                if (message.heroImage?.thumbnailUrl && !e.currentTarget.dataset.triedThumb) {
+                  e.currentTarget.dataset.triedThumb = "1";
                   e.currentTarget.src = message.heroImage.thumbnailUrl;
                 } else {
-                  e.currentTarget.style.display = "none";
+                  setHeroFallbackFailed(true);
                 }
               }}
               className="w-full h-full object-cover rounded-2xl transition-all duration-200"

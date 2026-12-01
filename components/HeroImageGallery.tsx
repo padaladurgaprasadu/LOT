@@ -17,18 +17,35 @@ const ALLOWED_WIKI_DESCRIPTIONS =
 
 function isValidRealPhotoUrl(url: string): boolean {
   if (!url) return false;
-  const lower = url.toLowerCase();
+  let pathnameLower = url.toLowerCase();
+  try {
+    pathnameLower = new URL(url).pathname.toLowerCase();
+  } catch {
+    pathnameLower = url.split("?")[0].toLowerCase();
+  }
   // Block SVGs, SVG thumbnails (.svg.png), GIFs, icons, logos, flags, and maps
-  if (/\.svg(\.png|\.jpg)?$/i.test(lower)) return false;
-  if (lower.endsWith(".gif") || lower.endsWith(".tif") || lower.endsWith(".webm")) return false;
+  if (/\.svg(\.png|\.jpg)?$/i.test(pathnameLower)) return false;
+  if (
+    pathnameLower.endsWith(".gif") ||
+    pathnameLower.endsWith(".tif") ||
+    pathnameLower.endsWith(".webm")
+  ) {
+    return false;
+  }
   if (
     /\b(logo|icon|symbol|flag_of|coat_of_arms|map_of|locator_map|diagram|flowchart|screenshot|signature|stub)\b/i.test(
-      lower
+      pathnameLower
     )
   ) {
     return false;
   }
   return true;
+}
+
+function toProxiedHeroUrl(rawUrl: string): string {
+  if (!rawUrl) return "";
+  if (rawUrl.startsWith("/api/image-proxy")) return rawUrl;
+  return `/api/image-proxy?url=${encodeURIComponent(rawUrl)}`;
 }
 
 export function HeroImageGallery({ entity }: { entity: string | null }) {
@@ -95,7 +112,7 @@ export function HeroImageGallery({ entity }: { entity: string | null }) {
           summaryRes?.originalimage?.source || summaryRes?.thumbnail?.source;
         if (leadImg && isValidRealPhotoUrl(leadImg)) {
           seenUrls.add(leadImg);
-          collected.push({ url: leadImg, title: bestTitle });
+          collected.push({ url: toProxiedHeroUrl(leadImg), title: bestTitle });
         }
 
         // STEP 2: Fetch additional real photos strictly for this verified entity from Commons
@@ -120,16 +137,15 @@ export function HeroImageGallery({ entity }: { entity: string | null }) {
           ) {
             seenUrls.add(imgUrl);
             collected.push({
-              url: imgUrl,
+              url: toProxiedHeroUrl(imgUrl),
               title: page.title.replace(/^File:/i, "").replace(/\.[^.]+$/, ""),
             });
           }
           if (collected.length >= 4) break;
         }
 
-        // Only show the gallery if we found at least 2 real photos
         if (isMounted) {
-          setImages(collected.length >= 2 ? collected.slice(0, 4) : []);
+          setImages(collected.length >= 1 ? collected.slice(0, 4) : []);
         }
       } catch {
         if (isMounted) setImages([]);
@@ -144,16 +160,21 @@ export function HeroImageGallery({ entity }: { entity: string | null }) {
 
   if (!images.length) return null;
 
+  const removeFailedImage = (badUrl: string) => {
+    setImages((prev) => prev.filter((item) => item.url !== badUrl));
+  };
+
   return (
     <>
-      <div className="mb-5 grid grid-cols-1 md:grid-cols-3 gap-2 rounded-2xl overflow-hidden w-full max-w-3xl border border-neutral-800 bg-neutral-900/40 shadow-xl">
+      {images.length === 1 ? (
         <div
           onClick={() => setSelectedImage(images[0].url)}
-          className="md:col-span-2 h-56 md:h-64 relative cursor-pointer overflow-hidden group bg-neutral-950"
+          className="mb-5 w-full max-w-md h-56 relative cursor-pointer rounded-2xl overflow-hidden group border border-neutral-800 bg-neutral-950"
         >
           <img
             src={images[0].url}
             alt={images[0].title}
+            onError={() => removeFailedImage(images[0].url)}
             className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
             loading="eager"
           />
@@ -161,27 +182,46 @@ export function HeroImageGallery({ entity }: { entity: string | null }) {
             <span className="text-xs text-white/90 font-medium truncate">{images[0].title}</span>
           </div>
         </div>
-
-        <div className="grid grid-cols-3 md:grid-cols-1 gap-2 h-24 md:h-64">
-          {images.slice(1, 4).map((img, idx) => (
-            <div
-              key={idx}
-              onClick={() => setSelectedImage(img.url)}
-              className="relative cursor-pointer overflow-hidden group h-full bg-neutral-950"
-            >
-              <img
-                src={img.url}
-                alt={img.title}
-                className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
-                loading="lazy"
-              />
-              <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-transparent opacity-0 group-hover:opacity-100 transition-opacity flex items-end p-1.5">
-                <span className="text-[10px] text-white/90 truncate">{img.title}</span>
-              </div>
+      ) : (
+        <div className="mb-5 grid grid-cols-1 md:grid-cols-3 gap-2 rounded-2xl overflow-hidden w-full max-w-3xl border border-neutral-800 bg-neutral-900/40 shadow-xl">
+          <div
+            onClick={() => setSelectedImage(images[0].url)}
+            className="md:col-span-2 h-56 md:h-64 relative cursor-pointer overflow-hidden group bg-neutral-950"
+          >
+            <img
+              src={images[0].url}
+              alt={images[0].title}
+              onError={() => removeFailedImage(images[0].url)}
+              className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
+              loading="eager"
+            />
+            <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-transparent opacity-0 group-hover:opacity-100 transition-opacity flex items-end p-3">
+              <span className="text-xs text-white/90 font-medium truncate">{images[0].title}</span>
             </div>
-          ))}
+          </div>
+
+          <div className="grid grid-cols-3 md:grid-cols-1 gap-2 h-24 md:h-64">
+            {images.slice(1, 4).map((img) => (
+              <div
+                key={img.url}
+                onClick={() => setSelectedImage(img.url)}
+                className="relative cursor-pointer overflow-hidden group h-full bg-neutral-950"
+              >
+                <img
+                  src={img.url}
+                  alt={img.title}
+                  onError={() => removeFailedImage(img.url)}
+                  className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
+                  loading="lazy"
+                />
+                <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-transparent opacity-0 group-hover:opacity-100 transition-opacity flex items-end p-1.5">
+                  <span className="text-[10px] text-white/90 truncate">{img.title}</span>
+                </div>
+              </div>
+            ))}
+          </div>
         </div>
-      </div>
+      )}
 
       {selectedImage && (
         <div
