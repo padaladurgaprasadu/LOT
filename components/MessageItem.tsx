@@ -471,37 +471,54 @@ export const MessageItem: React.FC<MessageItemProps> = ({
               },
               a({ href, children, ...props }) {
                 const safeHref = typeof href === "string" ? href : "";
-                const allowed = isAllowedGroundedLink(
-                  safeHref,
-                  verifiedSourceUrls.length > 0 ? verifiedSourceUrls : undefined
-                );
-                if (!allowed) {
-                  return <span className="text-zinc-300 font-medium">{children}</span>;
-                }
                 const labelText = React.Children.toArray(children)
                   .map((c) => (typeof c === "string" || typeof c === "number" ? String(c) : ""))
                   .join("")
                   .trim();
                 const isNumericCitation = /^\[?\d{1,2}\]?$/.test(labelText);
-                const matchedSource = (liveSources || []).find((s) => s.url === safeHref);
-                const tooltip = matchedSource
-                  ? `${matchedSource.title} (${matchedSource.domain})${matchedSource.snippet ? `\n${matchedSource.snippet.slice(0, 160)}` : ""}`
-                  : undefined;
+                const allowed = isAllowedGroundedLink(
+                  safeHref,
+                  verifiedSourceUrls.length > 0 ? verifiedSourceUrls : undefined
+                );
 
                 if (isNumericCitation) {
+                  const num = Number(labelText.replace(/\D/g, ""));
+                  const resolvedHref = allowed
+                    ? safeHref
+                    : num >= 1
+                      ? verifiedSourceUrls[num - 1] || ""
+                      : "";
+                  if (!resolvedHref) {
+                    return <span className="text-zinc-300 font-medium">{children}</span>;
+                  }
+                  const matchedSource =
+                    (liveSources || []).find((s) => s.url === resolvedHref) ||
+                    (num >= 1 ? liveSources?.[num - 1] : undefined);
+                  const tooltip = matchedSource
+                    ? `${matchedSource.title} (${matchedSource.domain})${matchedSource.snippet ? `\n${matchedSource.snippet.slice(0, 160)}` : ""}`
+                    : undefined;
+
                   return (
                     <a
-                      href={safeHref}
+                      href={resolvedHref}
                       target="_blank"
                       rel="noopener noreferrer"
                       title={tooltip}
                       className="inline-flex items-center justify-center rounded border border-white/15 bg-white/[0.05] hover:bg-white/[0.12] px-1.5 py-0.5 mx-0.5 text-[11px] font-mono text-zinc-200 no-underline align-baseline transition-colors"
                       {...props}
                     >
-                      {labelText.startsWith("[") ? labelText : `[${labelText}]`}
+                      [{num || labelText}]
                     </a>
                   );
                 }
+
+                if (!allowed) {
+                  return <span className="text-zinc-300 font-medium">{children}</span>;
+                }
+                const matchedSource = (liveSources || []).find((s) => s.url === safeHref);
+                const tooltip = matchedSource
+                  ? `${matchedSource.title} (${matchedSource.domain})${matchedSource.snippet ? `\n${matchedSource.snippet.slice(0, 160)}` : ""}`
+                  : undefined;
 
                 return (
                   <a

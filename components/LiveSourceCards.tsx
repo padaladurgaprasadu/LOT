@@ -90,7 +90,7 @@ export function LiveSourceCards({ sources, queries }: LiveSourceCardsProps) {
               <div className="flex items-center justify-between text-[11px] text-zinc-400 pt-1.5 border-t border-white/10">
                 <span className="truncate max-w-[120px] font-mono text-zinc-400">{src.domain}</span>
                 {shortDate && (
-                  <span className="shrink-0 ml-1.5 text-emerald-400 font-medium whitespace-nowrap">
+                  <span className="shrink-0 ml-1.5 text-zinc-400 font-medium whitespace-nowrap">
                     {shortDate}
                   </span>
                 )}
