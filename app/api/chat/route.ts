@@ -817,6 +817,44 @@ STRICT CITATION & ACCURACY RULES:
                       const reader = nimRes.body.getReader();
                       const decoder = new TextDecoder();
                       let sseBuffer = "";
+                      let insideHiddenThink = false;
+                      let thinkTail = "";
+
+                      const stripInlineThinkChunk = (chunk: string): string => {
+                        if (allowVisibleReasoning) return chunk;
+                        let buf = thinkTail + chunk;
+                        thinkTail = "";
+                        let out = "";
+                        while (buf.length > 0) {
+                          if (insideHiddenThink) {
+                            const endIdx = buf.toLowerCase().indexOf("</think>");
+                            if (endIdx === -1) {
+                              if (buf.length > 8) thinkTail = buf.slice(-8);
+                              buf = "";
+                            } else {
+                              insideHiddenThink = false;
+                              buf = buf.slice(endIdx + 8);
+                            }
+                          } else {
+                            const startIdx = buf.toLowerCase().indexOf("<think>");
+                            if (startIdx === -1) {
+                              const partialStart = buf.lastIndexOf("<");
+                              if (partialStart !== -1 && "<think>".startsWith(buf.slice(partialStart).toLowerCase())) {
+                                out += buf.slice(0, partialStart);
+                                thinkTail = buf.slice(partialStart);
+                              } else {
+                                out += buf;
+                              }
+                              buf = "";
+                            } else {
+                              out += buf.slice(0, startIdx);
+                              insideHiddenThink = true;
+                              buf = buf.slice(startIdx + 7);
+                            }
+                          }
+                        }
+                        return out;
+                      };
 
                       while (true) {
                         const { done, value } = await reader.read();
@@ -850,7 +888,8 @@ STRICT CITATION & ACCURACY RULES:
                               );
                             }
 
-                            const textChunk = parsed.choices?.[0]?.delta?.content || "";
+                            const rawTextChunk = parsed.choices?.[0]?.delta?.content || "";
+                            const textChunk = rawTextChunk ? stripInlineThinkChunk(rawTextChunk) : "";
 
                             if (textChunk) {
                               if (!streamStarted && timeoutId) {

@@ -1,7 +1,7 @@
 "use client";
 
-import React, { useState, useEffect, useRef } from "react";
-import { ChevronDown, ChevronRight, Copy, Check } from "lucide-react";
+import React, { useState } from "react";
+import { ChevronDown, ChevronRight } from "lucide-react";
 
 export interface ThinkingBlockProps {
   reasoning: string;
@@ -12,84 +12,55 @@ export interface ThinkingBlockProps {
   className?: string;
 }
 
+const PROMPT_LEAK_LINE_RE =
+  /\b(?:HERO\s+tag|\[HERO:|FOLLOWUPS|follow-?up\s+questions\s+at\s+the\s+end|no\s+internal\s+thought\s+process|formatting\s+rules|verified\s+url|exact\s+format|system\s+prompt|english\s+only|strict\s+rules)\b/i;
+
+export function sanitizeVisibleReasoning(reasoning?: string | null): string {
+  if (!reasoning) return "";
+  return reasoning
+    .split(/\r?\n/)
+    .filter((line) => !PROMPT_LEAK_LINE_RE.test(line))
+    .join("\n")
+    .trim();
+}
+
 export const ThinkingBlock: React.FC<ThinkingBlockProps> = ({
   reasoning,
   isStreaming = false,
   isGeneratingAnswer = false,
-  durationMs,
   defaultOpen = false,
   className = "",
 }) => {
-  // Always stay collapsed by default so raw reasoning monologue never floods the chat
   const [isOpen, setIsOpen] = useState(defaultOpen);
-  const [copied, setCopied] = useState(false);
-  const [liveElapsedMs, setLiveElapsedMs] = useState(durationMs || 0);
-  const startTimeRef = useRef<number>(Date.now());
+  const cleaned = sanitizeVisibleReasoning(reasoning);
 
-  useEffect(() => {
-    if (isStreaming) {
-      startTimeRef.current = Date.now();
-      const interval = setInterval(() => {
-        setLiveElapsedMs(Date.now() - startTimeRef.current);
-      }, 150);
-      return () => clearInterval(interval);
-    } else if (durationMs !== undefined) {
-      setLiveElapsedMs(durationMs);
-    }
-  }, [isStreaming, durationMs]);
-
-  const trimmed = reasoning ? reasoning.trim() : "";
-  if (!trimmed && !isStreaming) {
+  // Only show inline progress while streaming (`Thinking >` or `Here is your answer >`).
+  // Once finished, hide unnecessary post-answer thought clutter cleanly.
+  if (!isStreaming && !isGeneratingAnswer) {
     return null;
   }
 
-  const handleCopy = (e: React.MouseEvent) => {
-    e.stopPropagation();
-    if (!trimmed) return;
-    navigator.clipboard.writeText(trimmed);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
-  };
-
-  const formattedDuration = `${(Math.max(liveElapsedMs, 100) / 1000).toFixed(1)}s`;
-  const label = isStreaming
-    ? "Thinking"
-    : isGeneratingAnswer
-      ? "Here is your answer"
-      : `Thought for ${formattedDuration}`;
+  const label = isGeneratingAnswer ? "Here is your answer" : "Thinking";
 
   return (
     <div className={`my-1 text-xs ${className}`}>
-      <div className="inline-flex items-center gap-1.5">
-        <button
-          type="button"
-          onClick={() => setIsOpen(!isOpen)}
-          className="inline-flex items-center gap-1 py-0.5 text-zinc-400 hover:text-zinc-200 transition-colors select-none text-left font-medium"
-          aria-expanded={isOpen}
-        >
-          <span>{label}</span>
-          {isOpen ? (
-            <ChevronDown className="w-3.5 h-3.5 text-zinc-500" />
-          ) : (
-            <ChevronRight className="w-3.5 h-3.5 text-zinc-500" />
-          )}
-        </button>
-
-        {isOpen && trimmed && (
-          <button
-            type="button"
-            onClick={handleCopy}
-            title="Copy thinking trace"
-            className="p-0.5 text-zinc-500 hover:text-zinc-200 transition-colors"
-          >
-            {copied ? <Check className="w-3 h-3 text-zinc-200" /> : <Copy className="w-3 h-3" />}
-          </button>
+      <button
+        type="button"
+        onClick={() => cleaned && setIsOpen((prev) => !prev)}
+        className="inline-flex items-center gap-1 py-0.5 text-zinc-400 hover:text-zinc-200 transition-colors select-none text-left font-medium"
+        aria-expanded={cleaned ? isOpen : false}
+      >
+        <span>{label}</span>
+        {isOpen && cleaned ? (
+          <ChevronDown className="w-3.5 h-3.5 text-zinc-500" />
+        ) : (
+          <ChevronRight className="w-3.5 h-3.5 text-zinc-500" />
         )}
-      </div>
+      </button>
 
-      {isOpen && (
-        <div className="mt-1.5 ml-0.5 pl-3 border-l border-white/10 font-mono text-[11px] leading-relaxed text-zinc-400 max-h-64 overflow-y-auto whitespace-pre-wrap">
-          {trimmed || "Thinking..."}
+      {isOpen && cleaned && (
+        <div className="mt-1.5 ml-0.5 pl-3 border-l border-white/10 font-mono text-[11px] leading-relaxed text-zinc-400 max-h-56 overflow-y-auto whitespace-pre-wrap">
+          {cleaned}
         </div>
       )}
     </div>
