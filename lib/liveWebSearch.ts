@@ -52,7 +52,10 @@ const NEEDS_SEARCH_REGEX =
   /\b(today|now|live|latest|current|recent|breaking|news|price|rate|weather|score|match|stock|ipo|release|update|version|2025|2026|2027|who is|who won|when is|schedule|official|link|url|website|github|docs|announced|launched)\b|https?:\/\//i;
 
 const BREAKING_NEWS_REGEX =
-  /\b(news|breaking|today|yesterday|latest|announced|launched|election|war|match|won|update|happened)\b/i;
+  /\b(news|breaking|headline|headlines|yesterday|election|war|match|score|cricket|ipl|won|happened)\b/i;
+
+const TECH_DOCS_OR_RELEASE_REGEX =
+  /\b(nextjs|next\.js|react|typescript|javascript|python|rust|golang|docs|documentation|tutorial|highlights|features|changelog|release\s+notes|github|npm|api|sdk)\b/i;
 
 const LIVE_TICKER_REGEX =
   /\b(price|rate|weather|score|stock|gold|usd|inr|bitcoin|btc|temperature|forecast|live)\b/i;
@@ -79,7 +82,7 @@ async function searchTavily(query: string): Promise<LiveSource[]> {
   if (!apiKey) return [];
 
   const isLiveTicker = LIVE_TICKER_REGEX.test(query);
-  const isNews = !isLiveTicker && BREAKING_NEWS_REGEX.test(query);
+  const isNews = !isLiveTicker && !TECH_DOCS_OR_RELEASE_REGEX.test(query) && BREAKING_NEWS_REGEX.test(query);
 
   const payload: Record<string, any> = {
     query: query.slice(0, 400),
@@ -133,10 +136,12 @@ async function searchSerper(query: string): Promise<LiveSource[]> {
   if (!apiKey) return [];
 
   const isLiveTicker = LIVE_TICKER_REGEX.test(query);
-  const isNews = BREAKING_NEWS_REGEX.test(query) && !isLiveTicker;
+  const isNews = BREAKING_NEWS_REGEX.test(query) && !isLiveTicker && !TECH_DOCS_OR_RELEASE_REGEX.test(query);
   const endpoint = isNews
     ? 'https://google.serper.dev/news'
     : 'https://google.serper.dev/search';
+
+  const isIndiaQuery = /\b(india|indian|inr|rupee|hyderabad|vijayawada|andhra|delhi|mumbai|bengaluru|chennai|nifty|sensex|upi|gst)\b/i.test(query);
 
   const res = await fetch(endpoint, {
     method: 'POST',
@@ -146,7 +151,7 @@ async function searchSerper(query: string): Promise<LiveSource[]> {
     },
     body: JSON.stringify({
       q: query.slice(0, 300),
-      gl: 'in', // Localizes results accurately (e.g., Indian gold rates, IST news)
+      ...(isIndiaQuery ? { gl: 'in' } : {}),
       num: 6,
       ...(isLiveTicker ? { tbs: 'qdr:d' } : isNews ? { tbs: 'qdr:w' } : {}),
     }),

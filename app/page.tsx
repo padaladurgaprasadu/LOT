@@ -276,6 +276,9 @@ export default function Home() {
       if (result.ok) {
         setSyncStatus("synced");
         setSyncError(null);
+      } else if (result.error === "Sign-in session not ready") {
+        setSyncStatus("idle");
+        setSyncError(null);
       } else {
         setSyncStatus("error");
         setSyncError(result.error || "Cloud sync failed");
