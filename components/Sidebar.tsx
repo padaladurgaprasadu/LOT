@@ -413,7 +413,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 </span>
                 <span
                   className={`text-[10px] font-medium truncate leading-none ${
-                    syncStatus === "error" ? "text-amber-400" : "text-zinc-500"
+                    syncStatus === "error" ? "text-zinc-300" : "text-zinc-500"
                   }`}
                   title={syncError || undefined}
                 >

@@ -1,14 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import { globalSkillRegistry } from "@/lib/skills/skillRegistry";
-import { verifyJwt } from "@/lib/auth";
+import { resolveAuthenticatedRequest } from "@/lib/auth";
 
 export const runtime = "nodejs";
 
 export async function GET(req: NextRequest) {
   try {
     // Skill toggles are per user, so read the caller's overlay when they are signed in.
-    const token = req.cookies.get("lot_session_token")?.value;
-    const session = token ? verifyJwt(token) : null;
+    const session = await resolveAuthenticatedRequest(req);
     const skills = globalSkillRegistry.listSkills(session?.userId);
     return NextResponse.json({ skills });
   } catch (error: any) {
@@ -19,8 +18,7 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
-    const token = req.cookies.get("lot_session_token")?.value;
-    const session = token ? verifyJwt(token) : null;
+    const session = await resolveAuthenticatedRequest(req);
     if (!session) {
       return NextResponse.json({ error: "Authentication required" }, { status: 401 });
     }

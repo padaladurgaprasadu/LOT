@@ -40,5 +40,9 @@ export class StrixSecurityAuditor {
 }
 
 // Re-export existing security auditor utilities for complete compatibility
-export { auditCodeSecurity, generateSecurityAuditReport } from "@/lib/security/strixSecurityAuditor";
+export {
+  auditCodeSecurity,
+  auditWorkspaceSecurity,
+  generateSecurityAuditReport,
+} from "@/lib/security/strixSecurityAuditor";
 export type { SecurityVulnerability } from "@/lib/security/strixSecurityAuditor";

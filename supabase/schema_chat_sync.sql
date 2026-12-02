@@ -114,3 +114,73 @@ grant select, insert, update, delete on table public.messages to authenticated, 
 alter table public.lot_chat_sessions replica identity full;
 alter table public.threads replica identity full;
 alter table public.messages replica identity full;
+
+-- 6. Cross-device Semantic Long-Term Memory (pgvector 1024-dim HNSW + strict RLS)
+create extension if not exists vector;
+
+create table if not exists public.vector_documents (
+  id bigserial primary key,
+  user_id uuid not null references auth.users(id) on delete cascade,
+  title text not null default '',
+  content text not null,
+  metadata jsonb not null default '{}'::jsonb,
+  embedding vector(1024) not null,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists idx_vector_documents_user_created
+  on public.vector_documents (user_id, created_at desc);
+
+create index if not exists idx_vector_documents_embedding_hnsw
+  on public.vector_documents using hnsw (embedding vector_cosine_ops);
+
+alter table public.vector_documents enable row level security;
+
+do $$ begin
+  if not exists (
+    select 1 from pg_policies where schemaname = 'public' and tablename = 'vector_documents' and policyname = 'Users manage own vector documents'
+  ) then
+    create policy "Users manage own vector documents"
+      on public.vector_documents
+      for all
+      using (auth.uid() = user_id)
+      with check (auth.uid() = user_id);
+  end if;
+end $$;
+
+grant select, insert, update, delete on table public.vector_documents to authenticated, service_role;
+grant usage, select on sequence public.vector_documents_id_seq to authenticated, service_role;
+
+create or replace function public.match_vector_documents (
+  query_embedding vector(1024),
+  match_threshold float default 0.25,
+  match_count int default 5,
+  p_user_id uuid default null
+)
+returns table (
+  id bigint,
+  title text,
+  content text,
+  metadata jsonb,
+  similarity float,
+  created_at timestamptz
+)
+language sql
+stable
+as $$
+  select
+    vd.id,
+    vd.title,
+    vd.content,
+    vd.metadata,
+    1 - (vd.embedding <=> query_embedding) as similarity,
+    vd.created_at
+  from public.vector_documents vd
+  where (p_user_id is null or vd.user_id = p_user_id)
+    and vd.user_id = auth.uid()
+    and 1 - (vd.embedding <=> query_embedding) >= match_threshold
+  order by vd.embedding <=> query_embedding
+  limit match_count;
+$$;
+
+grant execute on function public.match_vector_documents(vector(1024), float, int, uuid) to authenticated, service_role;

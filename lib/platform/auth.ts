@@ -186,6 +186,111 @@ export function createAnonymousSession(): { sessionId: string; token: string } {
   return { sessionId, token };
 }
 
+function extractTokenFromRequest(request: Request): {
+  token: string | null;
+  sessionId: string | null;
+} {
+  let token: string | null = null;
+  const authHeader =
+    request.headers.get("authorization") || request.headers.get("Authorization");
+  if (authHeader && authHeader.toLowerCase().startsWith("bearer ")) {
+    token = authHeader.substring(7).trim();
+  }
+
+  let sessionId =
+    request.headers.get("x-session-id") ||
+    request.headers.get("x-lot-session-id") ||
+    null;
+
+  const parsedCookies = parseCookieHeader(request.headers.get("cookie"));
+  const nextRequestCookies = (request as any).cookies;
+  if (nextRequestCookies && typeof nextRequestCookies.get === "function") {
+    try {
+      const cToken = nextRequestCookies.get("lot_session_token")?.value;
+      const cSessionId = nextRequestCookies.get("lot_session_id")?.value;
+      if (!token && cToken) token = cToken;
+      if (!sessionId && cSessionId) sessionId = cSessionId;
+    } catch {}
+  }
+
+  if (!token && parsedCookies["lot_session_token"]) {
+    token = parsedCookies["lot_session_token"];
+  }
+  if (!sessionId && parsedCookies["lot_session_id"]) {
+    sessionId = parsedCookies["lot_session_id"];
+  }
+
+  return { token, sessionId };
+}
+
+const supabaseTokenCache = new Map<string, { payload: JwtPayload; expiresAt: number }>();
+
+async function verifySupabaseAccessToken(token: string): Promise<JwtPayload | null> {
+  if (!token || token.split(".").length !== 3) return null;
+  const sbUrl = (process.env.NEXT_PUBLIC_SUPABASE_URL || "").trim().replace(/\/+$/, "");
+  const sbKey = (process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "").trim();
+  if (!sbUrl || !sbKey || sbUrl.includes("hvthwecmcifvjewwlpqk")) return null;
+
+  const cacheKey = crypto.createHash("sha256").update(token).digest("hex");
+  const now = Date.now();
+  const cached = supabaseTokenCache.get(cacheKey);
+  if (cached && cached.expiresAt > now) {
+    return cached.payload;
+  }
+
+  try {
+    const res = await fetch(`${sbUrl}/auth/v1/user`, {
+      method: "GET",
+      headers: {
+        apikey: sbKey,
+        Authorization: `Bearer ${token}`,
+      },
+      signal: AbortSignal.timeout(4000),
+    });
+    if (!res.ok) return null;
+
+    const user = await res.json();
+    if (!user?.id) return null;
+
+    const payload: JwtPayload = {
+      userId: String(user.id),
+      email: String(user.email || ""),
+      name: String(user.user_metadata?.full_name || user.email?.split("@")[0] || "User"),
+      role: "user",
+      exp: Math.floor(now / 1000) + 300,
+    };
+
+    if (supabaseTokenCache.size > 200) {
+      supabaseTokenCache.clear();
+    }
+    supabaseTokenCache.set(cacheKey, { payload, expiresAt: now + 60_000 });
+    return payload;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Resolve an authenticated user from either legacy signed `lot_session_token`
+ * cookies/JWTs or a Supabase Bearer access token. Returns null for anonymous callers.
+ */
+export async function resolveAuthenticatedRequest(
+  request: Request
+): Promise<JwtPayload | null> {
+  try {
+    if (!request || !request.headers) return null;
+    const { token } = extractTokenFromRequest(request);
+    if (!token) return null;
+
+    const localJwt = verifyJwt(token);
+    if (localJwt) return localJwt;
+
+    return await verifySupabaseAccessToken(token);
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Lightweight session verification for incoming HTTP Requests.
  * Checks Bearer Authorization header, x-session-id headers, and cookies.
@@ -203,44 +308,11 @@ export async function verifySession(request: Request): Promise<SessionContext> {
       };
     }
 
-    // 1. Extract Bearer token from Authorization header
-    let token: string | null = null;
-    const authHeader = request.headers.get("authorization") || request.headers.get("Authorization");
-    if (authHeader && authHeader.toLowerCase().startsWith("bearer ")) {
-      token = authHeader.substring(7).trim();
-    }
+    const { token, sessionId } = extractTokenFromRequest(request);
 
-    // 2. Extract Session ID from custom headers
-    let sessionId =
-      request.headers.get("x-session-id") ||
-      request.headers.get("x-lot-session-id") ||
-      null;
-
-    // 3. Extract tokens & session ID from cookies
-    const cookieHeader = request.headers.get("cookie");
-    const parsedCookies = parseCookieHeader(cookieHeader);
-
-    // Also support NextRequest .cookies API if present
-    const nextRequestCookies = (request as any).cookies;
-    if (nextRequestCookies && typeof nextRequestCookies.get === "function") {
-      try {
-        const cToken = nextRequestCookies.get("lot_session_token")?.value;
-        const cSessionId = nextRequestCookies.get("lot_session_id")?.value;
-        if (!token && cToken) token = cToken;
-        if (!sessionId && cSessionId) sessionId = cSessionId;
-      } catch {}
-    }
-
-    if (!token && parsedCookies["lot_session_token"]) {
-      token = parsedCookies["lot_session_token"];
-    }
-    if (!sessionId && parsedCookies["lot_session_id"]) {
-      sessionId = parsedCookies["lot_session_id"];
-    }
-
-    // 4. Verify JWT if token was supplied
+    // Verify local LOT JWT or Supabase Bearer JWT if token was supplied
     if (token) {
-      const payload = verifyJwt(token);
+      const payload = verifyJwt(token) || (await verifySupabaseAccessToken(token));
       if (payload) {
         return {
           sessionId: sessionId || `sess_${payload.userId}`,

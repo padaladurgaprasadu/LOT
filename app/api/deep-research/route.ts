@@ -272,8 +272,8 @@ FORMATTING GUIDELINES:
 2. If the user asks for a specific format or length (e.g., "in 4 bullets", "short summary", "table only"), strictly honor that exact constraint first.
 3. Otherwise, start with a clear Executive Summary, use Markdown headings (## and ###), and include a comparison table where appropriate.
 4. Keep all bold syntax strictly balanced (**term**) with no stray asterisks.
-5. Cite every major claim inline using exact numbered Markdown links: [[1]](exact_url) or [[2]](exact_url).
-6. Never invent metrics, benchmarks, or URLs. ONLY use exact verified URLs present in [RESEARCH DOSSIER]. If a fact or date is missing, state it was not found in retrieved sources.`,
+5. Cite every major claim inline using exact numbered Markdown links: [[1]](exact_url) or [[2]](exact_url) ONLY when that source's retrieved text directly states the figure or fact.
+6. Never invent metrics, benchmarks, or URLs. ONLY use exact verified URLs present in [RESEARCH DOSSIER]. If a fact, price, or date is missing across retrieved sources, explicitly state it was not found.`,
                   },
                   {
                     role: 'user',

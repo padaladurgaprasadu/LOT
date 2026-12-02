@@ -9,6 +9,7 @@
  */
 
 import { applySearchReplacePatch } from "@/lib/diff/diffEngine";
+import { auditCodeSecurity } from "@/lib/security/strixSecurityAuditor";
 import type { AgentWorkspace } from "@/lib/workspace/types";
 
 export type VerificationStatus = "unverified" | "running" | "passed" | "failed";
@@ -437,6 +438,17 @@ async function runInMemoryTsSemanticCheck(
   const staticCheck = validateCodeSyntax(filePath, code);
   if (!staticCheck.valid) {
     return { ok: false, errors: staticCheck.errors };
+  }
+
+  // Pre-flight security & Supabase RLS gate before running semantic compiler checks
+  const securityIssues = auditCodeSecurity(code, filePath).filter(
+    (v) => v.severity === "CRITICAL" || v.category === "RLS_EXPOSURE"
+  );
+  if (securityIssues.length > 0) {
+    return {
+      ok: false,
+      errors: securityIssues.map((v) => `[${v.id}] ${v.description} ${v.remediation}`),
+    };
   }
 
   if (!/\.(?:ts|tsx|mts|cts)$/i.test(filePath)) {

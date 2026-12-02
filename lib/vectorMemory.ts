@@ -6,11 +6,11 @@
  *    and pure-TypeScript in-memory cosine similarity with deterministic unit embeddings.
  */
 
-import { isSupabaseConfigured, getSupabaseClient } from "./supabase";
+import { supabase as authSupabase, isSupabaseConfigured as isAuthSupabaseConfigured } from "./authClient";
 import { MemoryItem } from "./lot-os/types";
 
 const LOCAL_STORAGE_KEY = "lot_vector_memories_v1";
-const DEFAULT_EMBEDDING_DIMS = 384;
+const DEFAULT_EMBEDDING_DIMS = 1024;
 
 /**
  * Calculates the exact Cosine Similarity between two N-dimensional numerical vectors:
@@ -185,34 +185,37 @@ export class VectorMemoryManager {
     embedding?: number[],
     userId?: string
   ): Promise<MemoryItem> {
-    const client = getSupabaseClient();
-
-    if (isSupabaseConfigured() && client) {
+    if (isAuthSupabaseConfigured && authSupabase) {
       try {
-        const emb = embedding && embedding.length > 0
-          ? embedding
-          : generateDeterministicEmbedding(content, 1536);
+        const { data: sessionData } = await authSupabase.auth.getSession();
+        const activeUserId = userId || sessionData?.session?.user?.id;
+        if (activeUserId) {
+          const emb =
+            embedding && embedding.length === DEFAULT_EMBEDDING_DIMS
+              ? embedding
+              : generateDeterministicEmbedding(content, DEFAULT_EMBEDDING_DIMS);
 
-        const { data, error } = await client
-          .from("vector_documents")
-          .insert({
-            user_id: userId || null,
-            title: metadata?.title || content.slice(0, 60),
-            content,
-            metadata,
-            embedding: emb,
-          })
-          .select("id, content, metadata, created_at")
-          .single();
+          const { data, error } = await authSupabase
+            .from("vector_documents")
+            .insert({
+              user_id: activeUserId,
+              title: metadata?.title || content.slice(0, 60),
+              content,
+              metadata,
+              embedding: emb,
+            })
+            .select("id, content, metadata, created_at")
+            .single();
 
-        if (!error && data) {
-          return {
-            id: String(data.id),
-            content: data.content,
-            metadata: data.metadata,
-            embedding: emb,
-            createdAt: new Date(data.created_at).getTime(),
-          };
+          if (!error && data) {
+            return {
+              id: String(data.id),
+              content: data.content,
+              metadata: data.metadata,
+              embedding: emb,
+              createdAt: new Date(data.created_at).getTime(),
+            };
+          }
         }
       } catch (cloudErr) {
         console.warn("[VectorMemory] Supabase insert failed, storing in local fallback:", cloudErr);
@@ -233,46 +236,51 @@ export class VectorMemoryManager {
     userId?: string,
     queryEmbedding?: number[]
   ): Promise<MemoryItem[]> {
-    const client = getSupabaseClient();
-
-    if (isSupabaseConfigured() && client) {
+    if (isAuthSupabaseConfigured && authSupabase) {
       try {
-        const qVec = queryEmbedding && queryEmbedding.length > 0
-          ? queryEmbedding
-          : generateDeterministicEmbedding(query, 1536);
+        const { data: sessionData } = await authSupabase.auth.getSession();
+        const activeUserId = userId || sessionData?.session?.user?.id;
+        if (activeUserId) {
+          const qVec =
+            queryEmbedding && queryEmbedding.length === DEFAULT_EMBEDDING_DIMS
+              ? queryEmbedding
+              : generateDeterministicEmbedding(query, DEFAULT_EMBEDDING_DIMS);
 
-        // Attempt RPC call to match_vector_documents
-        const { data, error } = await client.rpc("match_vector_documents", {
-          query_embedding: qVec,
-          match_threshold: threshold,
-          match_count: matchCount,
-          p_user_id: userId || null,
-        });
+          // Attempt RPC call to match_vector_documents
+          const { data, error } = await authSupabase.rpc("match_vector_documents", {
+            query_embedding: qVec,
+            match_threshold: threshold,
+            match_count: matchCount,
+            p_user_id: activeUserId,
+          });
 
-        if (!error && Array.isArray(data) && data.length > 0) {
-          return data.map((row: any) => ({
-            id: String(row.id),
-            content: row.content,
-            metadata: row.metadata,
-            similarity: typeof row.similarity === "number" ? Number(row.similarity.toFixed(4)) : 0.8,
-            createdAt: Date.now(),
-          }));
-        }
+          if (!error && Array.isArray(data) && data.length > 0) {
+            return data.map((row: any) => ({
+              id: String(row.id),
+              content: row.content,
+              metadata: row.metadata,
+              similarity: typeof row.similarity === "number" ? Number(row.similarity.toFixed(4)) : 0.8,
+              createdAt: row.created_at ? new Date(row.created_at).getTime() : Date.now(),
+            }));
+          }
 
-        // Direct table fallback if RPC function is not yet created
-        const { data: tableData, error: tableErr } = await client
-          .from("vector_documents")
-          .select("id, content, metadata, created_at")
-          .limit(matchCount);
+          // Direct table fallback filtered to activeUserId
+          const { data: tableData, error: tableErr } = await authSupabase
+            .from("vector_documents")
+            .select("id, content, metadata, created_at")
+            .eq("user_id", activeUserId)
+            .order("created_at", { ascending: false })
+            .limit(matchCount);
 
-        if (!tableErr && Array.isArray(tableData) && tableData.length > 0) {
-          return tableData.map((row: any) => ({
-            id: String(row.id),
-            content: row.content,
-            metadata: row.metadata,
-            similarity: 0.75,
-            createdAt: new Date(row.created_at).getTime(),
-          }));
+          if (!tableErr && Array.isArray(tableData) && tableData.length > 0) {
+            return tableData.map((row: any) => ({
+              id: String(row.id),
+              content: row.content,
+              metadata: row.metadata,
+              similarity: 0.75,
+              createdAt: new Date(row.created_at).getTime(),
+            }));
+          }
         }
       } catch (cloudErr) {
         console.warn("[VectorMemory] Supabase query failed, searching local fallback:", cloudErr);

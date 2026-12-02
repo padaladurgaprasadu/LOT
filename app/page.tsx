@@ -17,7 +17,7 @@ import { LotAgentIDE, VerificationReport } from "../components/LotAgentIDE";
 import { LotBrowserAgent } from "../components/LotBrowserAgent";
 import { AgentFile, AgentStep } from "@/lib/lotSuperAgent";
 import { FileDiffRecord, parseLiveAgentStream } from "@/lib/agentPatcher";
-import { LotUser, getLocalUser, setLocalUser, supabase, isSupabaseConfigured, extractFirstName } from "@/lib/authClient";
+import { LotUser, getLocalUser, setLocalUser, supabase, isSupabaseConfigured, extractFirstName, getAuthHeaders } from "@/lib/authClient";
 import { saveChatSession, deleteChatSession } from "@/lib/chatStorage";
 import { pushSessionToCloud, deleteSessionFromCloud, syncAllSessionsWithCloudDetailed, isValidSupabaseUuid } from "@/lib/cloudSync";
 import { subscribeCrossDeviceSync } from "@/lib/lotSyncClient";
@@ -883,11 +883,13 @@ export default function Home() {
           };
 
       // Connect to unified /api/chat or specialized /api/agent
+      const authHeaders = await getAuthHeaders();
       const response = await fetch(endpoint, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
           "Accept": "text/event-stream, application/json",
+          ...authHeaders,
         },
         body: JSON.stringify(requestBody),
         signal: controller.signal,

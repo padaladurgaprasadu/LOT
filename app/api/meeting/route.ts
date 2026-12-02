@@ -1,13 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { parseMeetingTranscript } from "@/lib/meeting/meetilyEngine";
-import { verifyJwt } from "@/lib/auth";
+import { resolveAuthenticatedRequest } from "@/lib/auth";
 
 export const runtime = "nodejs";
 
 export async function POST(req: NextRequest) {
   try {
-    const token = req.cookies.get("lot_session_token")?.value;
-    const session = token ? verifyJwt(token) : null;
+    const session = await resolveAuthenticatedRequest(req);
     if (!session) {
       return NextResponse.json(
         { error: "Authentication required for Meeting Assistant." },

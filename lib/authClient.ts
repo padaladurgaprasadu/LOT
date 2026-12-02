@@ -122,3 +122,16 @@ export function setLocalUser(user: LotUser | null) {
     localStorage.removeItem(LOCAL_USER_KEY);
   }
 }
+
+export async function getAuthHeaders(): Promise<Record<string, string>> {
+  if (typeof window === "undefined" || !isSupabaseConfigured || !supabase) {
+    return {};
+  }
+  try {
+    const { data } = await supabase.auth.getSession();
+    const token = data?.session?.access_token;
+    return token ? { Authorization: `Bearer ${token}` } : {};
+  } catch {
+    return {};
+  }
+}

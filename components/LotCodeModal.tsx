@@ -21,6 +21,7 @@ import {
   Cpu,
 } from "lucide-react";
 import { LotAgentMode, LOT_MODES } from "@/lib/agent/modes";
+import { getAuthHeaders } from "@/lib/authClient";
 import type { DiffVerificationSummary } from "@/lib/agent/selfHealingLoop";
 import { DiffViewer } from "./DiffViewer";
 
@@ -99,9 +100,10 @@ export const LotCodeModal: React.FC<LotCodeModalProps> = ({
     });
 
     try {
+      const authHeaders = await getAuthHeaders();
       const res = await fetch("/api/agent/lot-code", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...authHeaders },
         body: JSON.stringify({
           prompt,
           mode,

@@ -31,6 +31,7 @@ import { cleanModelOutput } from "./cleanModelOutput";
 import { LiveSourceCards } from "./LiveSourceCards";
 import { DeepResearchTrace } from "./DeepResearchTrace";
 import { isAllowedGroundedLink } from "@/lib/intelligence/policyGuard";
+import { linkifyInlineCitations } from "@/lib/intelligence/citationVerifier";
 
 interface MessageItemProps {
   message: Message;
@@ -362,6 +363,10 @@ export const MessageItem: React.FC<MessageItemProps> = ({
       : null;
 
   const verifiedSourceUrls = (liveSources || []).map((s) => s.url).filter(Boolean);
+  const citedMarkdownContent =
+    !isUser && verifiedSourceUrls.length > 0
+      ? linkifyInlineCitations(normalizedContent, verifiedSourceUrls)
+      : normalizedContent;
 
   return (
     <div className="w-full py-3 flex flex-col items-start px-3 sm:px-4 max-w-3xl mx-auto animate-in fade-in duration-150">
@@ -415,24 +420,24 @@ export const MessageItem: React.FC<MessageItemProps> = ({
         />
       )}
 
-      {/* 4. Thinking & Live Web Search State (Zero-glow matte motion) */}
+      {/* 4. Thinking & Live Web Search State (Clean transparent matte motion) */}
       {isThinking ? (
         message.streamStatus === "searching" ? (
-          <div className="my-1.5 w-full max-w-md rounded-xl border border-zinc-800 bg-[#111114] px-3.5 py-2.5 text-xs">
+          <div className="my-1.5 w-full max-w-md rounded-xl border border-white/10 bg-white/[0.03] px-3.5 py-2.5 text-xs">
             <div className="flex items-center gap-2 text-zinc-200 font-medium">
-              <Globe className="w-3.5 h-3.5 text-emerald-400 lot-spin-slow shrink-0" />
+              <Globe className="w-3.5 h-3.5 text-zinc-300 lot-spin-slow shrink-0" />
               <span>Searching live web</span>
               <span className="text-[11px] font-mono text-zinc-500 ml-auto">LIVE</span>
             </div>
-            <div className="mt-2 h-0.5 w-full overflow-hidden rounded-full bg-zinc-800">
-              <div className="h-full w-1/3 rounded-full bg-emerald-400 lot-search-sweep" />
+            <div className="mt-2 h-0.5 w-full overflow-hidden rounded-full bg-white/10">
+              <div className="h-full w-1/3 rounded-full bg-zinc-400 lot-search-sweep" />
             </div>
             {Array.isArray(message.searchQueries) && message.searchQueries.length > 0 && (
               <div className="mt-2 flex flex-wrap gap-1.5">
                 {message.searchQueries.slice(0, 2).map((q, qIdx) => (
                   <span
                     key={qIdx}
-                    className="inline-block max-w-full truncate rounded-md border border-zinc-800 bg-black px-2 py-0.5 font-mono text-[10px] text-zinc-400"
+                    className="inline-block max-w-full truncate rounded-md border border-white/10 bg-white/[0.03] px-2 py-0.5 font-mono text-[10px] text-zinc-400"
                   >
                     {q}
                   </span>
@@ -473,11 +478,37 @@ export const MessageItem: React.FC<MessageItemProps> = ({
                 if (!allowed) {
                   return <span className="text-zinc-300 font-medium">{children}</span>;
                 }
+                const labelText = React.Children.toArray(children)
+                  .map((c) => (typeof c === "string" || typeof c === "number" ? String(c) : ""))
+                  .join("")
+                  .trim();
+                const isNumericCitation = /^\[?\d{1,2}\]?$/.test(labelText);
+                const matchedSource = (liveSources || []).find((s) => s.url === safeHref);
+                const tooltip = matchedSource
+                  ? `${matchedSource.title} (${matchedSource.domain})${matchedSource.snippet ? `\n${matchedSource.snippet.slice(0, 160)}` : ""}`
+                  : undefined;
+
+                if (isNumericCitation) {
+                  return (
+                    <a
+                      href={safeHref}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      title={tooltip}
+                      className="inline-flex items-center justify-center rounded border border-white/15 bg-white/[0.05] hover:bg-white/[0.12] px-1.5 py-0.5 mx-0.5 text-[11px] font-mono text-zinc-200 no-underline align-baseline transition-colors"
+                      {...props}
+                    >
+                      {labelText.startsWith("[") ? labelText : `[${labelText}]`}
+                    </a>
+                  );
+                }
+
                 return (
                   <a
                     href={safeHref}
                     target="_blank"
                     rel="noopener noreferrer"
+                    title={tooltip}
                     className="text-zinc-100 underline decoration-zinc-500 hover:decoration-white font-medium break-all transition-colors"
                     {...props}
                   >
@@ -641,7 +672,7 @@ export const MessageItem: React.FC<MessageItemProps> = ({
                       <div className="border-t border-zinc-800 bg-[#08080a] p-3 text-xs font-mono animate-in fade-in duration-150">
                         <div className="flex items-center justify-between pb-1.5 border-b border-zinc-900 text-[11px] text-zinc-400">
                           <div className="flex items-center space-x-1.5">
-                            <Terminal className="w-3.5 h-3.5 text-emerald-400" />
+                            <Terminal className="w-3.5 h-3.5 text-zinc-300" />
                             <span className="font-semibold text-zinc-300">Terminal Output</span>
                           </div>
                           <button
@@ -657,7 +688,7 @@ export const MessageItem: React.FC<MessageItemProps> = ({
                             <X className="w-3 h-3" />
                           </button>
                         </div>
-                        <pre className={`mt-2 whitespace-pre-wrap ${outputState.isError ? "text-red-400" : "text-emerald-400"}`}>
+                        <pre className={`mt-2 whitespace-pre-wrap ${outputState.isError ? "text-zinc-300" : "text-zinc-200"}`}>
                           {outputState.output}
                         </pre>
                       </div>
@@ -665,13 +696,13 @@ export const MessageItem: React.FC<MessageItemProps> = ({
 
                     {/* Strix Security Audit Report Drawer */}
                     {auditState && (
-                      <div className="border-t border-zinc-800 bg-[#08080a] p-3 text-xs font-mono animate-in fade-in duration-150">
-                        <div className="flex items-center justify-between pb-1.5 border-b border-zinc-900 text-[11px] text-zinc-400">
+                      <div className="border-t border-white/10 bg-white/[0.02] p-3 text-xs font-mono animate-in fade-in duration-150">
+                        <div className="flex items-center justify-between pb-1.5 border-b border-white/10 text-[11px] text-zinc-400">
                           <div className="flex items-center space-x-1.5">
                             {auditState.length > 0 ? (
-                              <ShieldAlert className="w-3.5 h-3.5 text-amber-400" />
+                              <ShieldAlert className="w-3.5 h-3.5 text-zinc-300" />
                             ) : (
-                              <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
+                              <ShieldCheck className="w-3.5 h-3.5 text-zinc-300" />
                             )}
                             <span className="font-semibold text-zinc-300">Strix Security Audit</span>
                           </div>
@@ -689,14 +720,14 @@ export const MessageItem: React.FC<MessageItemProps> = ({
                           </button>
                         </div>
                         {auditState.length === 0 ? (
-                          <div className="mt-2 text-emerald-400 flex items-center gap-1.5">
-                            <ShieldCheck className="w-4 h-4" />
+                          <div className="mt-2 text-zinc-300 flex items-center gap-1.5">
+                            <ShieldCheck className="w-4 h-4 text-zinc-300" />
                             <span>Zero vulnerabilities detected. Safe for production deployment.</span>
                           </div>
                         ) : (
                           <div className="mt-2 space-y-1.5 text-xs">
                             {auditState.map((v) => (
-                              <div key={v.id} className="p-2 rounded bg-amber-950/30 border border-amber-800/40 text-amber-300">
+                              <div key={v.id} className="p-2 rounded bg-white/[0.04] border border-white/10 text-zinc-200">
                                 <span className="font-bold">
                                   [{v.severity}] {v.category}:
                                 </span>{" "}
@@ -713,7 +744,7 @@ export const MessageItem: React.FC<MessageItemProps> = ({
               },
             }}
           >
-            {normalizedContent}
+            {citedMarkdownContent}
           </ReactMarkdown>
 
           {/* Calm Minimal Streaming Caret (No glow) */}
@@ -734,7 +765,7 @@ export const MessageItem: React.FC<MessageItemProps> = ({
               className="p-1 text-zinc-400 hover:text-white rounded-md hover:bg-zinc-800/60 transition-colors"
               title="Copy response"
             >
-              {copied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5 text-zinc-300" />}
+              {copied ? <Check className="w-3.5 h-3.5 text-white" /> : <Copy className="w-3.5 h-3.5 text-zinc-300" />}
             </button>
             <button
               onClick={() => onShareMessage && onShareMessage(message)}

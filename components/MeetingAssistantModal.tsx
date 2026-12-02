@@ -3,6 +3,7 @@
 import React, { useState } from "react";
 import { X, Mic, FileText, CheckSquare, Sparkles, Copy, Check, Calendar, Clock } from "lucide-react";
 import { MeetingIntelligenceReport, parseMeetingTranscript } from "@/lib/meeting/meetilyEngine";
+import { getAuthHeaders } from "@/lib/authClient";
 
 interface MeetingAssistantModalProps {
   isOpen: boolean;
@@ -22,9 +23,10 @@ export function MeetingAssistantModal({ isOpen, onClose }: MeetingAssistantModal
     setIsProcessing(true);
 
     try {
+      const authHeaders = await getAuthHeaders();
       const res = await fetch("/api/meeting", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...authHeaders },
         body: JSON.stringify({ transcript, title: "Team Strategy Sync" }),
       });
 

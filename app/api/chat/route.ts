@@ -70,6 +70,10 @@ import {
   extractDocumentTextServer,
   loadLearnedSkillsServer,
 } from "@/lib/scannerServer";
+import {
+  saveCloudMemoryWithToken,
+  searchCloudMemoriesWithToken,
+} from "@/lib/intelligence/cloudMemoryServer";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -472,7 +476,7 @@ STRICT CITATION & ACCURACY RULES:
 1. Treat the live search context above as the primary source of truth over your training memory.
 2. Cross-verify numbers, dates, and entity names across the retrieved sources before stating them. Do NOT mix units (per gram vs per 10 grams, USD vs INR) or extrapolate unstated figures.
 3. When answering live rates, prices, or financial queries (such as gold/silver rates, taxes, or RBI figures), ONLY quote figures explicitly grounded in the retrieved extracts above (24K, 22K, 18K per 1 gram and 10 grams in ₹ INR — if a source quotes per 1 gram, 10 grams = 1g × 10), city/regional rates if available in the sources, and a clean Markdown table. Never substitute old memorized figures.
-4. Cite facts inline using exact numbered Markdown links like [[1]](exact-url) or [Source Name](exact-url).
+4. Cite facts inline using exact numbered Markdown links like [[1]](exact-url) ONLY when that source's retrieved extract directly verifies the claim or number.
 5. NEVER invent, modify, or hallucinate URLs or numbers. Only use exact URLs and figures from the search results above; if a requested figure is absent across sources, explicitly state it was not found.
 6. Prioritize the most recent timestamps when multiple sources provide conflicting information.${missingNumbersGuard}`;
     } else if (searchResults && searchResults.length > 0) {
@@ -550,12 +554,44 @@ STRICT CITATION & ACCURACY RULES:
               .join("\n")}`
           : "";
 
+      // Cross-device semantic pgvector memory recall + explicit save ("remember that ...")
+      let semanticMemoryBlock = "";
+      const rawAuthHeader = req.headers.get("authorization") || req.headers.get("Authorization") || "";
+      const bearerToken = rawAuthHeader.toLowerCase().startsWith("bearer ")
+        ? rawAuthHeader.slice(7).trim()
+        : "";
+      if (session.isAuthenticated && session.userId && bearerToken) {
+        const memorySaveMatch = query.match(
+          /^(?:please\s+)?(?:remember(?:\s+that)?|keep\s+in\s+mind(?:\s+that)?|save\s+to\s+memory[:\s]+)\s*(.+)$/i
+        );
+        if (memorySaveMatch && memorySaveMatch[1]?.trim().length >= 4) {
+          saveCloudMemoryWithToken(bearerToken, session.userId, memorySaveMatch[1].trim(), {
+            source: "chat_explicit",
+          }).catch(() => {});
+        }
+        if (query.length >= 6) {
+          const recalled = await searchCloudMemoriesWithToken(
+            bearerToken,
+            session.userId,
+            query,
+            3,
+            0.28
+          );
+          if (recalled.length > 0) {
+            semanticMemoryBlock = `\n\n[CROSS-DEVICE USER MEMORY RECALLED]:\n${recalled
+              .map((m, i) => `${i + 1}. ${m.content}`)
+              .join("\n")}`;
+          }
+        }
+      }
+
       const fullSystemPrompt =
         baseSystemPrompt +
         domainDirective +
         groundingSystemContent +
         attachmentContextBlock +
-        learnedSkillBlock;
+        learnedSkillBlock +
+        semanticMemoryBlock;
 
       const { optimizedMessages, updatedSummary } = await buildInfiniteContext(
         openaiClient,

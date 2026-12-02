@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { agentOrchestrator, AgentDomain } from "@/lib/agent/orchestrator";
 import { hitlGate } from "@/lib/agent/hitlGate";
-import { verifyJwt } from "@/lib/auth";
+import { resolveAuthenticatedRequest } from "@/lib/auth";
 import { checkRateLimit } from "@/lib/rateLimiter";
 
 export const runtime = "nodejs";
@@ -12,8 +12,7 @@ export async function POST(req: NextRequest) {
   try {
     // This endpoint drives agents that fetch arbitrary URLs and mutate the shared
     // HITL approval state, so it must not be open to anonymous callers.
-    const token = req.cookies.get("lot_session_token")?.value;
-    const session = token ? verifyJwt(token) : null;
+    const session = await resolveAuthenticatedRequest(req);
     if (!session) {
       return NextResponse.json({ error: "Authentication required" }, { status: 401 });
     }

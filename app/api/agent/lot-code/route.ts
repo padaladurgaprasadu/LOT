@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { LotCodeEngine, AgentStepEvent } from "@/lib/agent/lotCodeEngine";
 import { LotAgentMode, LOT_MODES } from "@/lib/agent/modes";
-import { verifyJwt } from "@/lib/auth";
+import { resolveAuthenticatedRequest } from "@/lib/auth";
 import { checkRateLimit } from "@/lib/rateLimiter";
 import { isModelConfigured } from "@/lib/agent/modelClient";
 import { AgentWorkspace, WorkspaceMode, createAgentWorkspace } from "@/lib/workspace";
@@ -14,8 +14,7 @@ const VALID_WORKSPACE_MODES = new Set<WorkspaceMode>(["virtual", "local", "cloud
 
 export async function POST(req: NextRequest) {
   try {
-    const token = req.cookies.get("lot_session_token")?.value;
-    const session = token ? verifyJwt(token) : null;
+    const session = await resolveAuthenticatedRequest(req);
     if (!session) {
       return NextResponse.json({ error: "Authentication required" }, { status: 401 });
     }

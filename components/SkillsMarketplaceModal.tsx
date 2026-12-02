@@ -3,6 +3,7 @@
 import React, { useState, useEffect } from "react";
 import { X, Sparkles, Check, ShieldAlert, Layout, TrendingUp, Scale, Activity, Palette, Puzzle } from "lucide-react";
 import { SkillManifest, DEFAULT_SKILLS } from "@/lib/skills/skillRegistry";
+import { getAuthHeaders } from "@/lib/authClient";
 
 interface SkillsMarketplaceModalProps {
   isOpen: boolean;
@@ -10,13 +11,13 @@ interface SkillsMarketplaceModalProps {
 }
 
 const ICON_MAP: Record<string, React.ReactNode> = {
-  Layout: <Layout className="w-5 h-5 text-blue-400" />,
-  ShieldAlert: <ShieldAlert className="w-5 h-5 text-amber-400" />,
-  TrendingUp: <TrendingUp className="w-5 h-5 text-emerald-400" />,
-  Scale: <Scale className="w-5 h-5 text-purple-400" />,
-  Activity: <Activity className="w-5 h-5 text-rose-400" />,
-  Palette: <Palette className="w-5 h-5 text-pink-400" />,
-  Sparkles: <Sparkles className="w-5 h-5 text-indigo-400" />,
+  Layout: <Layout className="w-5 h-5 text-zinc-300" />,
+  ShieldAlert: <ShieldAlert className="w-5 h-5 text-zinc-300" />,
+  TrendingUp: <TrendingUp className="w-5 h-5 text-zinc-300" />,
+  Scale: <Scale className="w-5 h-5 text-zinc-300" />,
+  Activity: <Activity className="w-5 h-5 text-zinc-300" />,
+  Palette: <Palette className="w-5 h-5 text-zinc-300" />,
+  Sparkles: <Sparkles className="w-5 h-5 text-zinc-300" />,
 };
 
 export function SkillsMarketplaceModal({ isOpen, onClose }: SkillsMarketplaceModalProps) {
@@ -26,7 +27,8 @@ export function SkillsMarketplaceModal({ isOpen, onClose }: SkillsMarketplaceMod
 
   useEffect(() => {
     if (isOpen) {
-      fetch("/api/skills")
+      getAuthHeaders()
+        .then((authHeaders) => fetch("/api/skills", { headers: authHeaders }))
         .then((res) => (res.ok ? res.json() : null))
         .then((data) => {
           if (data?.skills) setSkills(data.skills);
@@ -42,9 +44,10 @@ export function SkillsMarketplaceModal({ isOpen, onClose }: SkillsMarketplaceMod
     setSkills((prev) => prev.map((s) => (s.id === id ? { ...s, enabled: updated } : s)));
 
     try {
+      const authHeaders = await getAuthHeaders();
       await fetch("/api/skills", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...authHeaders },
         body: JSON.stringify({ skillId: id, enabled: updated }),
       });
     } catch {}

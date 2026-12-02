@@ -30,7 +30,7 @@ const DEFAULT_WEB_SANDBOX_HTML = `<!DOCTYPE html>
   h1 { font-size: 20px; margin: 0 0 8px; }
   p { font-size: 13px; color: #8490A3; margin: 0 0 20px; }
   .stats { display: flex; gap: 24px; border-top: 1px solid rgba(255,255,255,0.1); padding-top: 16px; }
-  .val { font-size: 24px; font-weight: 600; color: #3FB950; }
+  .val { font-size: 24px; font-weight: 600; color: #F3F6FA; }
   .lbl { font-size: 11px; color: #8490A3; }
   button { margin-top: 20px; background: #F3F6FA; color: #0B0E14; border: none; padding: 8px 16px; border-radius: 6px; font-weight: 600; cursor: pointer; }
 </style></head>
@@ -54,7 +54,7 @@ const DEFAULT_ANDROID_SANDBOX_HTML = `<!DOCTYPE html>
   h2 { font-size: 18px; margin: 0 0 6px; }
   p { font-size: 12px; color: #8490A3; margin: 0 0 18px; line-height: 1.5; }
   .row { padding: 12px 0; border-top: 1px solid rgba(255,255,255,0.09); display: flex; justify-content: space-between; font-size: 13px; }
-  .ok { color: #3FB950; font-family: monospace; }
+  .ok { color: #E4E4E7; font-family: monospace; }
   button { width: 100%; margin-top: 20px; padding: 10px; background: #F3F6FA; color: #0B0E14; border: none; border-radius: 8px; font-weight: 600; cursor: pointer; }
 </style></head>
 <body><div class="phone">
