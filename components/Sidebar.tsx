@@ -223,9 +223,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
           )}
         </div>
 
-        {/* Hover Action Buttons: Rename & Delete */}
+        {/* Hover / Touch Action Buttons: Rename & Delete */}
         {!isEditing && (
-          <div className="opacity-0 group-hover:opacity-100 flex items-center space-x-1 transition-opacity shrink-0 ml-1.5">
+          <div className="opacity-70 sm:opacity-0 sm:group-hover:opacity-100 flex items-center space-x-1 transition-opacity shrink-0 ml-1.5">
             <button
               type="button"
               onClick={(e) => handleStartRename(conv, e)}
@@ -240,7 +240,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 e.stopPropagation();
                 onDeleteConversation(conv.id);
               }}
-              className="p-1 text-zinc-400 hover:text-red-400 rounded hover:bg-zinc-800 transition-colors"
+              className="p-1 text-zinc-400 hover:text-white rounded hover:bg-zinc-800 transition-colors"
               title="Delete chat"
             >
               <Trash2 className="w-3 h-3" />
@@ -276,7 +276,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
       {/* Main Professional Sidebar Shell */}
       <aside
         aria-hidden={!isOpen}
-        className={`fixed top-0 bottom-0 left-0 z-50 w-64 bg-[#09090b] border-r border-zinc-900 flex flex-col transition-transform duration-200 ease-in-out select-none ${
+        style={{
+          paddingTop: "env(safe-area-inset-top, 0px)",
+          paddingBottom: "env(safe-area-inset-bottom, 0px)",
+        }}
+        className={`fixed top-0 bottom-0 left-0 z-50 w-[min(17.5rem,82vw)] sm:w-64 bg-[#09090b] border-r border-zinc-900 flex flex-col transition-transform duration-200 ease-in-out select-none ${
           isOpen ? "translate-x-0 visible" : "-translate-x-full invisible pointer-events-none"
         }`}
       >

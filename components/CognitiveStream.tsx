@@ -202,10 +202,10 @@ export const CognitiveStream: React.FC<CognitiveStreamProps> = ({
 
   return (
     <div className="flex flex-col h-full w-full min-w-0 bg-[#000000] text-white relative overflow-hidden select-text">
-      {/* Main Cognitive Message Stream (Top subheader and Show Canvas removed for clean UI/UX) */}
+      {/* Main Cognitive Message Stream */}
       <div
         ref={scrollContainerRef}
-        className="flex-1 overflow-y-auto custom-scrollbar px-3 sm:px-4 pt-[72px] pb-4 space-y-4"
+        className="flex-1 overflow-y-auto overflow-x-hidden custom-scrollbar px-3 sm:px-4 pt-4 pb-4 space-y-4"
       >
       {(() => {
         const safeMessages = Array.isArray(messages)
@@ -258,21 +258,21 @@ export const CognitiveStream: React.FC<CognitiveStreamProps> = ({
               {/* Embedded Action Card Preview if tool/payload detected */}
               {actionPreview && (
                   <div className="w-full max-w-4xl mx-auto my-2">
-                    <div className="rounded-xl border border-zinc-800 bg-[#111114] p-3 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+                    <div className="rounded-xl border border-white/10 bg-white/[0.03] p-3 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
                       <div className="flex items-center gap-3 min-w-0">
-                        <div className="p-2 rounded-lg bg-zinc-900 border border-zinc-800 text-zinc-300 shrink-0">
+                        <div className="p-2 rounded-lg bg-white/[0.04] border border-white/10 text-zinc-300 shrink-0">
                           {actionPreview.type === "food" ? (
-                            <UtensilsCrossed className="w-4 h-4 text-amber-400" />
+                            <UtensilsCrossed className="w-4 h-4 text-zinc-300" />
                           ) : actionPreview.type === "command" ? (
-                            <Terminal className="w-4 h-4 text-emerald-400" />
+                            <Terminal className="w-4 h-4 text-zinc-300" />
                           ) : actionPreview.type === "pcb" ? (
-                            <Cpu className="w-4 h-4 text-cyan-400" />
+                            <Cpu className="w-4 h-4 text-zinc-300" />
                           ) : actionPreview.type === "app" ? (
-                            <Code2 className="w-4 h-4 text-blue-400" />
+                            <Code2 className="w-4 h-4 text-zinc-300" />
                           ) : actionPreview.type === "browser" ? (
-                            <Globe className="w-4 h-4 text-cyan-400" />
+                            <Globe className="w-4 h-4 text-zinc-300" />
                           ) : (
-                            <Bot className="w-4 h-4 text-purple-400" />
+                            <Bot className="w-4 h-4 text-zinc-300" />
                           )}
                         </div>
                         <div className="min-w-0">
@@ -280,18 +280,18 @@ export const CognitiveStream: React.FC<CognitiveStreamProps> = ({
                             <span className="text-xs font-semibold text-zinc-200 truncate">
                               {actionPreview.title}
                             </span>
-                            <span className="text-[10px] uppercase font-mono px-1.5 py-0.5 rounded bg-blue-500/15 text-blue-300 border border-blue-500/20">
+                            <span className="text-[10px] uppercase font-mono px-1.5 py-0.5 rounded bg-white/[0.06] text-zinc-300 border border-white/10 shrink-0">
                               Active Action
                             </span>
                           </div>
-                          <p className="text-xs text-zinc-400 truncate max-w-md">
+                          <p className="text-xs text-zinc-400 truncate max-w-full sm:max-w-md">
                             {actionPreview.summary}
                           </p>
                         </div>
                       </div>
 
                       {/* Clean action status badge without side canvas trigger */}
-                      <span className="text-[11px] text-zinc-500 font-mono shrink-0">
+                      <span className="text-[11px] text-zinc-400 font-mono shrink-0">
                         Ready
                       </span>
                     </div>
@@ -305,7 +305,10 @@ export const CognitiveStream: React.FC<CognitiveStreamProps> = ({
       </div>
 
       {/* Bottom Floating Chat Input */}
-      <div className="shrink-0 w-full bg-[#000000] border-t border-zinc-900 pt-2 pb-2 px-3 sm:px-4">
+      <div
+        style={{ paddingBottom: "max(0.5rem, env(safe-area-inset-bottom, 0px))" }}
+        className="shrink-0 w-full bg-[#000000] border-t border-zinc-900 pt-2 px-3 sm:px-4"
+      >
         {/* Meetily Meeting Intelligence (Rendered only when active recording or doc generated) */}
         <LotMeetilyAndVoice
           triggerMeetingCapture={triggerMeeting}

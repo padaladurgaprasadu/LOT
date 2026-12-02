@@ -28,18 +28,19 @@ export const Header: React.FC<HeaderProps> = ({
 
   return (
     <header
-      className={`absolute top-0 left-0 right-0 z-30 flex items-center justify-between w-full px-4 sm:px-6 py-3 min-h-[60px] backdrop-blur-xl border-b transition-colors ${
+      style={{ paddingTop: "max(0.625rem, env(safe-area-inset-top, 0px))" }}
+      className={`relative shrink-0 z-30 flex items-center justify-between w-full px-3 sm:px-6 pb-2.5 min-h-[54px] sm:min-h-[58px] backdrop-blur-xl border-b transition-colors ${
         isLight
           ? "bg-white/65 supports-[backdrop-filter]:bg-white/50 border-black/[0.08]"
-          : "bg-black/45 supports-[backdrop-filter]:bg-black/35 border-white/[0.08]"
+          : "bg-black/60 supports-[backdrop-filter]:bg-black/45 border-white/[0.08]"
       }`}
     >
       {/* Left: Sidebar Toggle & LOT Brand */}
-      <div className="flex items-center space-x-3.5">
+      <div className="flex items-center space-x-2.5 sm:space-x-3.5 min-w-0">
         <button
           onClick={onToggleSidebar}
           aria-label="Toggle Sidebar"
-          className={`transition-colors focus:outline-none p-1.5 rounded-lg active:scale-95 ${
+          className={`transition-colors focus:outline-none p-1.5 rounded-lg active:scale-95 shrink-0 ${
             isLight
               ? "text-zinc-800 hover:text-black hover:bg-black/5"
               : "text-zinc-200 hover:text-white hover:bg-white/[0.08]"
@@ -49,15 +50,15 @@ export const Header: React.FC<HeaderProps> = ({
           <PanelLeft className="w-5 h-5" />
         </button>
 
-        <div className="flex items-center space-x-3 select-none">
+        <div className="flex items-center space-x-2 sm:space-x-3 select-none min-w-0">
           <img
             src="/lot-logo.png"
             alt="LOT Logo"
-            className="w-10 h-10 sm:w-11 sm:h-11 object-contain contrast-125 brightness-110 transition-all duration-200"
+            className="w-8 h-8 sm:w-9 sm:h-9 object-contain contrast-125 brightness-110 transition-all duration-200 shrink-0"
             loading="eager"
           />
           <span
-            className={`font-bold text-xl tracking-tight font-sans ${
+            className={`font-bold text-lg sm:text-xl tracking-tight font-sans truncate ${
               isLight ? "text-zinc-900" : "text-white"
             }`}
           >
@@ -66,13 +67,13 @@ export const Header: React.FC<HeaderProps> = ({
         </div>
       </div>
 
-      {/* Right: Contextual Code | Preview only when active (no theme switch at top right) */}
-      <div className="flex items-center gap-2.5">
+      {/* Right: Contextual Code | Preview only when active */}
+      <div className="flex items-center gap-2 shrink-0">
         {showPreviewButton && onTogglePreview && (
           <button
             type="button"
             onClick={onTogglePreview}
-            className={`hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-medium transition-colors ${
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] sm:text-xs font-medium transition-colors ${
               isPreviewOpen
                 ? "bg-white/[0.12] border-white/25 text-white"
                 : "bg-white/[0.04] border-white/10 text-zinc-300 hover:text-white hover:border-white/20"
@@ -80,7 +81,7 @@ export const Header: React.FC<HeaderProps> = ({
             title="Toggle ( Code | Preview ) Web & Android Sandbox"
           >
             <Code2 className="w-3.5 h-3.5" />
-            <span>Code | Preview</span>
+            <span className="hidden xs:inline sm:inline">Code | Preview</span>
             <Eye className="w-3.5 h-3.5" />
           </button>
         )}
