@@ -1,11 +1,12 @@
 "use client";
 
 import React, { useState, useEffect, useRef } from "react";
-import { Brain, ChevronDown, ChevronRight, Copy, Check, Sparkles } from "lucide-react";
+import { ChevronDown, ChevronRight, Copy, Check } from "lucide-react";
 
 export interface ThinkingBlockProps {
   reasoning: string;
   isStreaming?: boolean;
+  isGeneratingAnswer?: boolean;
   durationMs?: number;
   defaultOpen?: boolean;
   className?: string;
@@ -14,30 +15,29 @@ export interface ThinkingBlockProps {
 export const ThinkingBlock: React.FC<ThinkingBlockProps> = ({
   reasoning,
   isStreaming = false,
+  isGeneratingAnswer = false,
   durationMs,
   defaultOpen = false,
   className = "",
 }) => {
-  const [isOpen, setIsOpen] = useState(defaultOpen || isStreaming);
+  // Always stay collapsed by default so raw reasoning monologue never floods the chat
+  const [isOpen, setIsOpen] = useState(defaultOpen);
   const [copied, setCopied] = useState(false);
   const [liveElapsedMs, setLiveElapsedMs] = useState(durationMs || 0);
   const startTimeRef = useRef<number>(Date.now());
 
-  // Automatically open while streaming reasoning
   useEffect(() => {
     if (isStreaming) {
-      setIsOpen(true);
       startTimeRef.current = Date.now();
       const interval = setInterval(() => {
         setLiveElapsedMs(Date.now() - startTimeRef.current);
-      }, 100);
+      }, 150);
       return () => clearInterval(interval);
     } else if (durationMs !== undefined) {
       setLiveElapsedMs(durationMs);
     }
   }, [isStreaming, durationMs]);
 
-  // Clean empty reasoning
   const trimmed = reasoning ? reasoning.trim() : "";
   if (!trimmed && !isStreaming) {
     return null;
@@ -52,85 +52,46 @@ export const ThinkingBlock: React.FC<ThinkingBlockProps> = ({
   };
 
   const formattedDuration = `${(Math.max(liveElapsedMs, 100) / 1000).toFixed(1)}s`;
+  const label = isStreaming
+    ? "Thinking"
+    : isGeneratingAnswer
+      ? "Here is your answer"
+      : `Thought for ${formattedDuration}`;
 
   return (
-    <div
-      className={`rounded-xl border border-zinc-800/80 bg-[#0d0d12]/90 backdrop-blur-sm my-2.5 overflow-hidden transition-all duration-200 text-xs ${className}`}
-    >
-      {/* Header bar */}
-      <button
-        type="button"
-        onClick={() => setIsOpen(!isOpen)}
-        className="w-full flex items-center justify-between px-3.5 py-2.5 text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800/30 transition-colors select-none text-left"
-        aria-expanded={isOpen}
-      >
-        <div className="flex items-center gap-2 min-w-0">
-          <div
-            className="p-1 rounded-md bg-zinc-900 text-white border border-zinc-800 font-mono"
+    <div className={`my-1 text-xs ${className}`}>
+      <div className="inline-flex items-center gap-1.5">
+        <button
+          type="button"
+          onClick={() => setIsOpen(!isOpen)}
+          className="inline-flex items-center gap-1 py-0.5 text-zinc-400 hover:text-zinc-200 transition-colors select-none text-left font-medium"
+          aria-expanded={isOpen}
+        >
+          <span>{label}</span>
+          {isOpen ? (
+            <ChevronDown className="w-3.5 h-3.5 text-zinc-500" />
+          ) : (
+            <ChevronRight className="w-3.5 h-3.5 text-zinc-500" />
+          )}
+        </button>
+
+        {isOpen && trimmed && (
+          <button
+            type="button"
+            onClick={handleCopy}
+            title="Copy thinking trace"
+            className="p-0.5 text-zinc-500 hover:text-zinc-200 transition-colors"
           >
-            {isStreaming ? (
-              <Sparkles className="w-3.5 h-3.5" />
-            ) : (
-              <Brain className="w-3.5 h-3.5 text-zinc-300" />
-            )}
-          </div>
+            {copied ? <Check className="w-3 h-3 text-zinc-200" /> : <Copy className="w-3 h-3" />}
+          </button>
+        )}
+      </div>
 
-          <div className="flex items-center gap-2 truncate font-medium">
-            <span className="text-zinc-300">
-              {isStreaming ? "Reasoning in progress" : `Thought for ${formattedDuration}`}
-            </span>
-            {isStreaming && (
-              <span className="inline-flex items-center gap-1.5 text-[11px] font-mono text-zinc-300 bg-zinc-900 px-1.5 py-0.5 rounded border border-zinc-800">
-                <img
-                  src="/loading-dots-blue.svg"
-                  alt="Thinking"
-                  className="h-2.5 w-auto object-contain select-none"
-                />
-                {formattedDuration}
-              </span>
-            )}
-          </div>
-        </div>
-
-        <div className="flex items-center gap-1.5 text-zinc-500">
-          {trimmed && (
-            <button
-              type="button"
-              onClick={handleCopy}
-              title="Copy reasoning trace"
-              className="p-1 rounded hover:bg-zinc-800 text-zinc-400 hover:text-zinc-200 transition-colors"
-            >
-              {copied ? (
-                <Check className="w-3.5 h-3.5 text-emerald-400" />
-              ) : (
-                <Copy className="w-3.5 h-3.5" />
-              )}
-            </button>
-          )}
-
-          <div className="p-0.5 text-zinc-400">
-            {isOpen ? <ChevronDown className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
-          </div>
-        </div>
-      </button>
-
-      {/* Accordion Content */}
       {isOpen && (
-        <div className="border-t border-zinc-800/60 bg-black/40 p-3.5 font-mono text-xs leading-relaxed text-zinc-400/90 max-h-80 overflow-y-auto whitespace-pre-wrap selection:bg-purple-500/30 selection:text-white">
-          {trimmed || (
-            <div className="flex items-center gap-2 text-zinc-400 italic text-xs">
-              <img
-                src="/loading-dots-blue.svg"
-                alt="Thinking..."
-                className="h-4 w-auto object-contain select-none"
-              />
-              <span>Ingesting cognitive tokens...</span>
-            </div>
-          )}
+        <div className="mt-1.5 ml-0.5 pl-3 border-l border-white/10 font-mono text-[11px] leading-relaxed text-zinc-400 max-h-64 overflow-y-auto whitespace-pre-wrap">
+          {trimmed || "Thinking..."}
         </div>
       )}
     </div>
   );
 };
-
-export default ThinkingBlock;

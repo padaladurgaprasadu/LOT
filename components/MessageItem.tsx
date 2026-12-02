@@ -16,9 +16,9 @@ import {
   X,
   ShieldAlert,
   ShieldCheck,
-  Globe,
-  Brain,
   CornerDownRight,
+  ChevronRight,
+  ChevronDown,
 } from "lucide-react";
 import { Message } from "@/lib/types";
 import { ThreeSceneRunner } from "./ThreeSceneRunner";
@@ -183,6 +183,7 @@ export const MessageItem: React.FC<MessageItemProps> = ({
   const [codeOutputs, setCodeOutputs] = useState<Record<string, { output: string; isError: boolean }>>({});
   const [securityAudits, setSecurityAudits] = useState<Record<string, SecurityVulnerability[]>>({});
   const [runningCodeId, setRunningCodeId] = useState<string | null>(null);
+  const [searchDetailsOpen, setSearchDetailsOpen] = useState(false);
 
   if (!message || typeof message !== "object") return null;
 
@@ -412,53 +413,57 @@ export const MessageItem: React.FC<MessageItemProps> = ({
         <LiveSourceCards sources={liveSources} queries={searchQueries} />
       )}
 
-      {/* 3b. Live Reasoning Accordion (Streams whenever Deep Analysis / Coding reasoning arrives) */}
+      {/* 3b. Collapsed-by-default inline Reasoning toggle (`Thinking >` -> `Here is your answer >`) */}
       {!isUser && message.reasoning && (
         <ThinkingBlock
           reasoning={message.reasoning}
           isStreaming={Boolean(isStreaming) && !messageContent}
+          isGeneratingAnswer={Boolean(isStreaming) && Boolean(messageContent)}
         />
       )}
 
-      {/* 4. Thinking & Live Web Search State (Clean transparent matte motion) */}
+      {/* 4. Minimal Boxless Stream Indicators (`Searching >` / `Thinking >` / `Here is your answer >`) */}
       {isThinking ? (
         message.streamStatus === "searching" ? (
-          <div className="my-1.5 w-full max-w-md rounded-xl border border-white/10 bg-white/[0.03] px-3.5 py-2.5 text-xs">
-            <div className="flex items-center gap-2 text-zinc-200 font-medium">
-              <Globe className="w-3.5 h-3.5 text-zinc-300 lot-spin-slow shrink-0" />
-              <span>Searching live web</span>
-              <span className="text-[11px] font-mono text-zinc-500 ml-auto">LIVE</span>
-            </div>
-            <div className="mt-2 h-0.5 w-full overflow-hidden rounded-full bg-white/10">
-              <div className="h-full w-1/3 rounded-full bg-zinc-400 lot-search-sweep" />
-            </div>
-            {Array.isArray(message.searchQueries) && message.searchQueries.length > 0 && (
-              <div className="mt-2 flex flex-wrap gap-1.5">
-                {message.searchQueries.slice(0, 2).map((q, qIdx) => (
-                  <span
-                    key={qIdx}
-                    className="inline-block max-w-full truncate rounded-md border border-white/10 bg-white/[0.03] px-2 py-0.5 font-mono text-[10px] text-zinc-400"
-                  >
+          <div className="my-1 text-xs">
+            <button
+              type="button"
+              onClick={() => setSearchDetailsOpen((prev) => !prev)}
+              className="inline-flex items-center gap-1 py-0.5 text-zinc-400 hover:text-zinc-200 transition-colors font-medium select-none"
+              aria-expanded={searchDetailsOpen}
+            >
+              <span>Searching</span>
+              {searchDetailsOpen ? (
+                <ChevronDown className="w-3.5 h-3.5 text-zinc-500" />
+              ) : (
+                <ChevronRight className="w-3.5 h-3.5 text-zinc-500" />
+              )}
+            </button>
+            {searchDetailsOpen && Array.isArray(message.searchQueries) && message.searchQueries.length > 0 && (
+              <div className="mt-1 ml-0.5 pl-3 border-l border-white/10 space-y-1 font-mono text-[11px] text-zinc-400">
+                {message.searchQueries.slice(0, 3).map((q, qIdx) => (
+                  <div key={qIdx} className="truncate max-w-md">
                     {q}
-                  </span>
+                  </div>
                 ))}
               </div>
             )}
           </div>
-        ) : (
-          <div className="flex items-center space-x-2.5 py-2 text-zinc-300 text-xs">
-            <Brain className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
-            <div className="flex items-center gap-1 h-4" aria-hidden="true">
-              <span className="lot-think-bar lot-think-bar-1" />
-              <span className="lot-think-bar lot-think-bar-2" />
-              <span className="lot-think-bar lot-think-bar-3" />
-            </div>
-            <span className="text-zinc-300 font-sans text-xs font-medium">Thinking...</span>
+        ) : !message.reasoning ? (
+          <div className="my-1 inline-flex items-center gap-1 py-0.5 text-xs font-medium text-zinc-400 select-none">
+            <span>Thinking</span>
+            <ChevronRight className="w-3.5 h-3.5 text-zinc-500" />
           </div>
-        )
+        ) : null
       ) : (
         /* 3. Fully Structured Real-Time Markdown Stream (Both Live Generation & Final State) */
         <div className="w-full text-zinc-200 text-[15px] sm:text-base leading-relaxed prose-dark break-words font-sans">
+          {!isUser && Boolean(isStreaming) && !message.reasoning && (
+            <div className="mb-1 inline-flex items-center gap-1 py-0.5 text-xs font-medium text-zinc-400 select-none">
+              <span>Here is your answer</span>
+              <ChevronRight className="w-3.5 h-3.5 text-zinc-500" />
+            </div>
+          )}
           <ReactMarkdown
             remarkPlugins={[remarkGfm]}
             components={{
