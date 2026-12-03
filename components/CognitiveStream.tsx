@@ -173,7 +173,20 @@ export const CognitiveStream: React.FC<CognitiveStreamProps> = ({
 }) => {
   const bottomScrollRef = useRef<HTMLDivElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const shouldStickToBottomRef = useRef<boolean>(true);
+  const prevMsgCountRef = useRef<number>(0);
   const [triggerMeeting, setTriggerMeeting] = useState<number>(0);
+
+  const handleContainerScroll = () => {
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    if (distanceFromBottom > 72) {
+      shouldStickToBottomRef.current = false;
+    } else if (distanceFromBottom <= 36) {
+      shouldStickToBottomRef.current = true;
+    }
+  };
 
   const handleEditMessageInternal = (id: string, text: string) => {
     if (onEditMessage) {
@@ -190,13 +203,20 @@ export const CognitiveStream: React.FC<CognitiveStreamProps> = ({
     focus?: IndustryFocus,
     options?: { forceWebSearch?: boolean; deepResearch?: boolean }
   ) => {
+    shouldStickToBottomRef.current = true;
     onSendMessage(text, attachment, focus, options);
   };
 
-  // Auto-scroll on new messages or during streaming
+  // Stick to bottom ONLY while user is pinned at bottom during active streaming or on new user send
   useEffect(() => {
-    if (bottomScrollRef.current) {
-      bottomScrollRef.current.scrollIntoView({ behavior: "smooth" });
+    const el = scrollContainerRef.current;
+    const msgCount = Array.isArray(messages) ? messages.length : 0;
+    const addedNewMessage = msgCount > prevMsgCountRef.current;
+    prevMsgCountRef.current = msgCount;
+
+    if (!el || !shouldStickToBottomRef.current) return;
+    if (isLoading || addedNewMessage) {
+      el.scrollTop = el.scrollHeight;
     }
   }, [messages, isLoading]);
 
@@ -205,6 +225,7 @@ export const CognitiveStream: React.FC<CognitiveStreamProps> = ({
       {/* Main Cognitive Message Stream */}
       <div
         ref={scrollContainerRef}
+        onScroll={handleContainerScroll}
         className="flex-1 overflow-y-auto overflow-x-hidden custom-scrollbar px-3 sm:px-4 pt-4 pb-4 space-y-4"
       >
       {(() => {
