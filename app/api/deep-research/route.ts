@@ -22,8 +22,15 @@ import {
   sanitizeUntrustedWebText,
   verifyAndDeduplicateSources,
 } from '@/lib/intelligence/policyGuard';
+import {
+  extractPublicUrlsFromText,
+  extractYouTubeVideoId,
+  fetchDirectWebUrlSource,
+  fetchYouTubeVideoSource,
+  searchYouTubeSources,
+  shouldSearchYouTube,
+} from '@/lib/intelligence/urlAndYoutubeExtractor';
 import { auditCitationsAgainstSources } from '@/lib/intelligence/citationVerifier';
-import { extractPublicUrls, readPastedUrls } from '@/lib/intelligence/urlReader';
 import { rewriteSearchQuery, SearchFocusMode } from '@/lib/queryRewriter';
 
 export const runtime = 'nodejs';
@@ -155,9 +162,27 @@ export async function POST(req: Request) {
           // STAGE 1: Resolve multi-turn context & decompose topic into 3 orthogonal search angles
           emitStep({ stage: 'plan', label: 'Planning multi-angle research strategy...' });
 
-          const pastedUrls = extractPublicUrls(query, 3);
-          const [directUrlSources, rewritePlan, round1Generated] = await Promise.all([
-            pastedUrls.length > 0 ? readPastedUrls(pastedUrls, query) : Promise.resolve([]),
+          const pastedUrls = extractPublicUrlsFromText(query).slice(0, 4);
+          const wantsYt = shouldSearchYouTube(query);
+          const strippedQuery = query.replace(/https?:\/\/[^\s<>"'`]+/gi, ' ').replace(/\s+/g, ' ').trim();
+
+          const directPastedPromise: Promise<LiveSource[]> =
+            pastedUrls.length > 0
+              ? Promise.all(
+                  pastedUrls.map((u) =>
+                    extractYouTubeVideoId(u)
+                      ? fetchYouTubeVideoSource(u)
+                      : fetchDirectWebUrlSource(u, query)
+                  )
+                ).then((arr) => arr.filter((x): x is LiveSource => Boolean(x)))
+              : Promise.resolve([]);
+          const ytDiscoveryPromise: Promise<LiveSource[]> = wantsYt
+            ? searchYouTubeSources(strippedQuery || query, 3)
+            : Promise.resolve([]);
+
+          const [directPastedSources, ytDiscoverySources, rewritePlan, round1Generated] = await Promise.all([
+            directPastedPromise,
+            ytDiscoveryPromise,
             historyMessages.length > 1
               ? rewriteSearchQuery({
                   client,
@@ -190,7 +215,7 @@ export async function POST(req: Request) {
           );
 
           const sourceMap = new Map<string, LiveSource>();
-          for (const ds of directUrlSources) {
+          for (const ds of [...directPastedSources, ...ytDiscoverySources]) {
             if (!sourceMap.has(ds.url)) sourceMap.set(ds.url, ds);
           }
           for (const res of r1Results) {
@@ -237,14 +262,16 @@ export async function POST(req: Request) {
           }
 
           const allRawSources = Array.from(sourceMap.values());
-          // Deduplicate, pre-rerank, and verify HTTP 200-399 reachability BEFORE scraping
-          let allSources = await verifyAndDeduplicateSources(resolvedTopic, allRawSources, 6);
-          for (const ds of directUrlSources) {
-            if (!allSources.some((s) => s.url === ds.url)) {
-              allSources.unshift(ds);
-            }
+          // Deduplicate, pre-rerank, and verify HTTP 200-399 reachability BEFORE scraping,
+          // while preserving user-pasted links and verified YouTube sources first.
+          const verifiedWeb = await verifyAndDeduplicateSources(resolvedTopic, allRawSources, 6);
+          const guaranteedPrimary = [...directPastedSources, ...ytDiscoverySources];
+          const finalMap = new Map<string, LiveSource>();
+          for (const s of [...guaranteedPrimary, ...verifiedWeb]) {
+            const key = s.videoId ? `yt:${s.videoId}` : s.url;
+            if (!finalMap.has(key)) finalMap.set(key, s);
           }
-          allSources = allSources.slice(0, 6);
+          const allSources = Array.from(finalMap.values()).slice(0, 7);
 
           // Emit verified source cards to UI immediately
           emitChunk(
@@ -254,8 +281,8 @@ export async function POST(req: Request) {
             })}[/LOT_SOURCES]\n`
           );
 
-          // STAGE 4: Full-Page Extraction on Top 6 Pre-Reranked URLs
-          const targetUrls = allSources.filter((s) => !s.liveVerified).map((s) => s.url);
+          // STAGE 4: Full-Page Extraction on non-YouTube reranked URLs
+          const targetUrls = allSources.filter((s) => !s.videoId && !s.liveVerified).map((s) => s.url);
           emitStep({
             stage: 'extract',
             label: `Reading full content from top ${allSources.length} verified pages...`,
