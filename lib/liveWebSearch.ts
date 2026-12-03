@@ -52,7 +52,7 @@ export interface SearchOutput {
 
 // 1. Intent Classifiers
 const NEEDS_SEARCH_REGEX =
-  /\b(today|now|live|latest|current|recent|breaking|news|price|rate|weather|score|match|stock|ipo|release|update|version|2025|2026|2027|who is|who won|when is|schedule|official|link|url|website|github|docs|announced|launched)\b|https?:\/\//i;
+  /\b(today|now|live|latest|current|recent|breaking|news|price|rate|weather|score|match|stock|ipo|release|update|version|2025|2026|2027|who is|who won|when is|schedule|official|link|url|website|github|docs|announced|launched|train|trains|irctc|bus|buses|redbus|flight|flights|hotel|hotels|stay|stays|itinerary)\b|https?:\/\//i;
 
 const BREAKING_NEWS_REGEX =
   /\b(news|breaking|headline|headlines|yesterday|election|war|match|score|cricket|ipl|won|happened)\b/i;
@@ -249,33 +249,91 @@ async function searchDuckDuckGoFallback(query: string): Promise<LiveSource[]> {
 
   if (sources.length > 0) return sources;
 
-  // India-localized Google News RSS fallback when DDG HTML is rate-limited
+  // Resilient Bing RSS fallback when DuckDuckGo HTML is blocked or empty on cloud IPs
+  try {
+    const bingRes = await fetch(
+      `https://www.bing.com/search?q=${encodeURIComponent(query)}&format=rss&setlang=en`,
+      {
+        headers: {
+          'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36',
+          Accept: 'application/rss+xml,application/xml,text/xml;q=0.9,*/*;q=0.8',
+        },
+        signal: AbortSignal.timeout(3000),
+      }
+    );
+    if (bingRes.ok) {
+      const xml = await bingRes.text();
+      const itemRegex = /<item>([\s\S]*?)<\/item>/gi;
+      let bm: RegExpExecArray | null;
+      while ((bm = itemRegex.exec(xml)) !== null && sources.length < 6) {
+        const block = bm[1];
+        const title = decodeHtmlAndXmlEntities(block.match(/<title>([\s\S]*?)<\/title>/i)?.[1] || 'Web Result');
+        const link = decodeHtmlAndXmlEntities(block.match(/<link>([\s\S]*?)<\/link>/i)?.[1] || '');
+        const desc = decodeHtmlAndXmlEntities(block.match(/<description>([\s\S]*?)<\/description>/i)?.[1] || title);
+        if (!link.startsWith('http') || /bing\.com\/ck\/a/i.test(link)) continue;
+        sources.push({
+          title,
+          url: link,
+          snippet: sanitizeUntrustedWebText((desc || title).slice(0, 500)),
+          domain: extractDomain(link),
+        });
+      }
+    }
+  } catch {}
+
+  if (sources.length > 0) return sources;
+
+  // India-localized Google News RSS fallback when DDG HTML & Bing RSS return empty
   try {
     const rssRes = await fetch(
       `https://news.google.com/rss/search?q=${encodeURIComponent(query)}&hl=en-IN&gl=IN&ceid=IN:en`,
       { signal: AbortSignal.timeout(2500) }
     );
-    if (!rssRes.ok) return [];
-    const xml = await rssRes.text();
-    const itemRegex = /<item>([\s\S]*?)<\/item>/gi;
-    let m: RegExpExecArray | null;
-    while ((m = itemRegex.exec(xml)) !== null && sources.length < 6) {
-      const block = m[1];
-      const title = decodeHtmlAndXmlEntities(
-        block.match(/<title>([\s\S]*?)<\/title>/i)?.[1] || 'News Source'
-      );
-      const link = (block.match(/<link>([\s\S]*?)<\/link>/i)?.[1] || '').trim();
-      const pubDate = (block.match(/<pubDate>([\s\S]*?)<\/pubDate>/i)?.[1] || '').trim();
-      const rawDesc = block.match(/<description>([\s\S]*?)<\/description>/i)?.[1] || title;
-      const desc = decodeHtmlAndXmlEntities(rawDesc);
-      if (!link.startsWith('http')) continue;
-      sources.push({
-        title,
-        url: link,
-        snippet: sanitizeUntrustedWebText((desc || title).slice(0, 400)),
-        publishedDate: pubDate || undefined,
-        domain: extractDomain(link),
-      });
+    if (rssRes.ok) {
+      const xml = await rssRes.text();
+      const itemRegex = /<item>([\s\S]*?)<\/item>/gi;
+      let m: RegExpExecArray | null;
+      while ((m = itemRegex.exec(xml)) !== null && sources.length < 6) {
+        const block = m[1];
+        const title = decodeHtmlAndXmlEntities(
+          block.match(/<title>([\s\S]*?)<\/title>/i)?.[1] || 'News Source'
+        );
+        const link = (block.match(/<link>([\s\S]*?)<\/link>/i)?.[1] || '').trim();
+        const pubDate = (block.match(/<pubDate>([\s\S]*?)<\/pubDate>/i)?.[1] || '').trim();
+        const rawDesc = block.match(/<description>([\s\S]*?)<\/description>/i)?.[1] || title;
+        const desc = decodeHtmlAndXmlEntities(rawDesc);
+        if (!link.startsWith('http')) continue;
+        sources.push({
+          title,
+          url: link,
+          snippet: sanitizeUntrustedWebText((desc || title).slice(0, 400)),
+          publishedDate: pubDate || undefined,
+          domain: extractDomain(link),
+        });
+      }
+    }
+  } catch {}
+
+  if (sources.length > 0) return sources;
+
+  // Wikipedia factual fallback so entity/corridor queries always return grounded context
+  try {
+    const wikiRes = await fetch(
+      `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(query)}&format=json&utf8=1&srlimit=4`,
+      { headers: { 'User-Agent': 'LOT-WebSearch/1.0' }, signal: AbortSignal.timeout(2500) }
+    );
+    if (wikiRes.ok) {
+      const wikiJson = await wikiRes.json();
+      for (const item of (wikiJson?.query?.search || []).slice(0, 4)) {
+        const pageUrl = `https://en.wikipedia.org/wiki/${encodeURIComponent(String(item.title || '').replace(/\s+/g, '_'))}`;
+        sources.push({
+          title: item.title || 'Wikipedia',
+          url: pageUrl,
+          snippet: sanitizeUntrustedWebText(decodeHtmlAndXmlEntities(item.snippet || '')),
+          domain: 'en.wikipedia.org',
+        });
+      }
     }
   } catch {}
 

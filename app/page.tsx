@@ -898,17 +898,12 @@ export default function Home() {
         ]);
       }
 
-      // Dynamic intent-driven Swarm Collaboration detection based on prompt intent:
-      const plannedAgents = planAgentSwarmPipeline(content);
+      // Only route to multi-agent /api/swarm when the user explicitly requests Swarm collaboration.
+      // Single-repo coding / fullstack / frontend / backend / data science builds route cleanly to /api/agent.
       const isExplicitSwarmRequested =
         /\b(swarm|multi-?agent|collaborate|collaborative agents|pipeline handoff)\b/i.test(content) ||
         content.includes("[SWARM:");
-      const isMultiAgentIntent =
-        isExplicitSwarmRequested ||
-        (plannedAgents.length > 1 &&
-          /\b(full\s*stack|saas|end-to-end|end to end|both frontend and backend|hardware and firmware|sensor and edge|model and embed|audit and fix)\b/i.test(
-            content
-          ));
+      const isMultiAgentIntent = isExplicitSwarmRequested;
 
       const isDeepResearch = options?.deepResearch === true;
 
@@ -1288,6 +1283,24 @@ export default function Home() {
               streamedRaw += chunk;
               // Push incoming network chunk into smooth pacer queue
               incomingTokenQueue += chunk;
+              if (
+                chunk.includes("</lotFile>") ||
+                chunk.includes("</lotPlan>") ||
+                chunk.includes("</lotDiff>")
+              ) {
+                const liveParsed = parseLiveAgentStream(streamedRaw, agentFiles);
+                if (Object.keys(liveParsed.updatedFiles).length > 0) {
+                  setAgentFiles(liveParsed.updatedFiles);
+                  setIsAgentWorkspaceOpen(true);
+                }
+                if (liveParsed.diffs.length > 0) {
+                  setAgentDiffs(liveParsed.diffs);
+                  setIsAgentWorkspaceOpen(true);
+                }
+                if (liveParsed.planSteps.length > 0) {
+                  setAgentPlanSteps(liveParsed.planSteps);
+                }
+              }
             }
           } catch {
             // ignore chunk parse boundary

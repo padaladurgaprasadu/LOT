@@ -497,6 +497,20 @@ export async function POST(req: Request): Promise<Response> {
         onStage?.("searching", [query]);
         try {
           searchResults = await performWebGrounding(query);
+          if (searchResults.length > 0) {
+            liveSources = searchResults.slice(0, 5).map((r) => {
+              let domain = "web";
+              try {
+                domain = new URL(r.url).hostname.replace(/^www\./, "");
+              } catch {}
+              return {
+                title: r.title,
+                url: r.url,
+                snippet: sanitizeUntrustedWebText(r.snippet),
+                domain,
+              };
+            });
+          }
         } catch (groundingErr) {
           console.warn("[LOT CHAT] Grounding search failed gracefully:", groundingErr);
           searchResults = [];

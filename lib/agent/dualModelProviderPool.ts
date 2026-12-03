@@ -103,7 +103,7 @@ export const DEFAULT_ARCHITECT_CASCADE: ModelCandidate[] = [
   },
   {
     provider: "nvidia",
-    model: "deepseek-ai/deepseek-r1",
+    model: "nvidia/nemotron-3.5-super-vl-120b-a12b",
     role: "architect",
     priority: 2,
     baseUrl: "https://integrate.api.nvidia.com/v1/chat/completions",
@@ -114,6 +114,14 @@ export const DEFAULT_ARCHITECT_CASCADE: ModelCandidate[] = [
     model: "nvidia/nemotron-3-ultra-550b-a55b",
     role: "architect",
     priority: 3,
+    baseUrl: "https://integrate.api.nvidia.com/v1/chat/completions",
+    envKey: "NVIDIA_API_KEY",
+  },
+  {
+    provider: "nvidia",
+    model: "nvidia/nemotron-3.5-lightning-30b-a3b",
+    role: "architect",
+    priority: 4,
     baseUrl: "https://integrate.api.nvidia.com/v1/chat/completions",
     envKey: "NVIDIA_API_KEY",
   },
@@ -255,8 +263,10 @@ export class CircuitBreakerRegistry {
     p.totalCalls += 1;
 
     const isRateLimit = statusCode === 429 || statusCode === "429";
-    p.cooldownMs = isRateLimit ? this.rateLimitCooldownMs : this.errorCooldownMs;
-    p.circuitState = "OPEN";
+    if (isRateLimit || p.consecutiveFailures >= 3) {
+      p.cooldownMs = isRateLimit ? this.rateLimitCooldownMs : this.errorCooldownMs;
+      p.circuitState = "OPEN";
+    }
   }
 
   public isHealthy(provider: ProviderName, now: number = Date.now()): boolean {
@@ -318,8 +328,8 @@ export class DualModelProviderPool {
     this.circuitBreaker = new CircuitBreakerRegistry();
     this.apiKeys = { ...(options?.apiKeys || {}) };
     this.baseUrls = { ...(options?.baseUrls || {}) };
-    this.ttftTimeoutMs = options?.ttftTimeoutMs ?? 4500;
-    this.requestTimeoutMs = options?.requestTimeoutMs ?? 30000;
+    this.ttftTimeoutMs = options?.ttftTimeoutMs ?? 7500;
+    this.requestTimeoutMs = options?.requestTimeoutMs ?? 45000;
     this.fetchFn = options?.fetchFn ?? (typeof fetch !== "undefined" ? fetch.bind(globalThis) : (null as any));
   }
 
@@ -492,13 +502,17 @@ export class DualModelProviderPool {
       headers["X-Title"] = "LOT AI Dual-Model Orchestrator";
     }
 
-    const payload = {
+    const payload: Record<string, any> = {
       model: candidate.model,
       messages,
       temperature: candidate.role === "architect" ? 0.2 : 0.0,
-      max_tokens: 4096,
+      max_tokens: candidate.role === "architect" ? 1200 : 4096,
       stream: true,
     };
+
+    if (candidate.provider === "nvidia" && candidate.model.includes("nemotron") && candidate.role === "editor") {
+      payload.chat_template_kwargs = { enable_thinking: false };
+    }
 
     const abortController = new AbortController();
     let ttftTimer: NodeJS.Timeout | null = null;
