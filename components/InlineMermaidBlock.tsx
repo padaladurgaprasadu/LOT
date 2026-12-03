@@ -27,16 +27,18 @@ function sanitizeMermaidSyntax(raw: string): string {
         return line;
       }
       // Quote unquoted square-bracket node labels containing special characters: ID[Text (Info)] -> ID["Text (Info)"]
-      return line.replace(
-        /(\b[A-Za-z_][\w-]*)\[([^"\n\]]+)\]/g,
-        (_m, id: string, label: string) => {
-          const cleaned = label.replace(/\\n/g, "<br/>").replace(/"/g, "'").trim();
-          if (/[()/:,&<>]/.test(cleaned)) {
-            return `${id}["${cleaned}"]`;
+      return line
+        .replace(
+          /(\b[A-Za-z_][\w-]*)\[([^"\n\]]+)\]/g,
+          (_m, id: string, label: string) => {
+            const cleaned = label.replace(/\\n/g, "<br/>").replace(/"/g, "'").trim();
+            if (/[()/:,&<>]/.test(cleaned)) {
+              return `${id}["${cleaned}"]`;
+            }
+            return `${id}[${cleaned}]`;
           }
-          return `${id}[${cleaned}]`;
-        }
-      );
+        )
+        .replace(/"([^"\n]*)"/g, (_m, inner: string) => `"${inner.replace(/\\n/g, "<br/>")}"`);
     })
     .join("\n");
 }
@@ -59,7 +61,6 @@ export const InlineMermaidBlock: React.FC<InlineMermaidBlockProps> = ({
     // Wait briefly until stream stabilizes before running Mermaid parser
     const timer = setTimeout(async () => {
       const renderId = `lot_mmd_${rawId}_${Date.now()}`;
-      const scratch = typeof document !== "undefined" ? document.createElement("div") : undefined;
       try {
         const mermaidMod = await import("mermaid");
         const mermaid = mermaidMod.default;
@@ -80,7 +81,7 @@ export const InlineMermaidBlock: React.FC<InlineMermaidBlockProps> = ({
         });
         // Validate syntax before render() so Mermaid never injects an error bomb SVG into the DOM
         await mermaid.parse(sanitized);
-        const { svg } = await mermaid.render(renderId, sanitized, scratch);
+        const { svg } = await mermaid.render(renderId, sanitized);
         if (active && svg && !svg.includes("Syntax error in text")) {
           setSvgHtml(svg);
           setRenderFailed(false);
@@ -96,7 +97,6 @@ export const InlineMermaidBlock: React.FC<InlineMermaidBlockProps> = ({
           document.getElementById(`d${renderId}`)?.remove();
           document.getElementById(renderId)?.remove();
         }
-        scratch?.remove();
       }
     }, isStreaming ? 350 : 40);
 

@@ -687,6 +687,9 @@ export const MessageItem: React.FC<MessageItemProps> = ({
                   </li>
                 );
               },
+              pre({ children }) {
+                return <>{children}</>;
+              },
               code({ node, className, children, ...props }) {
                 const match = /language-(\w+)/.exec(className || "");
                 const isInline = !match && !String(children).includes("\n");
@@ -929,7 +932,9 @@ export const MessageItem: React.FC<MessageItemProps> = ({
                       className="w-4 h-4 text-neutral-500 group-hover:text-white shrink-0 mt-1 transition-colors"
                       aria-hidden="true"
                     />
-                    <span className="group-hover:underline underline-offset-4">{question}</span>
+                    <span className="group-hover:underline underline-offset-4">
+                      {renderMathTextNodes(question)}
+                    </span>
                   </button>
                 ))}
               </div>
