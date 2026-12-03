@@ -24,6 +24,8 @@ export async function GET(req: NextRequest) {
     "en.wikipedia.org",
     "commons.wikimedia.org",
     "meta.wikimedia.org",
+    "i.ytimg.com",
+    "img.youtube.com",
   ]);
   const MAX_IMAGE_BYTES = 12 * 1024 * 1024;
 

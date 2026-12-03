@@ -18,6 +18,14 @@ import { executeInstantWebSearch, LiveSource } from '@/lib/liveWebSearch';
 import { extractDeepPages } from '@/lib/deepExtractor';
 import { VERIFIED_NIM_MODELS } from '@/lib/intelligence/nimCatalog';
 import {
+  extractPublicUrlsFromText,
+  extractYouTubeVideoId,
+  fetchDirectWebUrlSource,
+  fetchYouTubeVideoSource,
+  searchYouTubeSources,
+  shouldSearchYouTube,
+} from '@/lib/intelligence/urlAndYoutubeExtractor';
+import {
   normalizeIndicText,
   sanitizeUntrustedWebText,
   verifyAndDeduplicateSources,
@@ -155,11 +163,37 @@ export async function POST(req: Request) {
             queries: round1Queries,
           });
 
-          const r1Results = await Promise.all(
+          const pastedUrls = extractPublicUrlsFromText(query).slice(0, 4);
+          const wantsYt = shouldSearchYouTube(query);
+          const strippedQuery = query.replace(/https?:\/\/[^\s<>"'`]+/gi, ' ').replace(/\s+/g, ' ').trim();
+
+          const r1ResultsPromise = Promise.all(
             round1Queries.map((q) => executeInstantWebSearch(q))
           );
+          const directPastedPromise: Promise<LiveSource[]> =
+            pastedUrls.length > 0
+              ? Promise.all(
+                  pastedUrls.map((u) =>
+                    extractYouTubeVideoId(u)
+                      ? fetchYouTubeVideoSource(u)
+                      : fetchDirectWebUrlSource(u, query)
+                  )
+                ).then((arr) => arr.filter((x): x is LiveSource => Boolean(x)))
+              : Promise.resolve([]);
+          const ytDiscoveryPromise: Promise<LiveSource[]> = wantsYt
+            ? searchYouTubeSources(strippedQuery || query, 3)
+            : Promise.resolve([]);
+
+          const [r1Results, directPastedSources, ytDiscoverySources] = await Promise.all([
+            r1ResultsPromise,
+            directPastedPromise,
+            ytDiscoveryPromise,
+          ]);
 
           const sourceMap = new Map<string, LiveSource>();
+          for (const s of [...directPastedSources, ...ytDiscoverySources]) {
+            if (!sourceMap.has(s.url)) sourceMap.set(s.url, s);
+          }
           for (const res of r1Results) {
             for (const s of res.sources) {
               if (!sourceMap.has(s.url)) sourceMap.set(s.url, s);
@@ -204,8 +238,16 @@ export async function POST(req: Request) {
           }
 
           const allRawSources = Array.from(sourceMap.values());
-          // Deduplicate, pre-rerank, and verify HTTP 200-399 reachability BEFORE scraping
-          const allSources = await verifyAndDeduplicateSources(query, allRawSources, 5);
+          // Deduplicate, pre-rerank, and verify HTTP 200-399 reachability BEFORE scraping web pages,
+          // while preserving user-pasted links and verified YouTube sources first.
+          const verifiedWeb = await verifyAndDeduplicateSources(query, allRawSources, 5);
+          const guaranteedPrimary = [...directPastedSources, ...ytDiscoverySources];
+          const finalMap = new Map<string, LiveSource>();
+          for (const s of [...guaranteedPrimary, ...verifiedWeb]) {
+            const key = s.videoId ? `yt:${s.videoId}` : s.url;
+            if (!finalMap.has(key)) finalMap.set(key, s);
+          }
+          const allSources = Array.from(finalMap.values()).slice(0, 7);
 
           // Emit verified source cards to UI immediately
           emitChunk(
@@ -215,15 +257,15 @@ export async function POST(req: Request) {
             })}[/LOT_SOURCES]\n`
           );
 
-          // STAGE 4: Full-Page Extraction on Top 5 Pre-Reranked URLs
-          const targetUrls = allSources.map((s) => s.url);
+          // STAGE 4: Full-Page Extraction on non-YouTube reranked URLs (YouTube sources already include oEmbed/captions)
+          const targetUrls = allSources.filter((s) => !s.videoId).map((s) => s.url);
           emitStep({
             stage: 'extract',
             label: `Reading full content from top ${targetUrls.length} reranked pages...`,
             count: targetUrls.length,
           });
 
-          const extractedPages = await extractDeepPages(targetUrls, query);
+          const extractedPages = targetUrls.length > 0 ? await extractDeepPages(targetUrls, query) : [];
 
           emitStep({
             stage: 'synthesize',

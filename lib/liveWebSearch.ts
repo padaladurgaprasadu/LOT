@@ -24,6 +24,9 @@ export interface LiveSource {
   publishedDate?: string;
   domain: string;
   liveVerified?: boolean;
+  videoId?: string;
+  thumbnailUrl?: string;
+  authorName?: string;
 }
 
 function decodeHtmlAndXmlEntities(raw: string): string {
