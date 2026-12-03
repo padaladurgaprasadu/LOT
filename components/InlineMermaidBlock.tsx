@@ -8,6 +8,39 @@ interface InlineMermaidBlockProps {
   isStreaming?: boolean;
 }
 
+/**
+ * Auto-quotes unquoted Mermaid node labels containing special characters (parentheses, slashes, colons, literal \n)
+ * so LLM-generated flowcharts render cleanly without Mermaid syntax errors.
+ */
+function sanitizeMermaidSyntax(raw: string): string {
+  const trimmed = (raw || "").trim();
+  if (!trimmed) return "";
+  // Only rewrite node bracket labels in flowchart/graph diagrams
+  if (!/^(?:flowchart|graph)\b/im.test(trimmed)) {
+    return trimmed;
+  }
+
+  return trimmed
+    .split(/\r?\n/)
+    .map((line) => {
+      if (/^\s*(?:%%|subgraph\b|end\b|classDef\b|class\b|style\b|linkStyle\b)/i.test(line)) {
+        return line;
+      }
+      // Quote unquoted square-bracket node labels containing special characters: ID[Text (Info)] -> ID["Text (Info)"]
+      return line.replace(
+        /(\b[A-Za-z_][\w-]*)\[([^"\n\]]+)\]/g,
+        (_m, id: string, label: string) => {
+          const cleaned = label.replace(/\\n/g, "<br/>").replace(/"/g, "'").trim();
+          if (/[()/:,&<>]/.test(cleaned)) {
+            return `${id}["${cleaned}"]`;
+          }
+          return `${id}[${cleaned}]`;
+        }
+      );
+    })
+    .join("\n");
+}
+
 export const InlineMermaidBlock: React.FC<InlineMermaidBlockProps> = ({
   code,
   isStreaming = false,
@@ -20,11 +53,13 @@ export const InlineMermaidBlock: React.FC<InlineMermaidBlockProps> = ({
 
   useEffect(() => {
     let active = true;
-    const trimmed = (code || "").trim();
-    if (!trimmed) return;
+    const sanitized = sanitizeMermaidSyntax(code);
+    if (!sanitized) return;
 
     // Wait briefly until stream stabilizes before running Mermaid parser
     const timer = setTimeout(async () => {
+      const renderId = `lot_mmd_${rawId}_${Date.now()}`;
+      const scratch = typeof document !== "undefined" ? document.createElement("div") : undefined;
       try {
         const mermaidMod = await import("mermaid");
         const mermaid = mermaidMod.default;
@@ -43,16 +78,25 @@ export const InlineMermaidBlock: React.FC<InlineMermaidBlockProps> = ({
             fontFamily: "ui-sans-serif, system-ui, sans-serif",
           },
         });
-        const renderId = `lot_mmd_${rawId}_${Date.now()}`;
-        const { svg } = await mermaid.render(renderId, trimmed);
-        if (active && svg) {
+        // Validate syntax before render() so Mermaid never injects an error bomb SVG into the DOM
+        await mermaid.parse(sanitized);
+        const { svg } = await mermaid.render(renderId, sanitized, scratch);
+        if (active && svg && !svg.includes("Syntax error in text")) {
           setSvgHtml(svg);
           setRenderFailed(false);
+        } else if (active && !isStreaming) {
+          setRenderFailed(true);
         }
       } catch {
         if (active && !isStreaming) {
           setRenderFailed(true);
         }
+      } finally {
+        if (typeof document !== "undefined") {
+          document.getElementById(`d${renderId}`)?.remove();
+          document.getElementById(renderId)?.remove();
+        }
+        scratch?.remove();
       }
     }, isStreaming ? 350 : 40);
 

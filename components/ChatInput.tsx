@@ -325,7 +325,7 @@ export const ChatInput: React.FC<ChatInputProps> = ({
         opts = { ...opts, forceWebSearch: true };
       } else if (/^\/diagram\s+/i.test(raw)) {
         const topic = raw.replace(/^\/diagram\s+/i, "").trim();
-        outgoing = `Create a clear, accurate Mermaid diagram (\`\`\`mermaid) and concise explanation for: ${topic}`;
+        outgoing = `Create a clear, valid Mermaid diagram (\`\`\`mermaid — always double-quote labels with parentheses like A["Label (Info)"]) and concise explanation for: ${topic}`;
       } else if (/^\/code\s+/i.test(raw)) {
         const task = raw.replace(/^\/code\s+/i, "").trim();
         outgoing = `[Coder Mode]: Generate a clean Unified Diff patch to refactor and implement:\n${task}`;
