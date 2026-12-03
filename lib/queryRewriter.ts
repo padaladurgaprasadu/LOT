@@ -114,6 +114,12 @@ export async function rewriteSearchQuery(params: {
         `gold rate today India 24K 22K 18K per 10 grams INR ${freshnessHint}`,
         `gold price today Hyderabad Vijayawada India 24K 22K ${freshnessHint}`,
       ];
+    } else if (/\b(train|trains|irctc|bus|buses|redbus|flight|flights|hotel|hotels|stay|stays)\b/i.test(lastMessage)) {
+      const cleanedTravel = lastMessage.replace(/\bwith\s+hotels\s+nearby\b/gi, '').trim();
+      queries = [`${cleanedTravel} IRCTC schedule`.trim().slice(0, 140)];
+      if (/\b(hotel|hotels|stay|stays)\b/i.test(lastMessage)) {
+        queries.push(`${cleanedTravel} hotels stays near station`.trim().slice(0, 140));
+      }
     } else if (isTicker && isIndiaSpecific) {
       queries = [`${lastMessage} India ${freshnessHint}`];
     } else if (isTicker) {

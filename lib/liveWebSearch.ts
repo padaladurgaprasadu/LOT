@@ -213,7 +213,22 @@ async function searchSerper(query: string, focus: SearchOptions['focus'] = 'all'
   return sources;
 }
 
-// TIER 3: Zero-Key Emergency Fallback (DuckDuckGo HTML + Google News India RSS)
+const SEARCH_STOP_WORDS = new Set([
+  'the', 'and', 'for', 'from', 'with', 'near', 'nearby', 'that', 'this', 'what', 'which',
+  'when', 'where', 'how', 'are', 'was', 'were', 'best', 'top', 'live', 'today', 'now', 'into',
+]);
+
+function isRelevantSearchResult(query: string, title: string, snippet: string, url: string): boolean {
+  const qWords = query
+    .toLowerCase()
+    .split(/\W+/)
+    .filter((w) => w.length >= 3 && !SEARCH_STOP_WORDS.has(w));
+  if (qWords.length === 0) return true;
+  const hay = `${title} ${snippet} ${url}`.toLowerCase();
+  return qWords.some((w) => hay.includes(w));
+}
+
+// TIER 3: Zero-Key Emergency Fallback (DuckDuckGo HTML + Bing IN RSS + Google News IN RSS + Wikipedia)
 async function searchDuckDuckGoFallback(query: string): Promise<LiveSource[]> {
   const sources: LiveSource[] = [];
   try {
@@ -238,104 +253,123 @@ async function searchDuckDuckGoFallback(query: string): Promise<LiveSource[]> {
       if (uddg) url = decodeURIComponent(uddg[1]);
       if (!url.startsWith('http')) continue;
 
+      const title = m[2].replace(/<[^>]+>/g, '').trim();
+      const snippet = sanitizeUntrustedWebText(m[3].replace(/<[^>]+>/g, '').trim());
+      if (!isRelevantSearchResult(query, title, snippet, url)) continue;
+
       sources.push({
-        title: m[2].replace(/<[^>]+>/g, '').trim(),
+        title,
         url,
-        snippet: sanitizeUntrustedWebText(m[3].replace(/<[^>]+>/g, '').trim()),
+        snippet,
         domain: extractDomain(url),
       });
     }
   } catch {}
 
-  if (sources.length > 0) return sources;
+  if (sources.length >= 2) return sources;
 
-  // Resilient Bing RSS fallback when DuckDuckGo HTML is blocked or empty on cloud IPs
-  try {
-    const bingRes = await fetch(
-      `https://www.bing.com/search?q=${encodeURIComponent(query)}&format=rss&setlang=en`,
-      {
-        headers: {
-          'User-Agent':
-            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36',
-          Accept: 'application/rss+xml,application/xml,text/xml;q=0.9,*/*;q=0.8',
-        },
-        signal: AbortSignal.timeout(3000),
-      }
-    );
-    if (bingRes.ok) {
-      const xml = await bingRes.text();
-      const itemRegex = /<item>([\s\S]*?)<\/item>/gi;
-      let bm: RegExpExecArray | null;
-      while ((bm = itemRegex.exec(xml)) !== null && sources.length < 6) {
-        const block = bm[1];
-        const title = decodeHtmlAndXmlEntities(block.match(/<title>([\s\S]*?)<\/title>/i)?.[1] || 'Web Result');
-        const link = decodeHtmlAndXmlEntities(block.match(/<link>([\s\S]*?)<\/link>/i)?.[1] || '');
-        const desc = decodeHtmlAndXmlEntities(block.match(/<description>([\s\S]*?)<\/description>/i)?.[1] || title);
-        if (!link.startsWith('http') || /bing\.com\/ck\/a/i.test(link)) continue;
-        sources.push({
-          title,
-          url: link,
-          snippet: sanitizeUntrustedWebText((desc || title).slice(0, 500)),
-          domain: extractDomain(link),
-        });
-      }
-    }
-  } catch {}
-
-  if (sources.length > 0) return sources;
-
-  // India-localized Google News RSS fallback when DDG HTML & Bing RSS return empty
-  try {
-    const rssRes = await fetch(
-      `https://news.google.com/rss/search?q=${encodeURIComponent(query)}&hl=en-IN&gl=IN&ceid=IN:en`,
-      { signal: AbortSignal.timeout(2500) }
-    );
-    if (rssRes.ok) {
-      const xml = await rssRes.text();
-      const itemRegex = /<item>([\s\S]*?)<\/item>/gi;
-      let m: RegExpExecArray | null;
-      while ((m = itemRegex.exec(xml)) !== null && sources.length < 6) {
-        const block = m[1];
-        const title = decodeHtmlAndXmlEntities(
-          block.match(/<title>([\s\S]*?)<\/title>/i)?.[1] || 'News Source'
+  // Query Bing IN RSS + Google News IN RSS + Wikipedia in parallel when DDG HTML returns too few relevant hits
+  const [bingList, gnewsList, wikiList] = await Promise.all([
+    (async (): Promise<LiveSource[]> => {
+      const out: LiveSource[] = [];
+      try {
+        const bingRes = await fetch(
+          `https://www.bing.com/search?q=${encodeURIComponent(query)}&mkt=en-IN&cc=IN&setlang=en&format=rss`,
+          {
+            headers: {
+              'User-Agent':
+                'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36',
+              Accept: 'application/rss+xml,application/xml,text/xml;q=0.9,*/*;q=0.8',
+            },
+            signal: AbortSignal.timeout(2800),
+          }
         );
-        const link = (block.match(/<link>([\s\S]*?)<\/link>/i)?.[1] || '').trim();
-        const pubDate = (block.match(/<pubDate>([\s\S]*?)<\/pubDate>/i)?.[1] || '').trim();
-        const rawDesc = block.match(/<description>([\s\S]*?)<\/description>/i)?.[1] || title;
-        const desc = decodeHtmlAndXmlEntities(rawDesc);
-        if (!link.startsWith('http')) continue;
-        sources.push({
-          title,
-          url: link,
-          snippet: sanitizeUntrustedWebText((desc || title).slice(0, 400)),
-          publishedDate: pubDate || undefined,
-          domain: extractDomain(link),
-        });
-      }
-    }
-  } catch {}
+        if (!bingRes.ok) return out;
+        const xml = await bingRes.text();
+        const itemRegex = /<item>([\s\S]*?)<\/item>/gi;
+        let bm: RegExpExecArray | null;
+        while ((bm = itemRegex.exec(xml)) !== null && out.length < 5) {
+          const block = bm[1];
+          const title = decodeHtmlAndXmlEntities(block.match(/<title>([\s\S]*?)<\/title>/i)?.[1] || 'Web Result');
+          const link = decodeHtmlAndXmlEntities(block.match(/<link>([\s\S]*?)<\/link>/i)?.[1] || '');
+          const desc = decodeHtmlAndXmlEntities(block.match(/<description>([\s\S]*?)<\/description>/i)?.[1] || title);
+          if (!link.startsWith('http') || /bing\.com\/ck\/a/i.test(link)) continue;
+          if (!isRelevantSearchResult(query, title, desc, link)) continue;
+          out.push({
+            title,
+            url: link,
+            snippet: sanitizeUntrustedWebText((desc || title).slice(0, 500)),
+            domain: extractDomain(link),
+          });
+        }
+      } catch {}
+      return out;
+    })(),
+    (async (): Promise<LiveSource[]> => {
+      const out: LiveSource[] = [];
+      try {
+        const rssRes = await fetch(
+          `https://news.google.com/rss/search?q=${encodeURIComponent(query)}&hl=en-IN&gl=IN&ceid=IN:en`,
+          { signal: AbortSignal.timeout(2500) }
+        );
+        if (!rssRes.ok) return out;
+        const xml = await rssRes.text();
+        const itemRegex = /<item>([\s\S]*?)<\/item>/gi;
+        let m: RegExpExecArray | null;
+        while ((m = itemRegex.exec(xml)) !== null && out.length < 5) {
+          const block = m[1];
+          const title = decodeHtmlAndXmlEntities(block.match(/<title>([\s\S]*?)<\/title>/i)?.[1] || 'News Source');
+          const link = (block.match(/<link>([\s\S]*?)<\/link>/i)?.[1] || '').trim();
+          const pubDate = (block.match(/<pubDate>([\s\S]*?)<\/pubDate>/i)?.[1] || '').trim();
+          const rawDesc = block.match(/<description>([\s\S]*?)<\/description>/i)?.[1] || title;
+          const desc = decodeHtmlAndXmlEntities(rawDesc);
+          if (!link.startsWith('http')) continue;
+          if (!isRelevantSearchResult(query, title, desc, link)) continue;
+          out.push({
+            title,
+            url: link,
+            snippet: sanitizeUntrustedWebText((desc || title).slice(0, 400)),
+            publishedDate: pubDate || undefined,
+            domain: extractDomain(link),
+          });
+        }
+      } catch {}
+      return out;
+    })(),
+    (async (): Promise<LiveSource[]> => {
+      const out: LiveSource[] = [];
+      try {
+        const wikiRes = await fetch(
+          `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(query)}&format=json&utf8=1&srlimit=4`,
+          { headers: { 'User-Agent': 'LOT-WebSearch/1.0' }, signal: AbortSignal.timeout(2500) }
+        );
+        if (!wikiRes.ok) return out;
+        const wikiJson = await wikiRes.json();
+        for (const item of (wikiJson?.query?.search || []).slice(0, 4)) {
+          const title = String(item.title || 'Wikipedia');
+          const snippet = sanitizeUntrustedWebText(decodeHtmlAndXmlEntities(item.snippet || ''));
+          const pageUrl = `https://en.wikipedia.org/wiki/${encodeURIComponent(title.replace(/\s+/g, '_'))}`;
+          if (!isRelevantSearchResult(query, title, snippet, pageUrl)) continue;
+          out.push({
+            title,
+            url: pageUrl,
+            snippet,
+            domain: 'en.wikipedia.org',
+          });
+        }
+      } catch {}
+      return out;
+    })(),
+  ]);
 
-  if (sources.length > 0) return sources;
-
-  // Wikipedia factual fallback so entity/corridor queries always return grounded context
-  try {
-    const wikiRes = await fetch(
-      `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(query)}&format=json&utf8=1&srlimit=4`,
-      { headers: { 'User-Agent': 'LOT-WebSearch/1.0' }, signal: AbortSignal.timeout(2500) }
-    );
-    if (wikiRes.ok) {
-      const wikiJson = await wikiRes.json();
-      for (const item of (wikiJson?.query?.search || []).slice(0, 4)) {
-        const pageUrl = `https://en.wikipedia.org/wiki/${encodeURIComponent(String(item.title || '').replace(/\s+/g, '_'))}`;
-        sources.push({
-          title: item.title || 'Wikipedia',
-          url: pageUrl,
-          snippet: sanitizeUntrustedWebText(decodeHtmlAndXmlEntities(item.snippet || '')),
-          domain: 'en.wikipedia.org',
-        });
-      }
+  const seenUrls = new Set(sources.map((s) => s.url));
+  for (const item of [...bingList, ...wikiList, ...gnewsList]) {
+    if (!seenUrls.has(item.url)) {
+      seenUrls.add(item.url);
+      sources.push(item);
     }
-  } catch {}
+    if (sources.length >= 6) break;
+  }
 
   return sources;
 }

@@ -383,10 +383,21 @@ export const CognitiveStream: React.FC<CognitiveStreamProps> = ({
                         </div>
                       </div>
 
-                      {/* Clean action status badge without side canvas trigger */}
-                      <span className="text-[11px] text-zinc-400 font-mono shrink-0">
-                        Ready
-                      </span>
+                      {/* Action status / workspace preview trigger */}
+                      {actionPreview.type === "app" && onOpenLotCode ? (
+                        <button
+                          type="button"
+                          onClick={onOpenLotCode}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-white/15 bg-white/[0.06] hover:bg-white/[0.12] text-xs font-medium text-zinc-100 transition-colors shrink-0"
+                        >
+                          <ExternalLink className="w-3 h-3" />
+                          <span>Open Preview</span>
+                        </button>
+                      ) : (
+                        <span className="text-[11px] text-zinc-400 font-mono shrink-0">
+                          Ready
+                        </span>
+                      )}
                     </div>
                   </div>
                 ) : null}

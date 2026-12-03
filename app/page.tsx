@@ -1078,17 +1078,17 @@ export default function Home() {
           displayedContent += slice;
 
           // Parse live agent stream for Super-Agent IDE
-          if (
-            displayedContent.includes("<lotPlan>") ||
-            displayedContent.includes("<lotFile>") ||
-            displayedContent.includes("<lotDiff>")
-          ) {
+          const hasPartialAgentMarkup =
+            /<lot(?:Plan|File|Diff)\b/i.test(displayedContent);
+          if (hasPartialAgentMarkup) {
             const parsed = parseLiveAgentStream(displayedContent, agentFiles);
             if (Object.keys(parsed.updatedFiles).length > 0) {
               setAgentFiles(parsed.updatedFiles);
+              setIsAgentWorkspaceOpen(true);
             }
             if (parsed.diffs.length > 0) {
               setAgentDiffs(parsed.diffs);
+              setIsAgentWorkspaceOpen(true);
             }
             if (parsed.planSteps.length > 0) {
               setAgentPlanSteps(parsed.planSteps);
@@ -1097,10 +1097,7 @@ export default function Home() {
 
           const thinkMatch = displayedContent.match(/<think>([\s\S]*?)(?:<\/think>|$)/i);
           const extractedReasoning = thinkMatch ? thinkMatch[1].trim() : "";
-          const isAgentMarkup =
-            displayedContent.includes("<lotPlan>") ||
-            displayedContent.includes("<lotFile>") ||
-            displayedContent.includes("<lotDiff>");
+          const isAgentMarkup = hasPartialAgentMarkup;
 
           const cleanContent = isAgentMarkup
             ? parseLiveAgentStream(displayedContent, agentFiles).cleanChatText
@@ -1354,10 +1351,7 @@ export default function Home() {
               if (m.id === assistantMessageId) {
                 const thinkMatch = streamedRaw.match(/<think>([\s\S]*?)(?:<\/think>|$)/i);
                 const finalReasoning = thinkMatch ? thinkMatch[1].trim() : m.reasoning || "";
-                const isAgentMarkup =
-                  streamedRaw.includes("<lotPlan>") ||
-                  streamedRaw.includes("<lotFile>") ||
-                  streamedRaw.includes("<lotDiff>");
+                const isAgentMarkup = /<lot(?:Plan|File|Diff)\b/i.test(streamedRaw);
                 const finalContent = isAgentMarkup
                   ? parseLiveAgentStream(streamedRaw, agentFiles).cleanChatText
                   : streamedRaw
@@ -1383,11 +1377,7 @@ export default function Home() {
       });
 
       // Ensure final files are parsed into workspace & automatically open end-to-end IDE preview in the same tab
-      if (
-        streamedRaw.includes("<lotPlan>") ||
-        streamedRaw.includes("<lotFile>") ||
-        streamedRaw.includes("<lotDiff>")
-      ) {
+      if (/<lot(?:Plan|File|Diff)\b/i.test(streamedRaw)) {
         const parsed = parseLiveAgentStream(streamedRaw, agentFiles);
         if (Object.keys(parsed.updatedFiles).length > 0) {
           setAgentFiles(parsed.updatedFiles);
