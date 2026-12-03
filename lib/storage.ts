@@ -9,6 +9,7 @@ const KEYS = {
   USER_PROFILE: "lot_user_profile_v1",
   SELECTED_MODEL: "lot_selected_model_v1",
   CUSTOM_PROMPT: "lot_custom_system_prompt_v1",
+  PORTABLE_MEMORIES: "lot_user_memories_v1",
 };
 
 export const DEFAULT_USER: UserProfile = {
@@ -133,6 +134,47 @@ export function getStoredTasks(): ScheduledTask[] {
 export function setStoredTasks(tasks: ScheduledTask[]): void {
   if (typeof window === "undefined") return;
   localStorage.setItem(KEYS.TASKS, JSON.stringify(tasks));
+}
+
+export function getStoredMemories(): string[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const raw = localStorage.getItem(KEYS.PORTABLE_MEMORIES);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((m): m is string => typeof m === "string" && m.trim().length > 0)
+      .map((m) => m.trim().slice(0, 360))
+      .slice(0, 25);
+  } catch {
+    return [];
+  }
+}
+
+export function setStoredMemories(memories: string[]): void {
+  if (typeof window === "undefined") return;
+  const clean = memories
+    .filter((m) => typeof m === "string" && m.trim().length > 0)
+    .map((m) => m.trim().slice(0, 360))
+    .slice(0, 25);
+  localStorage.setItem(KEYS.PORTABLE_MEMORIES, JSON.stringify(clean));
+}
+
+export function addStoredMemory(fact: string): string[] {
+  const clean = (fact || "").trim().slice(0, 360);
+  if (!clean) return getStoredMemories();
+  const existing = getStoredMemories();
+  const deduped = [clean, ...existing.filter((m) => m.toLowerCase() !== clean.toLowerCase())].slice(0, 25);
+  setStoredMemories(deduped);
+  return deduped;
+}
+
+export function removeStoredMemory(index: number): string[] {
+  const existing = getStoredMemories();
+  const next = existing.filter((_, i) => i !== index);
+  setStoredMemories(next);
+  return next;
 }
 
 // Re-export Platform Storage for backward compatibility

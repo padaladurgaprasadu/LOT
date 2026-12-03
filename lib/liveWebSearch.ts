@@ -24,9 +24,6 @@ export interface LiveSource {
   publishedDate?: string;
   domain: string;
   liveVerified?: boolean;
-  videoId?: string;
-  thumbnailUrl?: string;
-  authorName?: string;
 }
 
 function decodeHtmlAndXmlEntities(raw: string): string {
@@ -79,16 +76,29 @@ export function shouldTriggerLiveSearch(query: string, forceSearch = false): boo
   return NEEDS_SEARCH_REGEX.test(query);
 }
 
+export interface SearchOptions {
+  focus?: 'all' | 'dev' | 'hardware' | 'news';
+}
+
 // TIER 1: Tavily Ultra-Fast / Fast AI Search (Best for instant LLM grounding)
-async function searchTavily(query: string): Promise<LiveSource[]> {
+async function searchTavily(query: string, focus: SearchOptions['focus'] = 'all'): Promise<LiveSource[]> {
   const apiKey = process.env.TAVILY_API_KEY;
   if (!apiKey) return [];
 
   const isLiveTicker = LIVE_TICKER_REGEX.test(query);
-  const isNews = !isLiveTicker && !TECH_DOCS_OR_RELEASE_REGEX.test(query) && BREAKING_NEWS_REGEX.test(query);
+  const isNews =
+    focus === 'news' ||
+    (!isLiveTicker && !TECH_DOCS_OR_RELEASE_REGEX.test(query) && BREAKING_NEWS_REGEX.test(query));
+
+  const focusedQuery =
+    focus === 'dev' && !/\b(github|docs|api|sdk)\b/i.test(query)
+      ? `${query} official docs github`
+      : focus === 'hardware' && !/\b(datasheet|specs|pinout)\b/i.test(query)
+      ? `${query} datasheet specs`
+      : query;
 
   const payload: Record<string, any> = {
-    query: query.slice(0, 400),
+    query: focusedQuery.slice(0, 400),
     search_depth: isLiveTicker ? 'basic' : 'fast',
     topic: isNews ? 'news' : 'general',
     max_results: 5,
@@ -134,15 +144,24 @@ async function searchTavily(query: string): Promise<LiveSource[]> {
 }
 
 // TIER 2: Serper.dev Google Live Search & News (Best for Answer Boxes & Instant News)
-async function searchSerper(query: string): Promise<LiveSource[]> {
+async function searchSerper(query: string, focus: SearchOptions['focus'] = 'all'): Promise<LiveSource[]> {
   const apiKey = process.env.SERPER_API_KEY;
   if (!apiKey) return [];
 
   const isLiveTicker = LIVE_TICKER_REGEX.test(query);
-  const isNews = BREAKING_NEWS_REGEX.test(query) && !isLiveTicker && !TECH_DOCS_OR_RELEASE_REGEX.test(query);
+  const isNews =
+    focus === 'news' ||
+    (BREAKING_NEWS_REGEX.test(query) && !isLiveTicker && !TECH_DOCS_OR_RELEASE_REGEX.test(query));
   const endpoint = isNews
     ? 'https://google.serper.dev/news'
     : 'https://google.serper.dev/search';
+
+  const focusedQuery =
+    focus === 'dev' && !/\b(github|docs|api|sdk)\b/i.test(query)
+      ? `${query} documentation github`
+      : focus === 'hardware' && !/\b(datasheet|specs|pinout)\b/i.test(query)
+      ? `${query} datasheet specs`
+      : query;
 
   const isIndiaQuery = /\b(india|indian|inr|rupee|hyderabad|vijayawada|andhra|delhi|mumbai|bengaluru|chennai|nifty|sensex|upi|gst)\b/i.test(query);
 
@@ -153,7 +172,7 @@ async function searchSerper(query: string): Promise<LiveSource[]> {
       'X-API-KEY': apiKey,
     },
     body: JSON.stringify({
-      q: query.slice(0, 300),
+      q: focusedQuery.slice(0, 300),
       ...(isIndiaQuery ? { gl: 'in' } : {}),
       num: 6,
       ...(isLiveTicker ? { tbs: 'qdr:d' } : isNews ? { tbs: 'qdr:w' } : {}),
@@ -460,8 +479,12 @@ async function fetchDirectLiveTickerSources(query: string): Promise<LiveSource[]
 }
 
 // Main Orchestrator with Automatic Failover, Live URL Verification & Deduplication
-export async function executeInstantWebSearch(query: string): Promise<SearchOutput> {
-  const cacheKey = query.trim().toLowerCase();
+export async function executeInstantWebSearch(
+  query: string,
+  options: SearchOptions = {}
+): Promise<SearchOutput> {
+  const focus = options.focus || 'all';
+  const cacheKey = `${focus}:${query.trim().toLowerCase()}`;
   const cached = searchCache.get(cacheKey);
   if (cached && cached.expires > Date.now()) {
     return { ...cached.data, provider: 'cache' };
@@ -480,8 +503,8 @@ export async function executeInstantWebSearch(query: string): Promise<SearchOutp
   if (hasTavily && hasSerper) {
     const [directRes, tavilyRes, serperRes] = await Promise.allSettled([
       directTickerPromise,
-      searchTavily(query),
-      searchSerper(query),
+      searchTavily(query, focus),
+      searchSerper(query, focus),
     ]);
     if (directRes.status === 'fulfilled' && directRes.value.length > 0) {
       rawSources.push(...directRes.value);
@@ -498,7 +521,7 @@ export async function executeInstantWebSearch(query: string): Promise<SearchOutp
   } else if (hasTavily) {
     const [directRes, tavilyRes] = await Promise.allSettled([
       directTickerPromise,
-      searchTavily(query),
+      searchTavily(query, focus),
     ]);
     if (directRes.status === 'fulfilled' && directRes.value.length > 0) {
       rawSources.push(...directRes.value);
@@ -511,7 +534,7 @@ export async function executeInstantWebSearch(query: string): Promise<SearchOutp
   } else if (hasSerper) {
     const [directRes, serperRes] = await Promise.allSettled([
       directTickerPromise,
-      searchSerper(query),
+      searchSerper(query, focus),
     ]);
     if (directRes.status === 'fulfilled' && directRes.value.length > 0) {
       rawSources.push(...directRes.value);

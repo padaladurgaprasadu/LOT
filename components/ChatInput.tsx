@@ -74,6 +74,23 @@ export const ChatInput: React.FC<ChatInputProps> = ({
   const [isTranscribing, setIsTranscribing] = useState(false);
   const [isScanningFile, setIsScanningFile] = useState(false);
   const [plusMenuOpen, setPlusMenuOpen] = useState(false);
+  const [deepResearch, setDeepResearch] = useState(false);
+  const [forceWebSearch, setForceWebSearch] = useState(false);
+
+  const SLASH_COMMANDS = [
+    { cmd: "/deep", label: "Deep Research", hint: "Multi-round web + citation audit" },
+    { cmd: "/web", label: "Web Grounding", hint: "Force live web search" },
+    { cmd: "/diagram", label: "Mermaid Diagram", hint: "Visual architecture or flowchart" },
+    { cmd: "/code", label: "Code Patch", hint: "Unified diff engineering mode" },
+    { cmd: "/remember", label: "Remember", hint: "Save fact to portable memory" },
+  ];
+
+  const slashPrefix = input.startsWith("/") && !input.includes(" ") && !input.includes("\n")
+    ? input.toLowerCase()
+    : "";
+  const matchingSlashCommands = slashPrefix
+    ? SLASH_COMMANDS.filter((c) => c.cmd.startsWith(slashPrefix))
+    : [];
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const plusMenuRef = useRef<HTMLDivElement>(null);
@@ -272,18 +289,49 @@ export const ChatInput: React.FC<ChatInputProps> = ({
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.key === "Tab" && matchingSlashCommands.length > 0) {
+      e.preventDefault();
+      setInput(`${matchingSlashCommands[0].cmd} `);
+      return;
+    }
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
+      if (matchingSlashCommands.length > 0 && input.trim() === slashPrefix) {
+        setInput(`${matchingSlashCommands[0].cmd} `);
+        return;
+      }
       handleSubmit();
     }
   };
 
   const handleSubmit = () => {
-    if ((input.trim() || attachment) && !isLoading) {
+    const raw = input.trim();
+    if ((raw || attachment) && !isLoading) {
       if (isListeningRef.current) {
         toggleSpeechRecognition();
       }
-      onSendMessage(input.trim(), attachment || undefined, internalFocus);
+
+      let outgoing = raw;
+      let opts: { forceWebSearch?: boolean; deepResearch?: boolean } = {
+        forceWebSearch: forceWebSearch || undefined,
+        deepResearch: deepResearch || undefined,
+      };
+
+      if (/^\/deep\s+/i.test(raw)) {
+        outgoing = raw.replace(/^\/deep\s+/i, "").trim();
+        opts = { ...opts, deepResearch: true };
+      } else if (/^\/web\s+/i.test(raw)) {
+        outgoing = raw.replace(/^\/web\s+/i, "").trim();
+        opts = { ...opts, forceWebSearch: true };
+      } else if (/^\/diagram\s+/i.test(raw)) {
+        const topic = raw.replace(/^\/diagram\s+/i, "").trim();
+        outgoing = `Create a clear, accurate Mermaid diagram (\`\`\`mermaid) and concise explanation for: ${topic}`;
+      } else if (/^\/code\s+/i.test(raw)) {
+        const task = raw.replace(/^\/code\s+/i, "").trim();
+        outgoing = `[Coder Mode]: Generate a clean Unified Diff patch to refactor and implement:\n${task}`;
+      }
+
+      onSendMessage(outgoing, attachment || undefined, internalFocus, opts);
       setInput("");
       setAttachment(null);
       if (textareaRef.current) {
@@ -447,8 +495,63 @@ export const ChatInput: React.FC<ChatInputProps> = ({
         </div>
       )}
 
+      {/* Armed Mode / Focus Chips (Only visible when non-default mode active) */}
+      {(deepResearch || forceWebSearch || internalFocus !== "all") && (
+        <div className="mb-1.5 flex flex-wrap items-center gap-1.5 px-1">
+          {deepResearch && (
+            <button
+              type="button"
+              onClick={() => setDeepResearch(false)}
+              className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.05] hover:bg-white/[0.09] px-2.5 py-0.5 text-[11px] font-medium text-zinc-200 transition-colors"
+            >
+              <span>Deep Research</span>
+              <X className="w-3 h-3 text-zinc-400" />
+            </button>
+          )}
+          {!deepResearch && forceWebSearch && (
+            <button
+              type="button"
+              onClick={() => setForceWebSearch(false)}
+              className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.05] hover:bg-white/[0.09] px-2.5 py-0.5 text-[11px] font-medium text-zinc-200 transition-colors"
+            >
+              <span>Web Grounded</span>
+              <X className="w-3 h-3 text-zinc-400" />
+            </button>
+          )}
+          {internalFocus !== "all" && (
+            <button
+              type="button"
+              onClick={() => handleSelectFocus("all")}
+              className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.05] hover:bg-white/[0.09] px-2.5 py-0.5 text-[11px] font-medium text-zinc-300 transition-colors"
+            >
+              <span>Focus: {internalFocus}</span>
+              <X className="w-3 h-3 text-zinc-400" />
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Clean Flat Input Container (No glowing shadows) */}
       <div className="relative flex flex-col bg-[#111114] border border-zinc-800 focus-within:border-zinc-500 rounded-2xl px-2.5 sm:px-3.5 py-2 sm:py-2.5 transition-colors duration-150">
+        {/* Minimal Slash-Command Palette */}
+        {matchingSlashCommands.length > 0 && (
+          <div className="absolute bottom-full left-0 mb-2 w-72 rounded-xl border border-zinc-800 bg-[#121215] py-1 z-50">
+            {matchingSlashCommands.map((item) => (
+              <button
+                key={item.cmd}
+                type="button"
+                onClick={() => {
+                  setInput(`${item.cmd} `);
+                  textareaRef.current?.focus();
+                }}
+                className="w-full flex items-center justify-between px-3 py-1.5 text-left text-xs hover:bg-zinc-900 transition-colors"
+              >
+                <span className="font-mono font-semibold text-white">{item.cmd}</span>
+                <span className="text-[11px] text-zinc-400 truncate ml-2">{item.hint}</span>
+              </button>
+            ))}
+          </div>
+        )}
         {isEditing && (
           <div className="w-full flex items-center justify-between gap-2 px-2.5 py-1 bg-zinc-900 border border-zinc-700 rounded-lg mb-1.5 text-xs text-zinc-300">
             <span>Editing prompt — sending replaces the previous reply</span>
@@ -530,6 +633,46 @@ export const ChatInput: React.FC<ChatInputProps> = ({
                     />
                   </label>
                 </div>
+
+              {/* Vertical Search Grounding & Research Modes */}
+              <div className="py-1">
+                <div className="px-3.5 py-1 text-[10px] uppercase font-semibold text-zinc-500 tracking-wider">
+                  Research &amp; Web Modes
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDeepResearch((prev) => !prev);
+                    setPlusMenuOpen(false);
+                  }}
+                  className={`w-full flex items-center justify-between px-3.5 py-1.5 text-xs text-left transition-colors ${
+                    deepResearch ? "text-white bg-[#1c1c21] font-medium" : "text-zinc-400 hover:text-white hover:bg-[#18181c]"
+                  }`}
+                >
+                  <div className="flex items-center space-x-2.5">
+                    <Sparkles className="w-3.5 h-3.5 text-zinc-300" />
+                    <span>Deep Research (Multi-Round)</span>
+                  </div>
+                  {deepResearch && <Check className="w-3.5 h-3.5 text-white" />}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setForceWebSearch((prev) => !prev);
+                    setPlusMenuOpen(false);
+                  }}
+                  className={`w-full flex items-center justify-between px-3.5 py-1.5 text-xs text-left transition-colors ${
+                    forceWebSearch ? "text-white bg-[#1c1c21] font-medium" : "text-zinc-400 hover:text-white hover:bg-[#18181c]"
+                  }`}
+                >
+                  <div className="flex items-center space-x-2.5">
+                    <Globe className="w-3.5 h-3.5 text-zinc-400" />
+                    <span>Force Live Web Search</span>
+                  </div>
+                  {forceWebSearch && <Check className="w-3.5 h-3.5 text-white" />}
+                </button>
+              </div>
 
               {/* Vertical Search Grounding Presets */}
               <div className="py-1">

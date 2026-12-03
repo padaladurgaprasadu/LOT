@@ -20,9 +20,11 @@ import {
   ChevronRight,
   ChevronDown,
 } from "lucide-react";
+import katex from "katex";
 import { Message } from "@/lib/types";
 import { ThreeSceneRunner } from "./ThreeSceneRunner";
 import { DiffViewer } from "./DiffViewer";
+import { InlineMermaidBlock } from "./InlineMermaidBlock";
 import { ThinkingBlock } from "./chat/ThinkingBlock";
 import { auditCodeSecurity, SecurityVulnerability } from "@/lib/security/strixSecurityAuditor";
 import { StreamingText } from "@/components/assistant-ui/elements/streaming-text";
@@ -31,7 +33,10 @@ import { cleanModelOutput } from "./cleanModelOutput";
 import { LiveSourceCards } from "./LiveSourceCards";
 import { DeepResearchTrace } from "./DeepResearchTrace";
 import { isAllowedGroundedLink } from "@/lib/intelligence/policyGuard";
-import { linkifyInlineCitations } from "@/lib/intelligence/citationVerifier";
+import {
+  auditCitationsAgainstSources,
+  linkifyInlineCitations,
+} from "@/lib/intelligence/citationVerifier";
 
 interface MessageItemProps {
   message: Message;
@@ -166,6 +171,64 @@ export function transpileSimpleTypeScript(code: string): string {
   return out.trim();
 }
 
+
+/**
+ * Renders $$display$$ and unambiguous inline $math$ tokens via KaTeX without touching currency ($100).
+ */
+function renderMathTextNodes(children: React.ReactNode): React.ReactNode {
+  return React.Children.map(children, (child, childIdx) => {
+    if (typeof child !== "string" || !child.includes("$")) {
+      return child;
+    }
+
+    const tokens = child.split(/(\$\$[\s\S]+?\$\$|\$[^\s$][^$\n]*?[^\s$]\$|\$[a-zA-Z]\$)/g);
+    if (tokens.length === 1) return child;
+
+    return tokens.map((tok, idx) => {
+      if (tok.startsWith("$$") && tok.endsWith("$$") && tok.length > 4) {
+        const expr = tok.slice(2, -2).trim();
+        try {
+          const html = katex.renderToString(expr, { displayMode: true, throwOnError: false });
+          return (
+            <span
+              key={`math_d_${childIdx}_${idx}`}
+              className="block my-2 overflow-x-auto"
+              dangerouslySetInnerHTML={{ __html: html }}
+            />
+          );
+        } catch {
+          return tok;
+        }
+      }
+
+      if (
+        tok.startsWith("$") &&
+        tok.endsWith("$") &&
+        tok.length > 2 &&
+        !/^\$\d+(?:[.,]\d+)?$/.test(tok)
+      ) {
+        const expr = tok.slice(1, -1).trim();
+        // Require at least one LaTeX/math signal so "$a and $b" prose isn't treated as math
+        if (/[\\^_=+*/{}()[\]<>]|^[a-zA-Z]$/.test(expr)) {
+          try {
+            const html = katex.renderToString(expr, { displayMode: false, throwOnError: false });
+            return (
+              <span
+                key={`math_i_${childIdx}_${idx}`}
+                className="inline-block align-middle mx-0.5"
+                dangerouslySetInnerHTML={{ __html: html }}
+              />
+            );
+          } catch {
+            return tok;
+          }
+        }
+      }
+
+      return tok;
+    });
+  });
+}
 
 export const MessageItem: React.FC<MessageItemProps> = ({
   message,
@@ -368,6 +431,10 @@ export const MessageItem: React.FC<MessageItemProps> = ({
     !isUser && verifiedSourceUrls.length > 0
       ? linkifyInlineCitations(normalizedContent, verifiedSourceUrls)
       : normalizedContent;
+  const citationAudit =
+    !isUser && !isStreaming && liveSources && liveSources.length > 0
+      ? auditCitationsAgainstSources(cleanMarkdown, liveSources)
+      : null;
 
   return (
     <div className="w-full py-3 flex flex-col items-start px-3 sm:px-4 max-w-3xl mx-auto animate-in fade-in duration-150">
@@ -470,7 +537,7 @@ export const MessageItem: React.FC<MessageItemProps> = ({
               p({ node, children, ...props }) {
                 return (
                   <p className="my-2.5 leading-relaxed text-zinc-200 text-[15px] sm:text-base" {...props}>
-                    {children}
+                    {renderMathTextNodes(children)}
                   </p>
                 );
               },
@@ -616,7 +683,7 @@ export const MessageItem: React.FC<MessageItemProps> = ({
               li({ node, children, ...props }) {
                 return (
                   <li className="leading-relaxed pl-1" {...props}>
-                    {children}
+                    {renderMathTextNodes(children)}
                   </li>
                 );
               },
@@ -634,6 +701,11 @@ export const MessageItem: React.FC<MessageItemProps> = ({
 
                 const codeText = String(children).replace(/\n$/, "");
                 const language = match ? match[1] : "code";
+
+                // Inline Interactive Mermaid Architecture / Flow Diagrams
+                if (language.toLowerCase() === "mermaid") {
+                  return <InlineMermaidBlock code={codeText} isStreaming={Boolean(isStreaming)} />;
+                }
 
                 // Cursor-Style Interactive Diff Viewer
                 if (language === "diff" || language === "patch") {
@@ -826,6 +898,17 @@ export const MessageItem: React.FC<MessageItemProps> = ({
             >
               <ThumbsDown className="w-3.5 h-3.5" />
             </button>
+            {citationAudit && citationAudit.citedIndices.length > 0 && (
+              <span
+                className="ml-auto inline-flex items-center gap-1 rounded border border-white/10 bg-white/[0.03] px-2 py-0.5 text-[11px] font-mono text-zinc-400"
+                title="Deterministic claim-to-source verification"
+              >
+                <ShieldCheck className="w-3 h-3 text-zinc-300" />
+                <span>
+                  {citationAudit.verifiedCount}/{citationAudit.verifiedCount + citationAudit.unverifiedCount} verified
+                </span>
+              </span>
+            )}
           </div>
 
           {/* Clickable Follow-Up Questions at Conclusion (Clean text links without box containers) */}

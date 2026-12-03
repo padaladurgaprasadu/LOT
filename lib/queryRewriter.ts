@@ -3,10 +3,27 @@ import OpenAI from 'openai';
 import { VERIFIED_NIM_MODELS } from './intelligence/nimCatalog';
 import { normalizeIndicText } from './intelligence/policyGuard';
 
+export type SearchFocusMode = 'all' | 'dev' | 'hardware' | 'news';
+
 export interface RewrittenSearchPlan {
   needsSearch: boolean;
   queries: string[];
   topic: 'general' | 'news' | 'live_ticker';
+}
+
+function applyFocusToQuery(query: string, focus: SearchFocusMode = 'all', monthYear = ''): string {
+  const q = query.trim();
+  if (!q || focus === 'all') return q;
+  if (focus === 'dev' && !/\b(docs|github|api|sdk|spec|npm|typescript|react)\b/i.test(q)) {
+    return `${q} documentation github`.slice(0, 140);
+  }
+  if (focus === 'hardware' && !/\b(datasheet|pinout|schematic|pcb|architecture|silicon)\b/i.test(q)) {
+    return `${q} datasheet specs architecture`.slice(0, 140);
+  }
+  if (focus === 'news' && !/\b(news|latest|today|2026)\b/i.test(q)) {
+    return `${q} ${monthYear || '2026'} latest news`.trim().slice(0, 140);
+  }
+  return q;
 }
 
 // Fast heuristic to skip LLM rewriting on clean Turn-1 queries (0ms overhead)
@@ -35,8 +52,9 @@ export async function rewriteSearchQuery(params: {
   client: OpenAI | null;
   messages: { role: string; content: string }[];
   forceWebSearch?: boolean;
+  searchFocus?: SearchFocusMode;
 }): Promise<RewrittenSearchPlan> {
-  const { client, messages, forceWebSearch = false } = params;
+  const { client, messages, forceWebSearch = false, searchFocus = 'all' } = params;
   const lastMessage = normalizeIndicText(String(messages[messages.length - 1]?.content || ''));
 
   if (!lastMessage) {
@@ -86,7 +104,7 @@ export async function rewriteSearchQuery(params: {
     // Before 9:30 AM IST, bullion & Indian market portals still display the latest closing day rate rather than today's exact calendar date
     const freshnessHint = istHour < 9 ? `${monthYear} latest today` : todayDate;
 
-    let queries = [lastMessage];
+    let queries = [applyFocusToQuery(lastMessage, searchFocus, monthYear)];
     const isIndiaSpecific =
       /\b(india|indian|inr|rupee|nifty|sensex|hyderabad|andhra|telangana|bangalore|bengaluru|chennai|mumbai|delhi|kolkata|gold|silver|petrol|diesel)\b/i.test(
         lastMessage
@@ -106,7 +124,7 @@ export async function rewriteSearchQuery(params: {
       queries,
       topic: isTicker
         ? 'live_ticker'
-        : /\b(news|breaking|announced|launched|won)\b/i.test(lastMessage)
+        : searchFocus === 'news' || /\b(news|breaking|announced|launched|won)\b/i.test(lastMessage)
         ? 'news'
         : 'general',
     };
@@ -116,8 +134,8 @@ export async function rewriteSearchQuery(params: {
   if (!client) {
     return {
       needsSearch: looksLikeLiveQuery,
-      queries: looksLikeLiveQuery ? [lastMessage] : [],
-      topic: 'general',
+      queries: looksLikeLiveQuery ? [applyFocusToQuery(lastMessage, searchFocus)] : [],
+      topic: searchFocus === 'news' ? 'news' : 'general',
     };
   }
 
@@ -134,7 +152,10 @@ export async function rewriteSearchQuery(params: {
     year: 'numeric',
   });
 
-  const userPayload = `[CURRENT DATE]: ${today}
+  const focusNote =
+    searchFocus !== 'all' ? `\n[SEARCH FOCUS]: ${searchFocus}` : '';
+
+  const userPayload = `[CURRENT DATE]: ${today}${focusNote}
 [CONVERSATION HISTORY]:
 ${recentHistory || 'None'}
 

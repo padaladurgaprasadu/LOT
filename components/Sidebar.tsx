@@ -161,11 +161,36 @@ export const Sidebar: React.FC<SidebarProps> = ({
     });
   }, [conversations]);
 
-  // Filter conversations based on search input
-  const filteredConversations = useMemo(() => {
+  // Filter conversations across both titles AND full message history
+  const { filteredConversations, snippetByConvId } = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return sortedConversations;
-    return sortedConversations.filter((c) => (c.title || "").toLowerCase().includes(q));
+    if (!q) {
+      return {
+        filteredConversations: sortedConversations,
+        snippetByConvId: new Map<string, string>(),
+      };
+    }
+
+    const snippets = new Map<string, string>();
+    const matches = sortedConversations.filter((conv) => {
+      if ((conv.title || "").toLowerCase().includes(q)) return true;
+      for (const msg of conv.messages || []) {
+        const text = typeof msg.content === "string" ? msg.content : "";
+        const idx = text.toLowerCase().indexOf(q);
+        if (idx !== -1) {
+          const start = Math.max(0, idx - 24);
+          const snippet = `${start > 0 ? "..." : ""}${text
+            .slice(start, start + 76)
+            .replace(/\s+/g, " ")
+            .trim()}`;
+          snippets.set(conv.id, snippet);
+          return true;
+        }
+      }
+      return false;
+    });
+
+    return { filteredConversations: matches, snippetByConvId: snippets };
   }, [sortedConversations, searchQuery]);
 
   const grouped = useMemo(() => {
@@ -176,6 +201,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     const isActive = conv.id === activeConvId;
     const isEditing = conv.id === editingConvId;
     const timeFormatted = formatChatTime(conv.updatedAt || conv.createdAt);
+    const matchedSnippet = searchQuery.trim() ? snippetByConvId.get(conv.id) : undefined;
 
     return (
       <div
@@ -214,10 +240,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
           ) : (
             <div className="flex flex-col min-w-0 flex-1">
               <span className="truncate leading-snug">{conv.title || "New Chat"}</span>
-              {timeFormatted && (
-                <span className="text-[10px] text-zinc-600 font-mono leading-none mt-0.5">
-                  {timeFormatted}
+              {matchedSnippet ? (
+                <span className="text-[10px] text-zinc-400 truncate leading-none mt-0.5">
+                  {matchedSnippet}
                 </span>
+              ) : (
+                timeFormatted && (
+                  <span className="text-[10px] text-zinc-600 font-mono leading-none mt-0.5">
+                    {timeFormatted}
+                  </span>
+                )
               )}
             </div>
           )}
@@ -348,7 +380,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search chats..."
+              placeholder="Search titles & messages..."
               className="w-full bg-transparent text-zinc-200 text-xs placeholder-zinc-500 focus:outline-none border-none p-0"
             />
             {searchQuery && (

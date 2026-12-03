@@ -36,6 +36,8 @@ import {
   setStoredProjects,
   getStoredTasks,
   setStoredTasks,
+  getStoredMemories,
+  addStoredMemory,
 } from "../lib/storage";
 import {
   Conversation,
@@ -664,6 +666,74 @@ export default function Home() {
     clearInputDraft(activeConvId);
     setInputDraft("");
 
+    // Instant client + cloud save for `/remember <fact>` command
+    const slashRememberMatch = content.trim().match(/^\/remember\s+([\s\S]+)$/i);
+    if (slashRememberMatch && slashRememberMatch[1].trim()) {
+      const fact = slashRememberMatch[1].trim();
+      addStoredMemory(fact);
+      if (user?.id) {
+        getAuthHeaders()
+          .then((headers) =>
+            fetch("/api/memory", {
+              method: "POST",
+              headers: { "Content-Type": "application/json", ...headers },
+              body: JSON.stringify({ content: fact, metadata: { source: "slash_remember" } }),
+            })
+          )
+          .catch(() => {});
+      }
+      const confirmConvId =
+        activeConvId ||
+        `conv_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      const userMsg: Message = {
+        id: nextMessageId(),
+        role: "user",
+        content: content.trim(),
+        timestamp: Date.now(),
+      };
+      const ackMsg: Message = {
+        id: nextMessageId(),
+        role: "assistant",
+        content: `Saved to LOT Portable Memory:\n\n> ${fact}\n\nI will keep this context active across your sessions. You can inspect or edit saved memories anytime in **Settings**.`,
+        timestamp: Date.now(),
+      };
+      setConversations((prev) => {
+        const exists = prev.some((c) => c.id === confirmConvId);
+        const next = exists
+          ? prev.map((c) =>
+              c.id === confirmConvId
+                ? { ...c, updatedAt: Date.now(), messages: [...c.messages, userMsg, ackMsg] }
+                : c
+            )
+          : [
+              {
+                id: confirmConvId,
+                title: `Memory: ${fact.slice(0, 28)}`,
+                messages: [userMsg, ackMsg],
+                createdAt: Date.now(),
+                updatedAt: Date.now(),
+                modelId: selectedModel,
+              },
+              ...prev,
+            ];
+        setStoredConversations(next);
+        return next;
+      });
+      if (!activeConvId) {
+        setActiveConvId(confirmConvId);
+        setStoredCurrentConvId(confirmConvId);
+      }
+      return;
+    }
+
+    // Automatically capture natural "remember that ..." statements into portable memory too
+    const inlineRemember = content.trim().match(
+      /^(?:please\s+)?(?:remember(?:\s+that)?|keep\s+in\s+mind(?:\s+that)?|save\s+to\s+memory[:\s]+)\s*(.+)$/i
+    );
+    if (inlineRemember && inlineRemember[1]?.trim().length >= 4) {
+      addStoredMemory(inlineRemember[1].trim());
+    }
+
     let targetConvId = activeConvId;
     let currentConv = activeConversation;
 
@@ -848,9 +918,13 @@ export default function Home() {
         ? "/api/agent"
         : "/api/chat";
 
+      const portableMemories = getStoredMemories();
+
       const requestBody = isDeepResearch
         ? {
             query: content,
+            searchFocus: activeFocus,
+            portableMemories,
             messages: [...baseMessages, userMessage].map((m) => ({
               role: m.role,
               content: m.content,
@@ -880,6 +954,7 @@ export default function Home() {
             customPrompt,
             attachment,
             learnedSkills: selectRelevantSkills(getStoredLearnedSkills(), content, 3),
+            portableMemories,
             searchFocus: activeFocus,
             forceWebSearch: options?.forceWebSearch,
             stream: true,

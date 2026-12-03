@@ -48,14 +48,6 @@ import { executeInstantWebSearch, LiveSource } from "@/lib/liveWebSearch";
 import { rewriteSearchQuery } from "@/lib/queryRewriter";
 import { extractDeepPages } from "@/lib/deepExtractor";
 import {
-  extractPublicUrlsFromText,
-  extractYouTubeVideoId,
-  fetchDirectWebUrlSource,
-  fetchYouTubeVideoSource,
-  searchYouTubeSources,
-  shouldSearchYouTube,
-} from "@/lib/intelligence/urlAndYoutubeExtractor";
-import {
   NIM_CODING_CANDIDATES,
   NIM_DEEP_CANDIDATES,
   NIM_EVERYDAY_CANDIDATES,
@@ -82,6 +74,8 @@ import {
   saveCloudMemoryWithToken,
   searchCloudMemoriesWithToken,
 } from "@/lib/intelligence/cloudMemoryServer";
+import { extractPublicUrls, readPastedUrls } from "@/lib/intelligence/urlReader";
+import { SearchFocusMode } from "@/lib/queryRewriter";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -95,6 +89,8 @@ export interface ChatApiRequest {
   enableGrounding?: boolean;
   forceWebSearch?: boolean;
   deepResearch?: boolean;
+  searchFocus?: SearchFocusMode;
+  portableMemories?: string[];
   stream?: boolean;
   customPrompt?: string;
   temperature?: number;
@@ -306,16 +302,16 @@ export async function POST(req: Request): Promise<Response> {
       return `The current time in **${placeLabel}** is **${time12}** (${time24}).\n\n- **Date**: ${dateStr}\n- **Time Zone**: ${timeZone}`;
     };
 
-    // Autonomous Conversational Query Rewriter & Parallel Live Web Search Helper
+    // Autonomous Conversational Query Rewriter, Direct Pasted URL Reader & Parallel Live Web Search
+    const searchFocus: SearchFocusMode =
+      body.searchFocus === "dev" || body.searchFocus === "hardware" || body.searchFocus === "news"
+        ? body.searchFocus
+        : "all";
     const forceWebSearch = body.forceWebSearch === true || body.enableGrounding === true;
-    const pastedUrls = extractPublicUrlsFromText(query).slice(0, 4);
-    const hasPastedUrls = pastedUrls.length > 0;
-    const wantsYoutubeDiscovery = shouldSearchYouTube(query);
     const isCodeModeNoSearch =
       !forceWebSearch &&
-      !hasPastedUrls &&
-      !wantsYoutubeDiscovery &&
       !/\b(latest|current|today|now|2025|2026|2027|release|version|breaking|changelog|deprecated)\b/i.test(query) &&
+      !extractPublicUrls(query, 1).length &&
       (/^\[(Coder Mode|Debug & Self-Heal|AUTONOMOUS SELF-HEAL)\]/i.test(query) ||
         intentClassification.intent === "APP_PREVIEW" ||
         intentClassification.intent === "PCB_HARDWARE" ||
@@ -339,90 +335,28 @@ export async function POST(req: Request): Promise<Response> {
       let liveSources: LiveSource[] = [];
       let rewrittenQueries: string[] = [];
 
-      if (
-        query &&
-        !isIndiaTimeQuery &&
-        (!isCodeModeNoSearch || hasPastedUrls || wantsYoutubeDiscovery) &&
-        !isSimpleGreeting
-      ) {
+      if (query && !isIndiaTimeQuery && !isCodeModeNoSearch && !isSimpleGreeting) {
         try {
-          let directSources: LiveSource[] = [];
-          let youtubeSources: LiveSource[] = [];
-
-          const strippedQuery = query.replace(/https?:\/\/[^\s<>"'`]+/gi, " ").replace(/\s+/g, " ").trim();
-          const needsMoreBeyondPasted =
-            !hasPastedUrls ||
-            forceWebSearch ||
-            wantsYoutubeDiscovery ||
-            /\b(compare|versus|vs\.?|alternative|more sources|verify|fact check|latest news)\b/i.test(
-              strippedQuery
-            );
-
-          if (hasPastedUrls) {
-            onStage?.("searching", pastedUrls);
-            rewrittenQueries.push(...pastedUrls);
-          }
-
-          const directPromise: Promise<LiveSource[]> = hasPastedUrls
-            ? Promise.all(
-                pastedUrls.map(async (u) => {
-                  const fetched = extractYouTubeVideoId(u)
-                    ? await fetchYouTubeVideoSource(u)
-                    : await fetchDirectWebUrlSource(u, query);
-                  return fetched
-                    ? { ...fetched, snippet: sanitizeUntrustedWebText(fetched.snippet) }
-                    : null;
-                })
-              ).then((arr) => arr.filter((x): x is LiveSource => Boolean(x)))
-            : Promise.resolve([]);
-
-          const ytQueryBase = strippedQuery || query;
-          const ytPromise: Promise<LiveSource[]> =
-            wantsYoutubeDiscovery && ytQueryBase
-              ? searchYouTubeSources(ytQueryBase, 3).then((list) =>
-                  list.map((src) => ({
-                    ...src,
-                    snippet: sanitizeUntrustedWebText(src.snippet),
-                  }))
-                )
-              : Promise.resolve([]);
-
-          const rewritePromise = needsMoreBeyondPasted
-            ? rewriteSearchQuery({
-                client: openaiClient,
-                messages: rawMessages,
-                forceWebSearch,
-              })
-            : Promise.resolve({ needsSearch: false, queries: [], topic: "general" });
-
-          const [resolvedDirect, resolvedYt, rewritePlan] = await Promise.all([
-            directPromise,
-            ytPromise,
-            rewritePromise,
+          const pastedUrls = extractPublicUrls(query, 3);
+          const [directUrlSources, rewritePlan] = await Promise.all([
+            pastedUrls.length > 0 ? readPastedUrls(pastedUrls, query) : Promise.resolve([]),
+            rewriteSearchQuery({
+              client: openaiClient,
+              messages: rawMessages,
+              forceWebSearch,
+              searchFocus,
+            }),
           ]);
-          directSources = resolvedDirect;
-          youtubeSources = resolvedYt;
 
-          // If pasted URLs couldn't be fetched directly (e.g. strict bot protection), fall back to web search
-          const runWebSearch =
-            (rewritePlan.needsSearch && rewritePlan.queries.length > 0) ||
-            (hasPastedUrls && directSources.length === 0);
-          const effectiveQueries =
-            rewritePlan.queries.length > 0
-              ? rewritePlan.queries
-              : hasPastedUrls && directSources.length === 0
-              ? pastedUrls
-              : [];
+          const rawCollected: LiveSource[] = [...directUrlSources];
 
-          let verifiedWebSources: LiveSource[] = [];
-          if (runWebSearch && effectiveQueries.length > 0) {
-            rewrittenQueries = Array.from(new Set([...rewrittenQueries, ...effectiveQueries]));
+          if (rewritePlan.needsSearch && rewritePlan.queries.length > 0) {
+            rewrittenQueries = rewritePlan.queries;
             onStage?.("searching", rewrittenQueries);
             const searchOutputs = await Promise.all(
-              effectiveQueries.map((q) => executeInstantWebSearch(q))
+              rewritePlan.queries.map((q) => executeInstantWebSearch(q, { focus: searchFocus }))
             );
 
-            const rawCollected: LiveSource[] = [];
             for (const out of searchOutputs) {
               for (const src of out.sources) {
                 rawCollected.push({
@@ -431,50 +365,49 @@ export async function POST(req: Request): Promise<Response> {
                 });
               }
             }
-            verifiedWebSources = await verifyAndDeduplicateSources(query, rawCollected, 5);
+          }
+
+          if (rawCollected.length > 0) {
+            liveSources = await verifyAndDeduplicateSources(
+              query,
+              rawCollected,
+              pastedUrls.length > 0 ? 6 : 5
+            );
+            // Guarantee directly-read pasted URLs remain present if liveSources dropped them on strict keyword match
+            for (const ds of directUrlSources) {
+              if (!liveSources.some((ls) => ls.url === ds.url)) {
+                liveSources.unshift(ds);
+              }
+            }
+            liveSources = liveSources.slice(0, 6);
 
             // Skip redundant scraping only when live ticker sources already carry verified numeric quotes
             const isTickerPageQuery =
               rewritePlan.topic === "live_ticker" ||
               /\b(gold|silver|price|rate|stock|nifty|sensex|btc|usd|petrol|diesel|weather)\b/i.test(query);
-            const hasLiveNumericQuote = verifiedWebSources.some(
+            const hasLiveNumericQuote = liveSources.some(
               (s) => s.liveVerified || /[₹$€£°]\s*\d|\b\d{1,3}(?:,\d{2,3})+\b/.test(s.snippet)
             );
-            const extractTargets = verifiedWebSources
+            const extractTargets = liveSources
+              .filter((s) => !s.liveVerified)
               .map((s) => s.url)
               .filter((u) => !/news\.google\.com\/rss\//i.test(u))
               .slice(0, 3);
 
-            if (
-              verifiedWebSources.length > 0 &&
-              !(isTickerPageQuery && hasLiveNumericQuote) &&
-              extractTargets.length > 0
-            ) {
+            if (liveSources.length > 0 && !(isTickerPageQuery && hasLiveNumericQuote) && extractTargets.length > 0) {
               try {
                 const extracted = await Promise.race([
                   extractDeepPages(extractTargets, query),
                   new Promise<never[]>((resolve) => setTimeout(() => resolve([]), 4500)),
                 ]);
                 const extractedMap = new Map(extracted.map((p) => [p.url, p.content]));
-                verifiedWebSources = verifiedWebSources.map((s) => {
+                liveSources = liveSources.map((s) => {
                   const full = extractedMap.get(s.url);
-                  return full
-                    ? { ...s, snippet: `${s.snippet}\n\n[Extracted Page Details]:\n${full}`.slice(0, 2600) }
-                    : s;
+                  return full ? { ...s, snippet: `${s.snippet}\n\n[Extracted Page Details]:\n${full}`.slice(0, 2600) } : s;
                 });
               } catch {}
             }
           }
-
-          // Merge user-pasted primary URLs -> discovered YouTube sources -> verified web links
-          const mergedMap = new Map<string, LiveSource>();
-          for (const src of [...directSources, ...youtubeSources, ...verifiedWebSources]) {
-            const key = src.videoId ? `yt:${src.videoId}` : src.url.toLowerCase();
-            if (!mergedMap.has(key)) {
-              mergedMap.set(key, src);
-            }
-          }
-          liveSources = Array.from(mergedMap.values()).slice(0, 6);
         } catch (searchErr) {
           console.warn("[LOT CHAT] Live search error, falling back:", searchErr);
         }
@@ -508,6 +441,8 @@ Follow these strict rules in every response:
    - NEVER narrate your internal thought process, prompt rules, or formatting plan (e.g., NEVER write "The user is asking...", "I need to output a HERO tag...", or "Provide follow-ups at the end.").
    - Use clean Markdown: bold key terms, structured bullet points, and numbered steps.
    - For code, always write complete, production-ready code inside language-tagged code blocks (e.g. \`\`\`python, \`\`\`tsx).
+   - When explaining system architectures, workflows, state machines, or processes, you can include clean \`\`\`mermaid diagrams (\`flowchart TD\`, \`sequenceDiagram\`, \`erDiagram\`) — quote node labels containing parentheses or special characters.
+   - For multi-term math equations or derivations, use standard \`$$...$$\` display blocks or \`$...$\` inline LaTeX (escape literal dollar amounts as \\$100).
 
 2. STRICT URL & LINK RULES (NO BROKEN OR HALLUCINATED LINKS):
    - NEVER invent, guess, or construct URLs from memory.
@@ -552,7 +487,7 @@ Follow these strict rules in every response:
       const liveSnippet = liveSources
         .map(
           (s, idx) =>
-            `[${idx + 1}] Title: ${s.title}${s.authorName ? ` | Channel: ${s.authorName}` : ""}${s.publishedDate ? ` (${s.publishedDate})` : ""}\nURL: ${s.url}\nDomain: ${s.domain}\nExtract:\n${s.snippet}`
+            `[${idx + 1}] Title: ${s.title}${s.publishedDate ? ` (${s.publishedDate})` : ""}\nURL: ${s.url}\nDomain: ${s.domain}\nExtract:\n${s.snippet}`
         )
         .join("\n\n---\n\n");
 
@@ -651,8 +586,14 @@ STRICT CITATION & ACCURACY RULES:
               .join("\n")}`
           : "";
 
-      // Cross-device semantic pgvector memory recall + explicit save ("remember that ...")
-      let semanticMemoryBlock = "";
+      // Cross-device semantic pgvector memory recall + portable client memory + explicit save ("remember that ...")
+      const portableMemories: string[] = Array.isArray(body.portableMemories)
+        ? body.portableMemories
+            .filter((m: unknown): m is string => typeof m === "string" && m.trim().length > 0)
+            .map((m: string) => m.trim().slice(0, 360))
+            .slice(0, 12)
+        : [];
+      const recalledMemories: string[] = [];
       const rawAuthHeader = req.headers.get("authorization") || req.headers.get("Authorization") || "";
       const bearerToken = rawAuthHeader.toLowerCase().startsWith("bearer ")
         ? rawAuthHeader.slice(7).trim()
@@ -674,13 +615,25 @@ STRICT CITATION & ACCURACY RULES:
             3,
             0.28
           );
-          if (recalled.length > 0) {
-            semanticMemoryBlock = `\n\n[CROSS-DEVICE USER MEMORY RECALLED]:\n${recalled
-              .map((m, i) => `${i + 1}. ${m.content}`)
-              .join("\n")}`;
+          for (const m of recalled) {
+            if (m.content && !recalledMemories.includes(m.content)) {
+              recalledMemories.push(m.content);
+            }
           }
         }
       }
+      for (const pm of portableMemories) {
+        if (!recalledMemories.includes(pm)) {
+          recalledMemories.push(pm);
+        }
+      }
+      const semanticMemoryBlock =
+        recalledMemories.length > 0
+          ? `\n\n[USER MEMORY & PREFERENCES]:\n${recalledMemories
+              .slice(0, 10)
+              .map((m, i) => `${i + 1}. ${m}`)
+              .join("\n")}`
+          : "";
 
       const fullSystemPrompt =
         baseSystemPrompt +
@@ -775,13 +728,8 @@ STRICT CITATION & ACCURACY RULES:
               );
             };
 
-            if (
-              !isIndiaTimeQuery &&
-              (!isCodeModeNoSearch || hasPastedUrls || wantsYoutubeDiscovery) &&
-              !isSimpleGreeting &&
-              (hasPastedUrls || wantsYoutubeDiscovery || forceWebSearch || intentClassification.requiresWebSearch)
-            ) {
-              emitStatus("searching", hasPastedUrls ? pastedUrls : [query]);
+            if (!isIndiaTimeQuery && !isCodeModeNoSearch && !isSimpleGreeting && (forceWebSearch || intentClassification.requiresWebSearch)) {
+              emitStatus("searching", [query]);
             } else {
               emitStatus("thinking");
             }
@@ -795,9 +743,6 @@ STRICT CITATION & ACCURACY RULES:
               domain: s.domain,
               publishedDate: s.publishedDate,
               snippet: (s.snippet || "").slice(0, 260),
-              ...(s.videoId ? { videoId: s.videoId } : {}),
-              ...(s.thumbnailUrl ? { thumbnailUrl: s.thumbnailUrl } : {}),
-              ...(s.authorName ? { authorName: s.authorName } : {}),
             }));
 
             // 1. Emit metadata immediately once grounding resolves

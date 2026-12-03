@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import { SecurityGuard } from "@/components/SecurityGuard";
+import "katex/dist/katex.min.css";
 import "./globals.css";
 
 export const metadata: Metadata = {

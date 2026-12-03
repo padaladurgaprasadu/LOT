@@ -1,7 +1,12 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
-import { X, Cpu, Check, Save, Zap, Sun, Moon } from "lucide-react";
+import { X, Cpu, Check, Save, Zap, Sun, Moon, Plus, Trash2 } from "lucide-react";
+import {
+  getStoredMemories,
+  addStoredMemory,
+  removeStoredMemory,
+} from "@/lib/storage";
 
 const CLEAN_DEFAULT_PERSONA =
   "You are LOT, a high-performance AI assistant and autonomous coding agent developed by LOT AI. Respond clearly in English, cite verified sources for current facts, and output complete runnable code.";
@@ -26,10 +31,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onToggleTheme,
 }) => {
   const [localPrompt, setLocalPrompt] = useState(customPrompt || CLEAN_DEFAULT_PERSONA);
+  const [memories, setMemories] = useState<string[]>([]);
+  const [newMemory, setNewMemory] = useState("");
   const [savedSuccess, setSavedSuccess] = useState(false);
 
   useEffect(() => {
     if (!isOpen) return;
+    setMemories(getStoredMemories());
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
     };
@@ -154,6 +162,69 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             <p className="text-[11px] text-zinc-500 leading-relaxed">
               Customize the sovereign persona, domain specializations, and instruction boundaries.
             </p>
+          </div>
+
+          {/* Portable Cross-Chat Memory */}
+          <div className="space-y-2.5">
+            <div className="flex items-center justify-between">
+              <label className="text-xs font-semibold text-zinc-200">
+                Portable Memory ({memories.length})
+              </label>
+              <span className="text-[10px] font-mono text-zinc-500">
+                Or use /remember in chat
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              <input
+                type="text"
+                value={newMemory}
+                onChange={(e) => setNewMemory(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    if (newMemory.trim()) {
+                      setMemories(addStoredMemory(newMemory.trim()));
+                      setNewMemory("");
+                    }
+                  }
+                }}
+                placeholder="e.g. I prefer TypeScript, Next.js App Router, and concise answers"
+                className="flex-1 bg-[#141416] text-zinc-200 text-xs px-3 py-2 rounded-xl border border-zinc-800 focus:border-zinc-500 focus:outline-none"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  if (newMemory.trim()) {
+                    setMemories(addStoredMemory(newMemory.trim()));
+                    setNewMemory("");
+                  }
+                }}
+                className="px-3 py-2 rounded-xl bg-zinc-900 border border-zinc-700 hover:border-zinc-500 text-xs text-zinc-200 hover:text-white flex items-center gap-1 transition-colors shrink-0"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Add</span>
+              </button>
+            </div>
+            {memories.length > 0 && (
+              <div className="max-h-32 overflow-y-auto space-y-1.5 pr-1 custom-scrollbar">
+                {memories.map((mem, idx) => (
+                  <div
+                    key={`${idx}-${mem.slice(0, 16)}`}
+                    className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-lg bg-[#141416] border border-zinc-800/80 text-xs text-zinc-300"
+                  >
+                    <span className="truncate">{mem}</span>
+                    <button
+                      type="button"
+                      onClick={() => setMemories(removeStoredMemory(idx))}
+                      className="text-zinc-500 hover:text-white p-0.5 shrink-0"
+                      title="Remove memory"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
 
           {/* Footer Save Button */}

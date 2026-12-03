@@ -18,18 +18,13 @@ import { executeInstantWebSearch, LiveSource } from '@/lib/liveWebSearch';
 import { extractDeepPages } from '@/lib/deepExtractor';
 import { VERIFIED_NIM_MODELS } from '@/lib/intelligence/nimCatalog';
 import {
-  extractPublicUrlsFromText,
-  extractYouTubeVideoId,
-  fetchDirectWebUrlSource,
-  fetchYouTubeVideoSource,
-  searchYouTubeSources,
-  shouldSearchYouTube,
-} from '@/lib/intelligence/urlAndYoutubeExtractor';
-import {
   normalizeIndicText,
   sanitizeUntrustedWebText,
   verifyAndDeduplicateSources,
 } from '@/lib/intelligence/policyGuard';
+import { auditCitationsAgainstSources } from '@/lib/intelligence/citationVerifier';
+import { extractPublicUrls, readPastedUrls } from '@/lib/intelligence/urlReader';
+import { rewriteSearchQuery, SearchFocusMode } from '@/lib/queryRewriter';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -104,6 +99,19 @@ export async function POST(req: Request) {
         ? String(body.messages[body.messages.length - 1]?.content || '').trim()
         : '';
     const query = normalizeIndicText(rawQuery);
+    const searchFocus: SearchFocusMode =
+      body.searchFocus === 'dev' || body.searchFocus === 'hardware' || body.searchFocus === 'news'
+        ? body.searchFocus
+        : 'all';
+    const historyMessages: Array<{ role: string; content: string }> = Array.isArray(body.messages)
+      ? body.messages
+      : [{ role: 'user', content: query }];
+    const portableMemories: string[] = Array.isArray(body.portableMemories)
+      ? body.portableMemories
+          .filter((m: unknown): m is string => typeof m === 'string' && m.trim().length > 0)
+          .map((m: string) => m.trim().slice(0, 320))
+          .slice(0, 8)
+      : [];
 
     if (!query) {
       return new Response(JSON.stringify({ error: 'Missing research query' }), {
@@ -144,17 +152,31 @@ export async function POST(req: Request) {
         };
 
         try {
-          // STAGE 1: Decompose topic into 3 orthogonal search queries
-          emitStep({ stage: 'plan', label: 'Planning research angles...' });
+          // STAGE 1: Resolve multi-turn context & decompose topic into 3 orthogonal search angles
+          emitStep({ stage: 'plan', label: 'Planning multi-angle research strategy...' });
 
-          const round1Queries = (
-            await generateJsonList(
+          const pastedUrls = extractPublicUrls(query, 3);
+          const [directUrlSources, rewritePlan, round1Generated] = await Promise.all([
+            pastedUrls.length > 0 ? readPastedUrls(pastedUrls, query) : Promise.resolve([]),
+            historyMessages.length > 1
+              ? rewriteSearchQuery({
+                  client,
+                  messages: historyMessages,
+                  forceWebSearch: true,
+                  searchFocus,
+                }).catch(() => null)
+              : Promise.resolve(null),
+            generateJsonList(
               client,
-              `Current date: ${today}. Generate exactly 3 distinct, keyword-focused web search queries to deeply research the user's topic (covering specs/architecture, recent updates, and benchmarks/trade-offs). Return ONLY a JSON string array.`,
+              `Current date: ${today}. Focus: ${searchFocus}. Generate exactly 3 distinct, keyword-focused web search queries to deeply research the user's topic (covering architecture/specs, primary evidence or official updates, and benchmarks/trade-offs). Return ONLY a JSON string array.`,
               query,
               [query, `${query} benchmarks technical analysis`, `${query} latest 2026`]
-            )
-          ).slice(0, 3);
+            ),
+          ]);
+
+          const resolvedTopic =
+            rewritePlan && rewritePlan.queries.length > 0 ? rewritePlan.queries[0] : query;
+          const round1Queries = round1Generated.slice(0, 3);
 
           // STAGE 2: Round 1 Broad Parallel Search
           emitStep({
@@ -163,36 +185,13 @@ export async function POST(req: Request) {
             queries: round1Queries,
           });
 
-          const pastedUrls = extractPublicUrlsFromText(query).slice(0, 4);
-          const wantsYt = shouldSearchYouTube(query);
-          const strippedQuery = query.replace(/https?:\/\/[^\s<>"'`]+/gi, ' ').replace(/\s+/g, ' ').trim();
-
-          const r1ResultsPromise = Promise.all(
-            round1Queries.map((q) => executeInstantWebSearch(q))
+          const r1Results = await Promise.all(
+            round1Queries.map((q) => executeInstantWebSearch(q, { focus: searchFocus }))
           );
-          const directPastedPromise: Promise<LiveSource[]> =
-            pastedUrls.length > 0
-              ? Promise.all(
-                  pastedUrls.map((u) =>
-                    extractYouTubeVideoId(u)
-                      ? fetchYouTubeVideoSource(u)
-                      : fetchDirectWebUrlSource(u, query)
-                  )
-                ).then((arr) => arr.filter((x): x is LiveSource => Boolean(x)))
-              : Promise.resolve([]);
-          const ytDiscoveryPromise: Promise<LiveSource[]> = wantsYt
-            ? searchYouTubeSources(strippedQuery || query, 3)
-            : Promise.resolve([]);
-
-          const [r1Results, directPastedSources, ytDiscoverySources] = await Promise.all([
-            r1ResultsPromise,
-            directPastedPromise,
-            ytDiscoveryPromise,
-          ]);
 
           const sourceMap = new Map<string, LiveSource>();
-          for (const s of [...directPastedSources, ...ytDiscoverySources]) {
-            if (!sourceMap.has(s.url)) sourceMap.set(s.url, s);
+          for (const ds of directUrlSources) {
+            if (!sourceMap.has(ds.url)) sourceMap.set(ds.url, ds);
           }
           for (const res of r1Results) {
             for (const s of res.sources) {
@@ -208,16 +207,16 @@ export async function POST(req: Request) {
 
           emitStep({
             stage: 'gap_check',
-            label: `Analyzing ${sourceMap.size} initial sources for missing details...`,
+            label: `Gap analysis across ${sourceMap.size} initial sources...`,
             count: sourceMap.size,
           });
 
           const round2Queries = (
             await generateJsonList(
               client,
-              `Current date: ${today}. Inspect the Round 1 findings and identify 2 specific factual gaps, numbers, primary sources, or edge cases still missing. Output ONLY a JSON array of 2 targeted follow-up search queries.`,
-              `Topic: ${query}\n\nRound 1 Findings:\n${r1Digest}`,
-              [`${query} pricing specifications official`, `${query} limitations comparison`]
+              `Current date: ${today}. Focus: ${searchFocus}. Inspect the Round 1 findings and identify 2 specific factual gaps, numbers, primary sources, or edge cases still missing. Output ONLY a JSON array of 2 targeted follow-up search queries.`,
+              `Topic: ${resolvedTopic}\n\nRound 1 Findings:\n${r1Digest}`,
+              [`${resolvedTopic} pricing specifications official`, `${resolvedTopic} limitations comparison`]
             )
           ).slice(0, 2);
 
@@ -228,7 +227,7 @@ export async function POST(req: Request) {
           });
 
           const r2Results = await Promise.all(
-            round2Queries.map((q) => executeInstantWebSearch(q))
+            round2Queries.map((q) => executeInstantWebSearch(q, { focus: searchFocus }))
           );
 
           for (const res of r2Results) {
@@ -238,16 +237,14 @@ export async function POST(req: Request) {
           }
 
           const allRawSources = Array.from(sourceMap.values());
-          // Deduplicate, pre-rerank, and verify HTTP 200-399 reachability BEFORE scraping web pages,
-          // while preserving user-pasted links and verified YouTube sources first.
-          const verifiedWeb = await verifyAndDeduplicateSources(query, allRawSources, 5);
-          const guaranteedPrimary = [...directPastedSources, ...ytDiscoverySources];
-          const finalMap = new Map<string, LiveSource>();
-          for (const s of [...guaranteedPrimary, ...verifiedWeb]) {
-            const key = s.videoId ? `yt:${s.videoId}` : s.url;
-            if (!finalMap.has(key)) finalMap.set(key, s);
+          // Deduplicate, pre-rerank, and verify HTTP 200-399 reachability BEFORE scraping
+          let allSources = await verifyAndDeduplicateSources(resolvedTopic, allRawSources, 6);
+          for (const ds of directUrlSources) {
+            if (!allSources.some((s) => s.url === ds.url)) {
+              allSources.unshift(ds);
+            }
           }
-          const allSources = Array.from(finalMap.values()).slice(0, 7);
+          allSources = allSources.slice(0, 6);
 
           // Emit verified source cards to UI immediately
           emitChunk(
@@ -257,20 +254,20 @@ export async function POST(req: Request) {
             })}[/LOT_SOURCES]\n`
           );
 
-          // STAGE 4: Full-Page Extraction on non-YouTube reranked URLs (YouTube sources already include oEmbed/captions)
-          const targetUrls = allSources.filter((s) => !s.videoId).map((s) => s.url);
+          // STAGE 4: Full-Page Extraction on Top 6 Pre-Reranked URLs
+          const targetUrls = allSources.filter((s) => !s.liveVerified).map((s) => s.url);
           emitStep({
             stage: 'extract',
-            label: `Reading full content from top ${targetUrls.length} reranked pages...`,
-            count: targetUrls.length,
+            label: `Reading full content from top ${allSources.length} verified pages...`,
+            count: allSources.length,
           });
 
-          const extractedPages = targetUrls.length > 0 ? await extractDeepPages(targetUrls, query) : [];
+          const extractedPages = targetUrls.length > 0 ? await extractDeepPages(targetUrls, resolvedTopic) : [];
 
           emitStep({
             stage: 'synthesize',
-            label: `Synthesizing deep report from ${extractedPages.length || allSources.length} verified sources...`,
-            count: extractedPages.length || allSources.length,
+            label: `Synthesizing report from ${allSources.length} verified sources...`,
+            count: allSources.length,
           });
 
           // Build numbered research dossier combining extracted pages + sanitized snippets
@@ -286,6 +283,11 @@ Content:
 ${fullText.slice(0, 2200)}`;
             })
             .join('\n\n---\n\n');
+
+          const memoryNote =
+            portableMemories.length > 0
+              ? `\n\n[USER CONTEXT MEMORY]:\n${portableMemories.map((m, i) => `${i + 1}. ${m}`).join('\n')}`
+              : '';
 
           // STAGE 5: Stream Full Structured Technical Report (Nemotron-3-Ultra -> Super VL fallback)
           const synthesisModels = [
@@ -307,15 +309,18 @@ ${fullText.slice(0, 2200)}`;
                   {
                     role: 'system',
                     content: `You are the LOT Deep Research Engine. Today's date is ${today}.
-Synthesize a rigorous, readable report strictly grounded in the provided [RESEARCH DOSSIER].
+Synthesize a rigorous, readable report strictly grounded in the provided [RESEARCH DOSSIER].${memoryNote}
 
 FORMATTING GUIDELINES:
 1. Always write the entire report strictly in clean, fluent English (never use non-English prose or transliterated phrases).
-2. If the user asks for a specific format or length (e.g., "in 4 bullets", "short summary", "table only"), strictly honor that exact constraint first.
-3. Otherwise, start with a clear Executive Summary, use Markdown headings (## and ###), and include a comparison table where appropriate.
-4. Keep all bold syntax strictly balanced (**term**) with no stray asterisks.
-5. Cite every major claim inline using exact numbered Markdown links: [[1]](exact_url) or [[2]](exact_url) ONLY when that source's retrieved text directly states the figure or fact.
-6. Never invent metrics, benchmarks, or URLs. ONLY use exact verified URLs present in [RESEARCH DOSSIER]. If a fact, price, or date is missing across retrieved sources, explicitly state it was not found.`,
+2. NEVER output internal chain-of-thought or meta commentary ("The user is asking...").
+3. If the user asks for a specific format or length (e.g., "in 4 bullets", "short summary", "table only"), strictly honor that exact constraint first.
+4. Otherwise, start with a clear Executive Summary, use Markdown headings (## and ###), and include a comparison table or \`\`\`mermaid diagram where helpful.
+5. Keep all bold syntax strictly balanced (**term**) with no stray asterisks.
+6. Cite every major claim inline using exact numbered Markdown links: [[1]](exact_url) or [[2]](exact_url) ONLY when that source's retrieved text directly states the figure or fact.
+7. Never invent metrics, benchmarks, or URLs. ONLY use exact verified URLs present in [RESEARCH DOSSIER]. If a fact, price, or date is missing across retrieved sources, explicitly state it was not found.
+8. End with 3 short follow-up questions strictly formatted on the final line as:
+[FOLLOWUPS: First follow-up question? | Second follow-up question? | Third follow-up question?]`,
                   },
                   {
                     role: 'user',
@@ -333,10 +338,25 @@ FORMATTING GUIDELINES:
             throw lastSynthErr || new Error('All deep synthesis NIM endpoints failed');
           }
 
+          let synthesizedReport = '';
           for await (const chunk of reportStream) {
             const token = chunk.choices?.[0]?.delta?.content || '';
-            if (token) emitChunk(token);
+            if (token) {
+              synthesizedReport += token;
+              emitChunk(token);
+            }
           }
+
+          // STAGE 6: Deterministic Citation & Claim Audit
+          const audit = auditCitationsAgainstSources(synthesizedReport, allSources);
+          emitStep({
+            stage: 'verify',
+            label:
+              audit.citedIndices.length > 0
+                ? `Citation audit: ${audit.verifiedCount}/${audit.verifiedCount + audit.unverifiedCount} cited claims matched retrieved evidence`
+                : `Grounded against ${allSources.length} verified sources`,
+            count: audit.verifiedCount,
+          });
 
           // Complete stream
           controller.enqueue(encoder.encode('data: [DONE]\n\n'));
