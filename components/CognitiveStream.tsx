@@ -10,6 +10,7 @@ import { ThinkingBlock } from "@/components/chat/ThinkingBlock";
 import { WelcomeHero } from "@/components/WelcomeHero";
 import { ChatInput } from "@/components/ChatInput";
 import { LotMeetilyAndVoice } from "@/components/LotMeetilyAndVoice";
+import { TravelHitlActionCard, TravelActionCardData } from "@/components/TravelHitlActionCard";
 import {
   Sparkles,
   ExternalLink,
@@ -70,10 +71,11 @@ export interface CognitiveStreamProps {
  * Extracts action payloads or code intent from message text if present.
  */
 function extractActionPreview(content: string): {
-  type: "food" | "write" | "command" | "pcb" | "app" | "browser";
+  type: "food" | "write" | "command" | "pcb" | "app" | "browser" | "travel";
   title: string;
   summary: string;
   rawPayload?: any;
+  travelCard?: TravelActionCardData;
 } | null {
   if (!content) return null;
 
@@ -86,23 +88,79 @@ function extractActionPreview(content: string): {
     };
   }
 
-  // 1. Food action (Biryani / Swiggy / Zomato / Food Ordering)
-  if (
-    /biryani|swiggy|zomato|order food|restaurant/i.test(content) &&
-    /mcp|dispatch|deliver|order id|cart|status|food_ordering/i.test(content)
-  ) {
-    return {
-      type: "food",
-      title: "Autonomous Food Dispatch (Swiggy MCP)",
-      summary: "Hyderabadi Dum Biryani order ready for autonomous dispatch & tracking",
-    };
-  }
-
-  // 2. JSON action card block
+  // 1. JSON action / travel booking card block
   const jsonActionMatch = content.match(/```(?:json-action|action)\s*([\s\S]*?)```/i);
   if (jsonActionMatch) {
     try {
       const parsed = JSON.parse(jsonActionMatch[1]);
+      const svc = String(parsed.service || "").toLowerCase();
+      if (
+        svc.includes("train") ||
+        svc.includes("bus") ||
+        svc.includes("flight") ||
+        svc.includes("hotel") ||
+        svc.includes("travel") ||
+        svc.includes("ticket") ||
+        svc.includes("food") ||
+        parsed.trainNumber ||
+        parsed.trainName ||
+        parsed.busOperator ||
+        parsed.hotelName ||
+        parsed.flightNumber
+      ) {
+        const normalizedSvc = svc.includes("train")
+          ? "train_booking"
+          : svc.includes("bus")
+          ? "bus_booking"
+          : svc.includes("hotel")
+          ? "hotel_booking"
+          : svc.includes("travel") || Array.isArray(parsed.itinerary)
+          ? "travel_itinerary"
+          : svc.includes("flight")
+          ? "flight_booking"
+          : svc.includes("food")
+          ? "food_ordering"
+          : "ticket_booking";
+
+        return {
+          type: "travel",
+          title: parsed.title || `${normalizedSvc.replace("_", " ").toUpperCase()} — HITL Review`,
+          summary:
+            parsed.summary ||
+            (parsed.origin && parsed.destination
+              ? `${parsed.origin} → ${parsed.destination}`
+              : parsed.hotelName || "Review itinerary & open official portal"),
+          rawPayload: parsed,
+          travelCard: {
+            service: normalizedSvc,
+            title: parsed.title || `${normalizedSvc.replace("_", " ").toUpperCase()} — HITL Gate`,
+            summary:
+              parsed.summary ||
+              (parsed.origin && parsed.destination
+                ? `${parsed.origin} → ${parsed.destination}`
+                : parsed.hotelName || "Review travel & booking parameters before portal handoff"),
+            origin: parsed.origin || parsed.from,
+            destination: parsed.destination || parsed.to,
+            date: parsed.date || parsed.travelDate,
+            checkIn: parsed.checkIn,
+            checkOut: parsed.checkOut,
+            trainNumber: parsed.trainNumber,
+            trainName: parsed.trainName,
+            busOperator: parsed.busOperator || parsed.operator,
+            airline: parsed.airline,
+            flightNumber: parsed.flightNumber,
+            hotelName: parsed.hotelName || parsed.property,
+            nearLandmark: parsed.nearLandmark,
+            travelClass: parsed.travelClass || parsed.class,
+            bookingUrl: parsed.bookingUrl || parsed.url,
+            estimatedCost: parsed.estimatedCost,
+            fareNote: parsed.fareNote,
+            itinerary: parsed.itinerary,
+            rawPayload: parsed,
+          },
+        };
+      }
+
       return {
         type: parsed.tier === "COMMAND_EXECUTION" ? "command" : "write",
         title: parsed.title || "Agent Execution Request",
@@ -112,6 +170,18 @@ function extractActionPreview(content: string): {
     } catch {
       // ignore JSON parse error in snippet
     }
+  }
+
+  // 2. Food action (Biryani / Swiggy / Zomato / Food Ordering)
+  if (
+    /biryani|swiggy|zomato|order food|restaurant/i.test(content) &&
+    /mcp|dispatch|deliver|order id|cart|status|food_ordering/i.test(content)
+  ) {
+    return {
+      type: "food",
+      title: "Autonomous Food Dispatch (Swiggy MCP)",
+      summary: "Hyderabadi Dum Biryani order ready for autonomous dispatch & tracking",
+    };
   }
 
   // 3. Diff write block
@@ -276,8 +346,10 @@ export const CognitiveStream: React.FC<CognitiveStreamProps> = ({
                 />
               </div>
 
-              {/* Embedded Action Card Preview if tool/payload detected */}
-              {actionPreview && (
+              {/* Embedded Travel HITL Card OR Action Card Preview if tool/payload detected */}
+              {actionPreview?.travelCard ? (
+                <TravelHitlActionCard data={actionPreview.travelCard} />
+              ) : actionPreview ? (
                   <div className="w-full max-w-4xl mx-auto my-2">
                     <div className="rounded-xl border border-white/10 bg-white/[0.03] p-3 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
                       <div className="flex items-center gap-3 min-w-0">
@@ -317,7 +389,7 @@ export const CognitiveStream: React.FC<CognitiveStreamProps> = ({
                       </span>
                     </div>
                   </div>
-                )}
+                ) : null}
               </div>
             );
           });

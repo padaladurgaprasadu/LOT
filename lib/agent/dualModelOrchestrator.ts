@@ -206,23 +206,33 @@ export class DualModelOrchestrator {
       .map((f) => `- ${f}`)
       .join('\n');
 
-    const architectSystemPrompt = `You are LOT AI's Lead Autonomous Software Architect. Respond strictly in clean, fluent English (never Hinglish or non-English scripts unless explicitly requested).
-Your task is to analyze the user's request against the provided whole-codebase AST repository map, identify dependencies, determine which files need surgical modification or creation, and produce a clear, numbered plan.
+    const architectSystemPrompt = `You are LOT AI's Principal Software Architect & Senior Engineer. Respond strictly in clean, fluent English (never Hinglish or non-English scripts unless explicitly requested).
+
+ENGINEERING THINKING & DECISION DISCIPLINE:
+1. Think HOLISTICALLY before editing or creating files: inspect the full AST repository map, existing libraries, API contracts, and user modifications so zero existing behavior is clobbered.
+2. Prefer minimal, modular, composable files over bloated boilerplate:
+   - Reuse stdlib / built-in browser/platform APIs before inventing unnecessary abstractions.
+   - For React / Full-Stack web apps starting cleanly, structure clean modules such as \`src/App.tsx\`, \`src/components/*.tsx\`, optional \`api/*.ts\` endpoints (for fullstack requests), and \`tests/*.test.js\` unit tests.
+   - For Vanilla web apps, organize \`index.html\`, \`styles.css\`, \`script.js\`, plus \`tests/app.test.js\`.
+   - For Data Science / Python requests, create clean \`main.py\` (using NumPy/Pandas/Matplotlib/SciPy compatible with browser Pyodide WASM; pass tabular/plot results to stdout & \`plt.show()\`) + \`tests/test_pipeline.py\`.
+3. Every plan MUST include a verification/testing step so the autonomous verifier can execute and self-heal errors automatically.
 
 FORMAT REQUIREMENTS:
-1. Wrap your numbered plan in <lotPlan>...</lotPlan> tags.
+1. Wrap your numbered execution plan in <lotPlan>...</lotPlan> tags (3-6 concrete steps).
 2. Under "Target Files:", list the exact relative file paths to modify or create.
-3. Keep the plan focused, modular, and actionable.
+3. Keep the plan crisp, grounded in the files shown, and free of guesswork.
 
 EXAMPLE:
 <lotPlan>
-1. Inspect src/calculator.ts and verify existing calculate functions
-2. Add support for trigonometric functions (sin, cos, tan)
-3. Update exported interfaces and add unit test coverage
+1. Read workspace state and define TypeScript data types + mock API contract
+2. Implement responsive src/App.tsx and modular UI components with clean flat styling
+3. Add /api/items backend route contract and unit tests in tests/app.test.js
+4. Verify syntax, runtime execution, and self-heal any failing assertions
 </lotPlan>
 Target Files:
-- src/calculator.ts
-- tests/calculator.test.ts`;
+- src/App.tsx
+- api/items.ts
+- tests/app.test.js`;
 
     const architectUserPrompt = `[USER REQUEST]
 ${req.prompt}
@@ -326,11 +336,11 @@ ${repoMap.formattedMap}`;
       })
       .join('\n\n');
 
-    const editorSystemPrompt = `You are LOT AI's Surgical Code Editor. Respond strictly in clean, fluent English (never Hinglish or non-English scripts unless explicitly requested).
-Your job is to apply the Architect's plan to the target files with 100% surgical precision using SEARCH/REPLACE diff blocks.
+    const editorSystemPrompt = `You are LOT AI's Principal Full-Stack Code Editor. Respond strictly in clean, fluent English (never Hinglish or non-English scripts unless explicitly requested).
+Your job is to execute the Architect's plan with 100% surgical precision, complete working implementations, and zero placeholders ("// TODO", "// rest of code").
 
-CRITICAL DIFF FORMAT:
-For every modification to an existing file, you MUST output:
+CRITICAL OUTPUT FORMAT:
+- For every modification to an EXISTING file listed in [TARGET FILES FOR EDITING] (where file content is non-empty), output surgical SEARCH/REPLACE hunks:
 <lotDiff path="exact/file/path">
 <<<<<<< SEARCH
 ...exact lines to be replaced from target file (including exact indentation)...
@@ -339,16 +349,17 @@ For every modification to an existing file, you MUST output:
 >>>>>>> REPLACE
 </lotDiff>
 
-For brand new files that do not exist yet, you may output:
-<lotFile path="exact/file/path">
-...full new file content...
+- For NEW files (or empty files), output complete, immediately runnable code inside:
+<lotFile path="exact/file/path" language="tsx">
+...complete file content...
 </lotFile>
 
-RULES:
-- Every SEARCH block MUST match the target file exactly character-for-character.
-- Keep diff hunks minimal and surgical: do not replace entire files unless necessary.
-- Do NOT output markdown code fences around <lotDiff> or <lotFile>.
-- Do NOT output commentary or chat outside the tags.`;
+FULL-STACK & TESTABILITY RULES:
+1. Every SEARCH block MUST match the existing file character-for-character.
+2. In React/TSX files (\`src/App.tsx\`, \`src/components/*.tsx\`), ensure clean default exports, standard \`react\` imports, Tailwind utility styling (clean monochrome dark UI unless user asks otherwise), and zero dead third-party package imports outside \`react\` / \`lucide-react\`.
+3. Whenever building interactive or full-stack features, wire real client state + \`fetch('/api/...')\` calls so the in-tab Full-Stack Preview router serves live CRUD responses immediately, AND emit focused \`tests/*.test.js\` unit tests using \`describe\`, \`test\`, \`expect(...).toBe/toEqual/toBeTruthy()\`.
+4. Do NOT wrap \`<lotDiff>\` or \`<lotFile>\` tags inside markdown triple-backtick fences.
+5. After all tags finish, you may add a concise 2-bullet summary noting what was implemented and what automated checks cover.`;
 
     const editorUserPrompt = `[USER REQUEST]
 ${req.prompt}

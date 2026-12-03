@@ -32,6 +32,7 @@ import { HeroImageGallery } from "./HeroImageGallery";
 import { cleanModelOutput } from "./cleanModelOutput";
 import { LiveSourceCards } from "./LiveSourceCards";
 import { DeepResearchTrace } from "./DeepResearchTrace";
+import { runPythonInBrowser } from "@/lib/sandbox/pyodideClient";
 import { isAllowedGroundedLink } from "@/lib/intelligence/policyGuard";
 import {
   auditCitationsAgainstSources,
@@ -243,7 +244,9 @@ export const MessageItem: React.FC<MessageItemProps> = ({
   const [copied, setCopied] = useState(false);
   const [liked, setLiked] = useState<boolean | null>(null);
   const [heroFallbackFailed, setHeroFallbackFailed] = useState(false);
-  const [codeOutputs, setCodeOutputs] = useState<Record<string, { output: string; isError: boolean }>>({});
+  const [codeOutputs, setCodeOutputs] = useState<
+    Record<string, { output: string; isError: boolean; plots?: string[] }>
+  >({});
   const [securityAudits, setSecurityAudits] = useState<Record<string, SecurityVulnerability[]>>({});
   const [runningCodeId, setRunningCodeId] = useState<string | null>(null);
   const [searchDetailsOpen, setSearchDetailsOpen] = useState(false);
@@ -261,6 +264,55 @@ export const MessageItem: React.FC<MessageItemProps> = ({
   const handleRunCode = async (codeText: string, language: string, blockId: string) => {
     setRunningCodeId(blockId);
     const normalizedLang = language.toLowerCase();
+
+    if (["python", "py", "python3"].includes(normalizedLang)) {
+      try {
+        const res = await runPythonInBrowser(codeText);
+        if (res.success) {
+          const parts: string[] = [];
+          if (res.stdout) parts.push(res.stdout);
+          if (res.result && res.result !== "None" && !res.stdout.includes(res.result)) {
+            parts.push(`Returned: ${res.result}`);
+          }
+          if (res.stderr) parts.push(`[STDERR]\n${res.stderr}`);
+          if (parts.length === 0) {
+            parts.push(
+              res.plots.length > 0
+                ? `Executed cleanly in Pyodide WASM (${res.durationMs}ms) — generated ${res.plots.length} plot(s).`
+                : `Executed cleanly in Pyodide WASM (${res.durationMs}ms) with 0 errors.`
+            );
+          }
+          setCodeOutputs((prev) => ({
+            ...prev,
+            [blockId]: {
+              output: parts.join("\n\n"),
+              isError: false,
+              plots: res.plots,
+            },
+          }));
+        } else {
+          setCodeOutputs((prev) => ({
+            ...prev,
+            [blockId]: {
+              output: `${res.stdout ? `${res.stdout}\n\n` : ""}Python Error: ${res.error || "Execution failed"}`,
+              isError: true,
+              plots: res.plots,
+            },
+          }));
+        }
+      } catch (err: any) {
+        setCodeOutputs((prev) => ({
+          ...prev,
+          [blockId]: {
+            output: `Python Runner Error: ${err?.message || String(err)}`,
+            isError: true,
+          },
+        }));
+      } finally {
+        setRunningCodeId(null);
+      }
+      return;
+    }
 
     if (["javascript", "js", "typescript", "ts"].includes(normalizedLang)) {
       try {
@@ -733,7 +785,7 @@ export const MessageItem: React.FC<MessageItemProps> = ({
                           className="flex items-center space-x-1 text-zinc-300 hover:text-white px-2 py-1 rounded hover:bg-zinc-800/60 transition-all duration-150 active:scale-95 disabled:opacity-50"
                           title="Run code in LOT sandbox"
                         >
-                          <Play className={`w-3.5 h-3.5 ${isRunning ? "animate-spin text-amber-400" : "text-emerald-400"}`} />
+                          <Play className={`w-3.5 h-3.5 ${isRunning ? "animate-spin text-zinc-400" : "text-zinc-200"}`} />
                           <span className="text-[11px]">{isRunning ? "Running..." : "Run"}</span>
                         </button>
 
@@ -743,7 +795,7 @@ export const MessageItem: React.FC<MessageItemProps> = ({
                           className="flex items-center space-x-1 text-zinc-300 hover:text-white px-2 py-1 rounded hover:bg-zinc-800/60 transition-all duration-150 active:scale-95"
                           title="Run Strix static security audit"
                         >
-                          <ShieldAlert className="w-3.5 h-3.5 text-blue-400" />
+                          <ShieldAlert className="w-3.5 h-3.5 text-zinc-300" />
                           <span className="text-[11px]">Audit</span>
                         </button>
 
@@ -753,7 +805,7 @@ export const MessageItem: React.FC<MessageItemProps> = ({
                           className="flex items-center space-x-1 text-zinc-300 hover:text-white px-2 py-1 rounded hover:bg-zinc-800/60 transition-all duration-150 active:scale-95"
                           title="Copy code to clipboard"
                         >
-                          {copied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5 text-white" />}
+                          {copied ? <Check className="w-3.5 h-3.5 text-zinc-200" /> : <Copy className="w-3.5 h-3.5 text-white" />}
                           <span className="text-[11px]">{copied ? "Copied" : "Copy"}</span>
                         </button>
                       </div>
@@ -788,6 +840,19 @@ export const MessageItem: React.FC<MessageItemProps> = ({
                         <pre className={`mt-2 whitespace-pre-wrap ${outputState.isError ? "text-zinc-300" : "text-zinc-200"}`}>
                           {outputState.output}
                         </pre>
+                        {Array.isArray(outputState.plots) && outputState.plots.length > 0 && (
+                          <div className="mt-3 space-y-2">
+                            {outputState.plots.map((b64, pIdx) => (
+                              <div key={pIdx} className="rounded-lg border border-zinc-800 bg-[#0b0b0e] p-2 overflow-hidden">
+                                <img
+                                  src={`data:image/png;base64,${b64}`}
+                                  alt={`Plot output ${pIdx + 1}`}
+                                  className="max-w-full h-auto rounded"
+                                />
+                              </div>
+                            ))}
+                          </div>
+                        )}
                       </div>
                     )}
 

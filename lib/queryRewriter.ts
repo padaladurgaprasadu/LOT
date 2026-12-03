@@ -31,7 +31,7 @@ const FOLLOWUP_PRONOUN_REGEX =
   /\b(it|its|they|them|their|this|that|these|those|he|she|his|her|above|previous|same|compare|what about|and what|how much|when is it)\b/i;
 
 const EXPLICIT_SEARCH_REGEX =
-  /\b(today|now|live|latest|current|recent|breaking|news|price|rate|weather|score|match|stock|release|version|2025|2026|2027|who is|who are|who won|when is|when was|where is|official|link|github)\b|https?:\/\//i;
+  /\b(today|now|live|latest|current|recent|breaking|news|price|rate|weather|score|match|stock|release|version|2025|2026|2027|who is|who are|who won|when is|when was|where is|official|link|github|train|trains|irctc|bus|buses|redbus|flight|flights|hotel|hotels|stay|stays|itinerary|travel\s+plan)\b|https?:\/\//i;
 
 const REWRITER_SYSTEM_PROMPT = `You are a search query optimizer for an AI search engine.
 Given the current date, recent conversation history, and the user's latest message, output ONLY valid JSON:

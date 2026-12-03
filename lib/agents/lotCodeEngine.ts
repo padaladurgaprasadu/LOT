@@ -88,7 +88,16 @@ export interface PcbSpecification {
 }
 
 export interface AutonomousActionPayload {
-  service: "ticket_booking" | "food_ordering" | "flight_booking" | "calendar" | "code_patch";
+  service:
+    | "ticket_booking"
+    | "food_ordering"
+    | "flight_booking"
+    | "train_booking"
+    | "bus_booking"
+    | "hotel_booking"
+    | "travel_itinerary"
+    | "calendar"
+    | "code_patch";
   actionName: string;
   parameters: Record<string, any>;
   status: "pending_review" | "approved" | "executed" | "cancelled";
@@ -937,6 +946,11 @@ export function extractAutonomousAction(content: string): AutonomousActionPayloa
           parsed.actionName ||
           parsed.restaurant ||
           parsed.flightNumber ||
+          parsed.trainNumber ||
+          parsed.trainName ||
+          parsed.busOperator ||
+          parsed.hotelName ||
+          parsed.itinerary ||
           parsed.eventTitle ||
           parsed.event ||
           parsed.targetFile)
@@ -993,6 +1007,82 @@ export function extractAutonomousAction(content: string): AutonomousActionPayloa
         category: rawAction.category || rawAction.tier || "Standard",
       };
       estimatedCost = rawAction.estimatedCost || (rawAction.totalInr ? `₹${rawAction.totalInr}` : "₹1,200");
+    } else if (
+      svcRaw.includes("train") ||
+      actionRaw.includes("train") ||
+      rawAction.trainNumber ||
+      rawAction.trainName
+    ) {
+      service = "train_booking";
+      actionName = rawAction.actionName || "book_train";
+      parameters = {
+        origin: rawAction.origin || rawAction.from || rawAction.parameters?.origin || "Origin Station",
+        destination: rawAction.destination || rawAction.to || rawAction.parameters?.destination || "Destination Station",
+        date: rawAction.date || rawAction.travelDate || rawAction.parameters?.date || new Date().toISOString().split("T")[0],
+        trainNumber: rawAction.trainNumber || rawAction.parameters?.trainNumber || "Check IRCTC",
+        trainName: rawAction.trainName || rawAction.parameters?.trainName || "Express / Vande Bharat",
+        travelClass: rawAction.travelClass || rawAction.class || rawAction.parameters?.travelClass || "3A / SL",
+        passenger: rawAction.passenger || rawAction.passengers || "Primary Traveler",
+        bookingUrl: rawAction.bookingUrl || rawAction.url || "https://www.irctc.co.in/nget/train-search",
+        fareNote: rawAction.fareNote || "Verify live seat availability & fare on portal",
+      };
+      estimatedCost = rawAction.estimatedCost || "Check live fare";
+    } else if (
+      svcRaw.includes("bus") ||
+      actionRaw.includes("bus") ||
+      rawAction.busOperator
+    ) {
+      service = "bus_booking";
+      actionName = rawAction.actionName || "book_bus";
+      parameters = {
+        origin: rawAction.origin || rawAction.from || rawAction.parameters?.origin || "Boarding City",
+        destination: rawAction.destination || rawAction.to || rawAction.parameters?.destination || "Drop City",
+        date: rawAction.date || rawAction.travelDate || rawAction.parameters?.date || new Date().toISOString().split("T")[0],
+        busOperator: rawAction.busOperator || rawAction.operator || rawAction.parameters?.busOperator || "APSRTC / TSRTC / Private AC",
+        busType: rawAction.busType || rawAction.parameters?.busType || "AC Sleeper / Seater",
+        boardingPoint: rawAction.boardingPoint || rawAction.parameters?.boardingPoint || "Central Bus Stand",
+        bookingUrl: rawAction.bookingUrl || rawAction.url || "https://www.redbus.in/",
+        fareNote: rawAction.fareNote || "Verify live seats & fare before payment",
+      };
+      estimatedCost = rawAction.estimatedCost || "Check live fare";
+    } else if (
+      svcRaw.includes("hotel") ||
+      svcRaw.includes("stay") ||
+      actionRaw.includes("hotel") ||
+      rawAction.hotelName
+    ) {
+      service = "hotel_booking";
+      actionName = rawAction.actionName || "book_hotel";
+      parameters = {
+        hotelName: rawAction.hotelName || rawAction.property || rawAction.parameters?.hotelName || "Selected Nearby Stay",
+        city: rawAction.city || rawAction.location || rawAction.parameters?.city || "Destination",
+        nearLandmark: rawAction.nearLandmark || rawAction.parameters?.nearLandmark || "Station / Center",
+        checkIn: rawAction.checkIn || rawAction.date || rawAction.parameters?.checkIn || new Date().toISOString().split("T")[0],
+        checkOut: rawAction.checkOut || rawAction.parameters?.checkOut || "Next Day",
+        guests: rawAction.guests || rawAction.parameters?.guests || "2 Adults",
+        roomType: rawAction.roomType || rawAction.parameters?.roomType || "Standard AC Room",
+        bookingUrl: rawAction.bookingUrl || rawAction.url || "https://www.booking.com/",
+        fareNote: rawAction.fareNote || "Check live room rate & cancellation terms",
+      };
+      estimatedCost = rawAction.estimatedCost || "Check live rate";
+    } else if (
+      svcRaw.includes("travel") ||
+      svcRaw.includes("itinerary") ||
+      actionRaw.includes("itinerary") ||
+      Array.isArray(rawAction.itinerary)
+    ) {
+      service = "travel_itinerary";
+      actionName = rawAction.actionName || "confirm_travel_plan";
+      parameters = {
+        origin: rawAction.origin || rawAction.parameters?.origin || "Origin",
+        destination: rawAction.destination || rawAction.parameters?.destination || "Destination",
+        dates: rawAction.dates || rawAction.date || rawAction.parameters?.dates || "Flexible",
+        transportMode: rawAction.transportMode || rawAction.parameters?.transportMode || "Train / Bus / Flight",
+        hotelArea: rawAction.hotelArea || rawAction.parameters?.hotelArea || "Near Transit Hub",
+        itinerary: rawAction.itinerary || rawAction.parameters?.itinerary || [],
+        bookingUrl: rawAction.bookingUrl || rawAction.url || "https://www.irctc.co.in/",
+      };
+      estimatedCost = rawAction.estimatedCost || "Verify live fares";
     } else if (svcRaw.includes("flight") || actionRaw.includes("flight") || rawAction.flightNumber || rawAction.origin) {
       service = "flight_booking";
       actionName = rawAction.actionName || "book_flight";

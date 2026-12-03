@@ -14,6 +14,7 @@ import { MeetingAssistantModal } from "../components/MeetingAssistantModal";
 import { SkillsMarketplaceModal } from "../components/SkillsMarketplaceModal";
 import { LotCodeModal } from "../components/LotCodeModal";
 import { LotAgentIDE, VerificationReport } from "../components/LotAgentIDE";
+import { runWorkspaceJsTests } from "@/lib/preview/fullstackBundler";
 import { LotBrowserAgent } from "../components/LotBrowserAgent";
 import { AgentFile, AgentStep } from "@/lib/lotSuperAgent";
 import { FileDiffRecord, parseLiveAgentStream } from "@/lib/agentPatcher";
@@ -648,7 +649,7 @@ export default function Home() {
 
     // Detect prompt intent to sync conversational mode automatically
     const lowerContent = content.toLowerCase();
-    if (/biryani|swiggy|zomato|order food/i.test(lowerContent)) {
+    if (/biryani|swiggy|zomato|order food|irctc|redbus|train|bus|flight|hotel|stay|itinerary|book\s+ticket/i.test(lowerContent)) {
       setActiveMode("agent");
     } else if (/pcb|schematic|circuit|tscircuit|gerber/i.test(lowerContent)) {
       setActiveMode("pcb");
@@ -876,11 +877,12 @@ export default function Home() {
       // Check if this is an autonomous coding agent query or self-healing patch
       const isCodingAgentQuery =
         content.startsWith("[AUTONOMOUS SELF-HEAL]") ||
-        /\b(build|create|code|make|develop|implement)\s+(a|an)?\s*(app|web\s*app|game|tool|timer|calculator|dashboard|site|website|ui|component|page|project)\b/i.test(
+        /\b(build|create|code|make|develop|implement|scaffold)\s+(a|an)?\s*(full\s*stack|fullstack|frontend|backend|app|web\s*app|game|tool|timer|calculator|dashboard|site|website|ui|component|page|project|api|rest\s*api|data\s*science\s*(?:app|pipeline|project)|unit\s*tests?)\b/i.test(
           content
         ) ||
         content.includes("<lotDiff>") ||
         content.includes("<lotFile>") ||
+        content.includes("<lotPlan>") ||
         Object.keys(agentFiles).length > 0;
 
       // Save snapshot for 1-Click Rollback before starting coding agent turn
@@ -1367,7 +1369,7 @@ export default function Home() {
         return next;
       });
 
-      // Ensure final files are parsed into workspace
+      // Ensure final files are parsed into workspace & automatically open end-to-end IDE preview in the same tab
       if (
         streamedRaw.includes("<lotPlan>") ||
         streamedRaw.includes("<lotFile>") ||
@@ -1376,9 +1378,11 @@ export default function Home() {
         const parsed = parseLiveAgentStream(streamedRaw, agentFiles);
         if (Object.keys(parsed.updatedFiles).length > 0) {
           setAgentFiles(parsed.updatedFiles);
+          setIsAgentWorkspaceOpen(true);
         }
         if (parsed.diffs.length > 0) {
           setAgentDiffs(parsed.diffs);
+          setIsAgentWorkspaceOpen(true);
         }
         if (parsed.planSteps.length > 0) {
           setAgentPlanSteps(parsed.planSteps);
@@ -1630,17 +1634,36 @@ export default function Home() {
       }
     }
 
-    const passedChecks = Math.max(0, totalChecks - syntaxErrors.length);
-    const isPassed = syntaxErrors.length === 0;
+    const runtimeErrors: string[] = [];
+    const jsTestRun = runWorkspaceJsTests(agentFiles);
+    for (const tc of jsTestRun.results) {
+      if (!tc.passed) {
+        runtimeErrors.push(`${tc.file} (${tc.name}): ${tc.error || 'Assertion failed'}`);
+      }
+    }
+
+    const combinedTotal = totalChecks + jsTestRun.total;
+    const passedChecks = Math.max(0, combinedTotal - syntaxErrors.length - runtimeErrors.length);
+    const isPassed = syntaxErrors.length === 0 && runtimeErrors.length === 0;
 
     setVerificationReport({
       status: isPassed ? 'passed' : 'failed',
-      totalChecks,
+      totalChecks: combinedTotal,
       passedChecks,
       syntaxErrors,
-      runtimeErrors: [],
+      runtimeErrors,
       timestamp: Date.now(),
     });
+
+    // Self-Improving Loop: persist verified coding/test pattern upon clean pass
+    if (isPassed && combinedTotal > 0) {
+      const fileSummary = fileEntries.map(([p]) => p).slice(0, 6).join(', ');
+      recordVerifiedLearning({
+        taskSummary: `Verified workspace files (${fileSummary}) with ${passedChecks}/${combinedTotal} checks passing`,
+        verifiedSolution: `Workspace architecture (${fileSummary}) compiled with 0 syntax errors and ${jsTestRun.passed} unit tests passed.`,
+        signal: 'TestsPassed',
+      });
+    }
   };
 
   return (

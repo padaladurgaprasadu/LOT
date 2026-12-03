@@ -49,16 +49,18 @@ const INTENT_RULES: IntentPatternRule[] = [
     canvas: "AutonomousActionCard",
     keywords: [
       "food", "biryani", "pizza", "burger", "dinner", "lunch", "swiggy", "zomato", "ubereats",
-      "ticket", "tickets", "book", "booking", "irctc", "flight", "flights", "hotel", "hotels",
+      "ticket", "tickets", "book", "booking", "irctc", "train", "trains", "bus", "buses", "redbus",
+      "flight", "flights", "hotel", "hotels", "stay", "stays", "resort", "itinerary", "travel plan",
       "cab", "uber", "ola", "ride", "order", "delivery", "reservation", "checkout", "refund",
       "dispatch", "autonomous action", "action card", "purchase", "reserve"
     ],
     regexList: [
       /\b(order\s+(food|biryani|pizza|burger|dinner|lunch|breakfast|groceries|meal))\b/i,
-      /\b(book\s+(a\s+)?(ticket|flight|train|hotel|cab|ride|table|seat|room))\b/i,
-      /\b(swiggy|zomato|irctc|ubereats|makemytrip|cleartrip)\b/i,
-      /\bi\s+need\s+(biryani|food|a\s+ticket|a\s+ride|a\s+cab|dinner|lunch)\b/i,
-      /\b(buy\s+(a\s+)?(ticket|flight|seat)|reserve\s+(a\s+)?(table|room|flight|seat))\b/i,
+      /\b(book\s+(a\s+)?(ticket|flight|train|bus|hotel|stay|room|cab|ride|table|seat))\b/i,
+      /\b(swiggy|zomato|irctc|redbus|abhibus|ubereats|makemytrip|cleartrip|ixigo|goibibo)\b/i,
+      /\b(trains?\s+from|bus(?:es)?\s+from|flights?\s+from|hotels?\s+(?:near|in)|stays?\s+near|travel\s+(?:plan|itinerary))\b/i,
+      /\bi\s+need\s+(biryani|food|a\s+ticket|a\s+ride|a\s+cab|a\s+train|a\s+bus|a\s+flight|a\s+hotel|dinner|lunch)\b/i,
+      /\b(buy\s+(a\s+)?(ticket|flight|seat)|reserve\s+(a\s+)?(table|room|flight|seat|train|bus))\b/i,
       /\b(autonomous\s+action|action\s+card|dispatch\s+order)\b/i,
     ],
   },
@@ -200,6 +202,15 @@ export function checkRequiresWebSearch(query: string, intent: QueryIntent): bool
 
   // Queries asking for links, URLs, documentation, repositories, or official sites
   if (/\b(links?|urls?|websites?|official\s+(site|page|doc|docs|documentation|link)|github\s+repo|documentation)\b/i.test(clean)) {
+    return true;
+  }
+
+  // Travel, trains, buses, flights, nearby hotels/stays always need live web grounding
+  if (
+    /\b(train|trains|irctc|pnr|bus|buses|redbus|flight|flights|airline|hotel|hotels|stay|stays|itinerary|travel\s+plan)\b/i.test(
+      clean
+    )
+  ) {
     return true;
   }
 

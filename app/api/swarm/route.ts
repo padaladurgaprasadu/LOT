@@ -6,6 +6,7 @@ import {
   AgentId,
 } from '@/lib/lotSwarmOrchestrator';
 import { generateAiderRepoMap, WorkspaceFile } from '@/lib/repoMap';
+import { VERIFIED_NIM_MODELS } from '@/lib/intelligence/nimCatalog';
 
 export const runtime = 'nodejs';
 
@@ -78,13 +79,15 @@ export async function POST(req: Request) {
           controller.enqueue(encoder.encode(headerBanner));
 
           let currentAgentOutput = '';
-          const candidateModels = [
+          const candidateModels = Array.from(new Set([
             agent.preferredModel,
-            'meta/llama-3.3-70b-instruct',
+            VERIFIED_NIM_MODELS.DEEP_ULTRA,
+            VERIFIED_NIM_MODELS.CODING_FLASH,
+            VERIFIED_NIM_MODELS.TOOLS_MULTIMODAL,
+            VERIFIED_NIM_MODELS.EVERYDAY_FAST,
             'meta-llama/llama-3.3-70b-instruct',
-            'qwen/qwen-2.5-coder-32b-instruct',
             'llama-3.3-70b-versatile',
-          ];
+          ]));
 
           let agentSucceeded = false;
           for (const modelCandidate of candidateModels) {

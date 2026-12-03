@@ -169,7 +169,7 @@ export const DEFAULT_EDITOR_CASCADE: ModelCandidate[] = [
   },
   {
     provider: "nvidia",
-    model: "qwen/qwen-2.5-coder-32b-instruct",
+    model: "minimaxai/minimax-m3.1-flash",
     role: "editor",
     priority: 3,
     baseUrl: "https://integrate.api.nvidia.com/v1/chat/completions",
@@ -177,9 +177,17 @@ export const DEFAULT_EDITOR_CASCADE: ModelCandidate[] = [
   },
   {
     provider: "nvidia",
-    model: "meta/llama-3.3-70b-instruct",
+    model: "nvidia/nemotron-3.5-super-vl-120b-a12b",
     role: "editor",
     priority: 4,
+    baseUrl: "https://integrate.api.nvidia.com/v1/chat/completions",
+    envKey: "NVIDIA_API_KEY",
+  },
+  {
+    provider: "nvidia",
+    model: "nvidia/nemotron-3-ultra-550b-a55b",
+    role: "editor",
+    priority: 5,
     baseUrl: "https://integrate.api.nvidia.com/v1/chat/completions",
     envKey: "NVIDIA_API_KEY",
   },
@@ -187,7 +195,7 @@ export const DEFAULT_EDITOR_CASCADE: ModelCandidate[] = [
     provider: "openrouter",
     model: "meta-llama/llama-3.3-70b-instruct",
     role: "editor",
-    priority: 5,
+    priority: 6,
     baseUrl: "https://openrouter.ai/api/v1/chat/completions",
     envKey: "OPENROUTER_API_KEY",
   },
@@ -195,7 +203,7 @@ export const DEFAULT_EDITOR_CASCADE: ModelCandidate[] = [
     provider: "sovereign",
     model: "lot-editor-sovereign-patcher",
     role: "editor",
-    priority: 6,
+    priority: 7,
   },
 ];
 
