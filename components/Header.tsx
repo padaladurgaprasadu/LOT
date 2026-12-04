@@ -54,7 +54,9 @@ export const Header: React.FC<HeaderProps> = ({
           <img
             src="/lot-logo.png"
             alt="LOT Logo"
-            className="w-8 h-8 sm:w-9 sm:h-9 object-contain contrast-125 brightness-110 transition-all duration-200 shrink-0"
+            className={`w-8 h-8 sm:w-9 sm:h-9 object-contain transition-all duration-200 shrink-0 ${
+              isLight ? "invert" : ""
+            }`}
             loading="eager"
           />
           <span

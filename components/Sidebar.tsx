@@ -330,7 +330,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <img
               src="/lot-logo.png"
               alt="LOT Logo"
-              className="w-7 h-7 sm:w-8 sm:h-8 object-contain contrast-125 brightness-110"
+              className="w-7 h-7 sm:w-8 sm:h-8 object-contain"
               loading="eager"
             />
             <span className="text-sm font-bold tracking-tight text-white font-sans">
