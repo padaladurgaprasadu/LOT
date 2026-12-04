@@ -99,6 +99,8 @@ Evaluate strictly across 4 sections:
 
 RULES:
 - Respond strictly in clean, fluent English.
+- Double-check all Markdown bold markers (**text**) and fenced code blocks (\`\`\`) so every delimiter is cleanly opened and closed.
+- If you include a revised architecture diagram, wrap it in a \`\`\`mermaid block with double-quoted special labels (e.g. A["Gateway (HTTPS)"]) and omit bright/pastel classDef colors.
 - Never narrate internal instructions or say "The user wants...".
 - Cite concrete lines, symbols, or claims directly from the artifact (never invent files or facts).
 - End with 3 follow-up actions on the final line:

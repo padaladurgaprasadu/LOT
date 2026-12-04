@@ -14,6 +14,7 @@ import {
   MessageSquare,
   Sparkles,
   RefreshCw,
+  LogOut,
 } from "lucide-react";
 import { Conversation, UserProfile } from "@/lib/types";
 import { LotOsMode } from "@/lib/lot-os/types";
@@ -35,6 +36,7 @@ interface SidebarProps {
   onOpenSkillsMarketplace?: () => void;
   onOpenLotCode?: () => void;
   onOpenAuth: () => void;
+  onLogout?: () => void;
   onOpenSettings: () => void;
   userProfile: UserProfile;
   isCloudSynced?: boolean;
@@ -127,6 +129,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onRenameConversation,
   onOpenScheduleTasks,
   onOpenAuth,
+  onLogout,
   onOpenSettings,
   userProfile,
   isCloudSynced = false,
@@ -435,17 +438,20 @@ export const Sidebar: React.FC<SidebarProps> = ({
         <div className="p-2 border-t border-zinc-900 bg-black">
           <div className="flex items-center justify-between p-2 rounded-lg hover:bg-zinc-900/60 transition-colors">
             <div
-              onClick={onOpenAuth}
+              onClick={userProfile.isLoggedIn ? onOpenSettings : onOpenAuth}
+              title={userProfile.isLoggedIn ? "Account settings" : "Sign in or create account"}
               className="flex items-center space-x-2.5 min-w-0 flex-1 cursor-pointer"
             >
               <div className="w-7 h-7 rounded-full bg-zinc-800 border border-zinc-700/60 flex items-center justify-center text-[11px] font-bold text-white shrink-0">
-                {userProfile.name ? userProfile.name.charAt(0).toUpperCase() : "U"}
+                {userProfile.isLoggedIn && userProfile.name
+                  ? userProfile.name.charAt(0).toUpperCase()
+                  : "G"}
               </div>
               <div className="flex flex-col min-w-0 flex-1">
                 <span className="text-xs font-medium text-zinc-200 truncate leading-snug">
                   {userProfile.isLoggedIn
                     ? userProfile.name || "User"
-                    : userProfile.name || "Guest User"}
+                    : "Guest User"}
                 </span>
                 <span
                   className={`text-[10px] font-medium truncate leading-none ${
@@ -489,6 +495,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
               >
                 <Settings className="w-4 h-4" />
               </button>
+              {userProfile.isLoggedIn && onLogout && (
+                <button
+                  type="button"
+                  onClick={onLogout}
+                  className="p-1.5 text-zinc-400 hover:text-white rounded-md hover:bg-zinc-800 transition-colors"
+                  title="Sign out"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                </button>
+              )}
             </div>
           </div>
         </div>

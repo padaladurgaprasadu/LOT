@@ -23,7 +23,16 @@ function sanitizeMermaidSyntax(raw: string): string {
   return trimmed
     .split(/\r?\n/)
     .map((line) => {
-      if (/^\s*(?:%%|subgraph\b|end\b|classDef\b|class\b|style\b|linkStyle\b)/i.test(line)) {
+      const classDefMatch = line.match(/^\s*classDef\s+([A-Za-z_][\w-]*)\s+(.+)$/i);
+      if (classDefMatch) {
+        // Normalize pastel/custom fills to dark monochrome with crisp readable text
+        return `  classDef ${classDefMatch[1]} fill:#18181b,stroke:#52525b,color:#f4f4f5`;
+      }
+      const styleMatch = line.match(/^\s*style\s+([A-Za-z_][\w-]*)\s+(.+)$/i);
+      if (styleMatch) {
+        return `  style ${styleMatch[1]} fill:#18181b,stroke:#52525b,color:#f4f4f5`;
+      }
+      if (/^\s*(?:%%|subgraph\b|end\b|class\b|linkStyle\b)/i.test(line)) {
         return line;
       }
       // Quote unquoted square-bracket node labels AND pipe edge labels containing special characters

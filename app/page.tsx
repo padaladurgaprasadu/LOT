@@ -186,10 +186,17 @@ export default function Home() {
             email: supaUser.email,
             isLoggedIn: true,
           });
-        } else if (!error || error.status === 401 || error.status === 403) {
+        } else if (
+          !error ||
+          error.status === 400 ||
+          error.status === 401 ||
+          error.status === 403 ||
+          error.name === "AuthSessionMissingError"
+        ) {
           setUser(null);
           setLocalUser(null);
           setUserProfile(DEFAULT_USER);
+          setStoredUserProfile(DEFAULT_USER);
         }
       });
 
@@ -236,8 +243,9 @@ export default function Home() {
           };
           setUserProfile(profile);
           setStoredUserProfile(profile);
-        } else if (!local) {
-          setUserProfile((prev) => (prev.isLoggedIn ? prev : DEFAULT_USER));
+        } else if (!isSupabaseConfigured && !local) {
+          setUserProfile(DEFAULT_USER);
+          setStoredUserProfile(DEFAULT_USER);
         }
       })
       .catch(() => {
@@ -1751,6 +1759,17 @@ export default function Home() {
         onOpenSkillsMarketplace={() => setSkillsMarketplaceOpen(true)}
         onOpenLotCode={() => setLotCodeOpen(true)}
         onOpenAuth={() => setAuthOpen(true)}
+        onLogout={() => {
+          supabase?.auth.signOut().catch(() => {});
+          fetch("/api/auth/signout", { method: "POST" }).catch(() => {});
+          userIdRef.current = null;
+          setUser(null);
+          setLocalUser(null);
+          setUserProfile(DEFAULT_USER);
+          setStoredUserProfile(DEFAULT_USER);
+          setSyncStatus("idle");
+          setSyncError(null);
+        }}
         onOpenSettings={() => setSettingsOpen(true)}
         userProfile={userProfile}
         isCloudSynced={isValidSupabaseUuid(user?.id)}
@@ -1783,10 +1802,12 @@ export default function Home() {
           }}
           onLogout={() => {
             supabase?.auth.signOut().catch(() => {});
+            fetch("/api/auth/signout", { method: "POST" }).catch(() => {});
             userIdRef.current = null;
             setUser(null);
             setLocalUser(null);
             setUserProfile(DEFAULT_USER);
+            setStoredUserProfile(DEFAULT_USER);
             setSyncStatus("idle");
             setSyncError(null);
           }}
