@@ -12,6 +12,7 @@ import { SettingsModal } from "../components/SettingsModal";
 import { ShareModal } from "../components/ShareModal";
 import { MeetingAssistantModal } from "../components/MeetingAssistantModal";
 import { SkillsMarketplaceModal } from "../components/SkillsMarketplaceModal";
+import { PluginsModal } from "../components/PluginsModal";
 import { LotCodeModal } from "../components/LotCodeModal";
 import { LotAgentIDE, VerificationReport } from "../components/LotAgentIDE";
 import { LotBrowserAgent } from "../components/LotBrowserAgent";
@@ -68,6 +69,7 @@ export default function Home() {
   const [projectsOpen, setProjectsOpen] = useState(false);
   const [meetingAssistantOpen, setMeetingAssistantOpen] = useState(false);
   const [skillsMarketplaceOpen, setSkillsMarketplaceOpen] = useState(false);
+  const [pluginsOpen, setPluginsOpen] = useState(false);
   const [authOpen, setAuthOpen] = useState(false);
   const [authReason, setAuthReason] = useState<string | undefined>();
   const [user, setUser] = useState<LotUser | null>(null);
@@ -83,6 +85,9 @@ export default function Home() {
   // App data state
   const [selectedModel, setSelectedModel] = useState(DEFAULT_MODEL_ID);
   const [searchFocus, setSearchFocus] = useState<IndustryFocus>("all");
+  const [deepResearch, setDeepResearch] = useState(false);
+  const [forceWebSearch, setForceWebSearch] = useState(false);
+  const [meetilyTriggerNonce, setMeetilyTriggerNonce] = useState(0);
   const [customPrompt, setCustomPrompt] = useState("");
   const [theme, setTheme] = useState<"dark" | "light">("dark");
   const [userProfile, setUserProfile] = useState<UserProfile>(DEFAULT_USER);
@@ -1755,6 +1760,12 @@ export default function Home() {
         onRenameConversation={handleRenameConversation}
         onOpenProjects={() => setProjectsOpen(true)}
         onOpenScheduleTasks={() => setScheduleTasksOpen(true)}
+        onOpenPlugins={() => setPluginsOpen(true)}
+        activePluginsCount={
+          (deepResearch ? 1 : 0) +
+          (forceWebSearch ? 1 : 0) +
+          (searchFocus !== "all" ? 1 : 0)
+        }
         onOpenMeetingAssistant={() => setMeetingAssistantOpen(true)}
         onOpenSkillsMarketplace={() => setSkillsMarketplaceOpen(true)}
         onOpenLotCode={() => setLotCodeOpen(true)}
@@ -1846,6 +1857,11 @@ export default function Home() {
                 }}
                 searchFocus={searchFocus}
                 onSearchFocusChange={setSearchFocus}
+                deepResearch={deepResearch}
+                onDeepResearchChange={setDeepResearch}
+                forceWebSearch={forceWebSearch}
+                onForceWebSearchChange={setForceWebSearch}
+                meetilyTriggerNonce={meetilyTriggerNonce}
                 onOpenScheduleTasks={() => setScheduleTasksOpen(true)}
                 onOpenLotCode={() => setIsAgentWorkspaceOpen(true)}
                 onOpenBrowserAgent={() => setIsBrowserAgentOpen(true)}
@@ -1913,6 +1929,29 @@ export default function Home() {
         </div>
       )}
       <LotCodeModal isOpen={lotCodeOpen} onClose={() => setLotCodeOpen(false)} />
+      <PluginsModal
+        isOpen={pluginsOpen}
+        onClose={() => setPluginsOpen(false)}
+        deepResearch={deepResearch}
+        onToggleDeepResearch={() => setDeepResearch((prev) => !prev)}
+        forceWebSearch={forceWebSearch}
+        onToggleForceWebSearch={() => setForceWebSearch((prev) => !prev)}
+        searchFocus={searchFocus}
+        onSelectSearchFocus={setSearchFocus}
+        onInsertPromptTemplate={(template) => {
+          setInputDraft((prev) => (prev ? `${template}${prev}` : template));
+          setEditNonce((n) => n + 1);
+        }}
+        onOpenLotCode={() => setIsAgentWorkspaceOpen(true)}
+        onOpenBrowserAgent={() => setIsBrowserAgentOpen(true)}
+        onOpenScheduleTasks={() => setScheduleTasksOpen(true)}
+        onStartMeetily={() => setMeetilyTriggerNonce((n) => n + 1)}
+        onVoiceTranscriptReady={(text) => {
+          setInputDraft((prev) => (prev ? `${prev}\n\n${text}` : text));
+          setEditNonce((n) => n + 1);
+        }}
+        onOpenSkillsCatalog={() => setSkillsMarketplaceOpen(true)}
+      />
       <SkillsMarketplaceModal
         isOpen={skillsMarketplaceOpen}
         onClose={() => setSkillsMarketplaceOpen(false)}

@@ -64,6 +64,11 @@ export interface CognitiveStreamProps {
   onOpenActionInCanvas?: (actionPayload: any) => void;
   searchFocus?: IndustryFocus;
   onSearchFocusChange?: (focus: IndustryFocus) => void;
+  deepResearch?: boolean;
+  onDeepResearchChange?: (enabled: boolean) => void;
+  forceWebSearch?: boolean;
+  onForceWebSearchChange?: (enabled: boolean) => void;
+  meetilyTriggerNonce?: number;
   onOpenScheduleTasks?: () => void;
   onOpenLotCode?: () => void;
   onOpenBrowserAgent?: () => void;
@@ -173,6 +178,11 @@ export const CognitiveStream: React.FC<CognitiveStreamProps> = ({
   onOpenActionInCanvas,
   searchFocus = "all",
   onSearchFocusChange,
+  deepResearch = false,
+  onDeepResearchChange,
+  forceWebSearch = false,
+  onForceWebSearchChange,
+  meetilyTriggerNonce = 0,
   onOpenScheduleTasks,
   onOpenLotCode,
   onOpenBrowserAgent,
@@ -188,6 +198,12 @@ export const CognitiveStream: React.FC<CognitiveStreamProps> = ({
   const shouldStickToBottomRef = useRef<boolean>(true);
   const prevMsgCountRef = useRef<number>(0);
   const [triggerMeeting, setTriggerMeeting] = useState<number>(0);
+
+  useEffect(() => {
+    if (meetilyTriggerNonce > 0) {
+      setTriggerMeeting((prev) => prev + 1);
+    }
+  }, [meetilyTriggerNonce]);
 
   const handleContainerScroll = () => {
     const el = scrollContainerRef.current;
@@ -373,6 +389,10 @@ export const CognitiveStream: React.FC<CognitiveStreamProps> = ({
           onCancelEdit={onCancelEdit}
           searchFocus={searchFocus}
           onSearchFocusChange={onSearchFocusChange}
+          deepResearch={deepResearch}
+          onDeepResearchChange={onDeepResearchChange}
+          forceWebSearch={forceWebSearch}
+          onForceWebSearchChange={onForceWebSearchChange}
           activeMode={mode}
           onSelectMode={(m) => onSelectMode(m as LotOsMode)}
           onStartMeetily={() => setTriggerMeeting((prev) => prev + 1)}

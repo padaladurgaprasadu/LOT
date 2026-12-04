@@ -54,6 +54,10 @@ export interface ChatInputProps {
   onCancelEdit?: () => void;
   searchFocus?: IndustryFocus;
   onSearchFocusChange?: (focus: IndustryFocus) => void;
+  deepResearch?: boolean;
+  onDeepResearchChange?: (enabled: boolean) => void;
+  forceWebSearch?: boolean;
+  onForceWebSearchChange?: (enabled: boolean) => void;
   activeMode?: string;
   onSelectMode?: (mode: string) => void;
   onStartMeetily?: () => void;
@@ -74,6 +78,10 @@ export const ChatInput: React.FC<ChatInputProps> = ({
   onCancelEdit,
   searchFocus = "all",
   onSearchFocusChange,
+  deepResearch: controlledDeepResearch,
+  onDeepResearchChange,
+  forceWebSearch: controlledForceWebSearch,
+  onForceWebSearchChange,
   activeMode = "chat",
   onSelectMode,
   onStartMeetily,
@@ -85,8 +93,25 @@ export const ChatInput: React.FC<ChatInputProps> = ({
   const [isTranscribing, setIsTranscribing] = useState(false);
   const [isScanningFile, setIsScanningFile] = useState(false);
   const [plusMenuOpen, setPlusMenuOpen] = useState(false);
-  const [deepResearch, setDeepResearch] = useState(false);
-  const [forceWebSearch, setForceWebSearch] = useState(false);
+  const [deepResearchState, setDeepResearchState] = useState(Boolean(controlledDeepResearch));
+  const [forceWebSearchState, setForceWebSearchState] = useState(Boolean(controlledForceWebSearch));
+  const deepResearch =
+    controlledDeepResearch !== undefined ? controlledDeepResearch : deepResearchState;
+  const forceWebSearch =
+    controlledForceWebSearch !== undefined ? controlledForceWebSearch : forceWebSearchState;
+
+  const updateDeepResearch = (val: boolean) => {
+    setDeepResearchState(val);
+    onDeepResearchChange?.(val);
+  };
+  const updateForceWebSearch = (val: boolean) => {
+    setForceWebSearchState(val);
+    onForceWebSearchChange?.(val);
+  };
+
+  useEffect(() => {
+    setInternalFocus(searchFocus);
+  }, [searchFocus]);
 
   const SLASH_COMMANDS = [
     { cmd: "/review", label: "Goldfish Review", hint: "Stateless fresh-eyes critique" },
@@ -542,7 +567,7 @@ export const ChatInput: React.FC<ChatInputProps> = ({
           {deepResearch && (
             <button
               type="button"
-              onClick={() => setDeepResearch(false)}
+              onClick={() => updateDeepResearch(false)}
               className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.05] hover:bg-white/[0.09] px-2.5 py-0.5 text-[11px] font-medium text-zinc-200 transition-colors"
             >
               <span>Deep Research</span>
@@ -552,7 +577,7 @@ export const ChatInput: React.FC<ChatInputProps> = ({
           {!deepResearch && forceWebSearch && (
             <button
               type="button"
-              onClick={() => setForceWebSearch(false)}
+              onClick={() => updateForceWebSearch(false)}
               className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.05] hover:bg-white/[0.09] px-2.5 py-0.5 text-[11px] font-medium text-zinc-200 transition-colors"
             >
               <span>Web Grounded</span>
@@ -638,246 +663,43 @@ export const ChatInput: React.FC<ChatInputProps> = ({
 
         {/* Main Input Row */}
         <div className="relative flex items-end w-full">
-          {/* Plus Action Button */}
+          {/* Plus Action Button (Photo & File Uploads only; tools live in Sidebar -> Plugins) */}
           <div className="relative mb-0.5 shrink-0" ref={plusMenuRef}>
             <button
               type="button"
               onClick={() => setPlusMenuOpen(!plusMenuOpen)}
               className="p-1.5 text-zinc-400 hover:text-white rounded-lg hover:bg-zinc-800/60 transition-colors active:scale-95"
-              title="Options & Tools"
+              title="Add photo or file"
             >
               <Plus className="w-4 h-4" />
             </button>
 
-            {/* Plus Menu Popover */}
+            {/* Plus Menu Popover (Clean Photo / File Only) */}
             {plusMenuOpen && (
-              <div className="absolute bottom-12 left-0 w-56 bg-[#141418] border border-zinc-800 rounded-xl py-1.5 z-50 divide-y divide-zinc-800/80">
-                <div className="py-1">
-                  <label className="flex items-center space-x-2.5 px-3.5 py-2 text-xs text-zinc-300 hover:text-white hover:bg-[#1c1c21] cursor-pointer transition-colors">
-                    <Paperclip className="w-3.5 h-3.5 text-zinc-300" />
-                    <span>Upload File / Image</span>
-                    <input
-                      type="file"
-                      onChange={handleFileUpload}
-                      className="hidden"
-                      accept=".png,.jpg,.jpeg,.webp,.pdf,.docx,.pptx,.txt,.js,.ts,.tsx,.jsx,.py,.html,.css,.json,.md,.csv,.rs,.go,.mp3,.wav,.m4a,.ogg,.webm"
-                    />
-                  </label>
-                  <label className="flex items-center space-x-2.5 px-3.5 py-2 text-xs text-zinc-300 hover:text-white hover:bg-[#1c1c21] cursor-pointer transition-colors">
-                    <Music className="w-3.5 h-3.5 text-zinc-300" />
-                    <span>LOT Voice Transcribe</span>
-                    <input
-                      type="file"
-                      onChange={handleFileUpload}
-                      className="hidden"
-                      accept=".mp3,.wav,.m4a,.ogg,.webm"
-                    />
-                  </label>
-                </div>
-
-              {/* Vertical Search Grounding & Research Modes */}
-              <div className="py-1">
-                <div className="px-3.5 py-1 text-[10px] uppercase font-semibold text-zinc-500 tracking-wider">
-                  Research &amp; Web Modes
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setDeepResearch((prev) => !prev);
-                    setPlusMenuOpen(false);
-                  }}
-                  className={`w-full flex items-center justify-between px-3.5 py-1.5 text-xs text-left transition-colors ${
-                    deepResearch ? "text-white bg-[#1c1c21] font-medium" : "text-zinc-400 hover:text-white hover:bg-[#18181c]"
-                  }`}
-                >
-                  <div className="flex items-center space-x-2.5">
-                    <Sparkles className="w-3.5 h-3.5 text-zinc-300" />
-                    <span>Deep Research (Multi-Round)</span>
-                  </div>
-                  {deepResearch && <Check className="w-3.5 h-3.5 text-white" />}
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setForceWebSearch((prev) => !prev);
-                    setPlusMenuOpen(false);
-                  }}
-                  className={`w-full flex items-center justify-between px-3.5 py-1.5 text-xs text-left transition-colors ${
-                    forceWebSearch ? "text-white bg-[#1c1c21] font-medium" : "text-zinc-400 hover:text-white hover:bg-[#18181c]"
-                  }`}
-                >
-                  <div className="flex items-center space-x-2.5">
-                    <Globe className="w-3.5 h-3.5 text-zinc-400" />
-                    <span>Force Live Web Search</span>
-                  </div>
-                  {forceWebSearch && <Check className="w-3.5 h-3.5 text-white" />}
-                </button>
+              <div className="absolute bottom-12 left-0 w-52 bg-[#141418] border border-zinc-800 rounded-xl py-1.5 z-50">
+                <label className="flex items-center space-x-2.5 px-3.5 py-2 text-xs text-zinc-300 hover:text-white hover:bg-[#1c1c21] cursor-pointer transition-colors">
+                  <ImageIcon className="w-3.5 h-3.5 text-zinc-300" />
+                  <span>Upload Photo / Image</span>
+                  <input
+                    type="file"
+                    onChange={handleFileUpload}
+                    className="hidden"
+                    accept="image/*,.png,.jpg,.jpeg,.webp"
+                  />
+                </label>
+                <label className="flex items-center space-x-2.5 px-3.5 py-2 text-xs text-zinc-300 hover:text-white hover:bg-[#1c1c21] cursor-pointer transition-colors">
+                  <Paperclip className="w-3.5 h-3.5 text-zinc-300" />
+                  <span>Upload File</span>
+                  <input
+                    type="file"
+                    onChange={handleFileUpload}
+                    className="hidden"
+                    accept=".pdf,.docx,.pptx,.txt,.js,.ts,.tsx,.jsx,.py,.html,.css,.json,.md,.csv,.rs,.go,.mp3,.wav,.m4a,.ogg,.webm"
+                  />
+                </label>
               </div>
-
-              {/* Vertical Search Grounding Presets */}
-              <div className="py-1">
-                <div className="px-3.5 py-1 text-[10px] uppercase font-semibold text-zinc-500 tracking-wider">
-                  Search Grounding Focus
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    handleSelectFocus("all");
-                    setPlusMenuOpen(false);
-                  }}
-                  className={`w-full flex items-center justify-between px-3.5 py-1.5 text-xs text-left transition-colors ${
-                    internalFocus === "all" ? "text-white bg-[#1c1c21] font-medium" : "text-zinc-400 hover:text-white hover:bg-[#18181c]"
-                  }`}
-                >
-                  <div className="flex items-center space-x-2.5">
-                    <Globe className="w-3.5 h-3.5 text-zinc-400" />
-                    <span>All Web Grounding</span>
-                  </div>
-                  {internalFocus === "all" && <Check className="w-3.5 h-3.5 text-white" />}
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    handleSelectFocus("dev");
-                    setPlusMenuOpen(false);
-                  }}
-                  className={`w-full flex items-center justify-between px-3.5 py-1.5 text-xs text-left transition-colors ${
-                    internalFocus === "dev" ? "text-white bg-[#1c1c21] font-medium" : "text-zinc-400 hover:text-white hover:bg-[#18181c]"
-                  }`}
-                >
-                  <div className="flex items-center space-x-2.5">
-                    <Code2 className="w-3.5 h-3.5 text-zinc-400" />
-                    <span>Dev & Code Specs</span>
-                  </div>
-                  {internalFocus === "dev" && <Check className="w-3.5 h-3.5 text-white" />}
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    handleSelectFocus("hardware");
-                    setPlusMenuOpen(false);
-                  }}
-                  className={`w-full flex items-center justify-between px-3.5 py-1.5 text-xs text-left transition-colors ${
-                    internalFocus === "hardware" ? "text-white bg-[#1c1c21] font-medium" : "text-zinc-400 hover:text-white hover:bg-[#18181c]"
-                  }`}
-                >
-                  <div className="flex items-center space-x-2.5">
-                    <Cpu className="w-3.5 h-3.5 text-zinc-400" />
-                    <span>Hardware & Silicon</span>
-                  </div>
-                  {internalFocus === "hardware" && <Check className="w-3.5 h-3.5 text-white" />}
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    handleSelectFocus("news");
-                    setPlusMenuOpen(false);
-                  }}
-                  className={`w-full flex items-center justify-between px-3.5 py-1.5 text-xs text-left transition-colors ${
-                    internalFocus === "news" ? "text-white bg-[#1c1c21] font-medium" : "text-zinc-400 hover:text-white hover:bg-[#18181c]"
-                  }`}
-                >
-                  <div className="flex items-center space-x-2.5">
-                    <Newspaper className="w-3.5 h-3.5 text-zinc-400" />
-                    <span>Live News 2026</span>
-                  </div>
-                  {internalFocus === "news" && <Check className="w-3.5 h-3.5 text-white" />}
-                </button>
-              </div>
-
-              {/* Agentic Tools */}
-              <div className="py-1">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setInput((prev) => `[Coder Mode]: Generate a clean Unified Diff patch to refactor and implement: \n${prev}`);
-                    setPlusMenuOpen(false);
-                    textareaRef.current?.focus();
-                  }}
-                  className="w-full flex items-center space-x-2.5 px-3.5 py-2 text-xs text-zinc-300 hover:text-white hover:bg-[#1c1c21] text-left transition-colors"
-                >
-                  <FileCode className="w-3.5 h-3.5 text-zinc-300" />
-                  <span>Code Refactor & Diff</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setInput((prev) => `[Debug & Self-Heal]: Diagnose the error, pinpoint the root cause, and output the fix:\n${prev}`);
-                    setPlusMenuOpen(false);
-                    textareaRef.current?.focus();
-                  }}
-                  className="w-full flex items-center space-x-2.5 px-3.5 py-2 text-xs text-zinc-300 hover:text-white hover:bg-[#1c1c21] text-left transition-colors"
-                >
-                  <Sparkles className="w-3.5 h-3.5 text-zinc-300" />
-                  <span>Debug & Self-Heal</span>
-                </button>
-
-                {onOpenLotCode && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onOpenLotCode();
-                      setPlusMenuOpen(false);
-                    }}
-                    className="w-full flex items-center space-x-2.5 px-3.5 py-2 text-xs text-zinc-300 hover:text-white hover:bg-[#1c1c21] text-left transition-colors"
-                  >
-                    <Sparkles className="w-3.5 h-3.5 text-zinc-300" />
-                    <span>LOT CODE Agent</span>
-                  </button>
-                )}
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (onOpenBrowserAgent) {
-                      onOpenBrowserAgent();
-                    } else {
-                      setInput("Navigate and execute live browser task on: ");
-                      textareaRef.current?.focus();
-                    }
-                    setPlusMenuOpen(false);
-                  }}
-                  className="w-full flex items-center space-x-2.5 px-3.5 py-2 text-xs text-zinc-300 hover:text-white hover:bg-[#1c1c21] text-left transition-colors"
-                >
-                  <Globe className="w-3.5 h-3.5 text-blue-400" />
-                  <span>LOT Browser Agent</span>
-                </button>
-
-                {onOpenScheduleTasks && (
-                  <button
-                    onClick={() => {
-                      onOpenScheduleTasks();
-                      setPlusMenuOpen(false);
-                    }}
-                    className="w-full flex items-center space-x-2.5 px-3.5 py-2 text-xs text-zinc-300 hover:text-white hover:bg-[#1c1c21] text-left transition-colors"
-                  >
-                    <Sparkles className="w-3.5 h-3.5 text-zinc-300" />
-                    <span>Schedule Task</span>
-                  </button>
-                )}
-
-                {onStartMeetily && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onStartMeetily();
-                      setPlusMenuOpen(false);
-                    }}
-                    className="w-full flex items-center space-x-2.5 px-3.5 py-2 text-xs text-zinc-300 hover:text-white hover:bg-[#1c1c21] text-left transition-colors"
-                  >
-                    <Video className="w-3.5 h-3.5 text-emerald-400" />
-                    <span>Meetily: Record Meet / Zoom</span>
-                  </button>
-                )}
-              </div>
-            </div>
-          )}
-        </div>
+            )}
+          </div>
 
         {/* Textarea */}
         <textarea

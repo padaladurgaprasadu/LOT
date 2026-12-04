@@ -15,6 +15,7 @@ import {
   Sparkles,
   RefreshCw,
   LogOut,
+  Puzzle,
 } from "lucide-react";
 import { Conversation, UserProfile } from "@/lib/types";
 import { LotOsMode } from "@/lib/lot-os/types";
@@ -31,7 +32,9 @@ interface SidebarProps {
   onDeleteConversation: (id: string) => void;
   onRenameConversation: (id: string, newTitle: string) => void;
   onOpenProjects?: () => void;
-  onOpenScheduleTasks: () => void;
+  onOpenScheduleTasks?: () => void;
+  onOpenPlugins?: () => void;
+  activePluginsCount?: number;
   onOpenMeetingAssistant?: () => void;
   onOpenSkillsMarketplace?: () => void;
   onOpenLotCode?: () => void;
@@ -128,6 +131,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onDeleteConversation,
   onRenameConversation,
   onOpenScheduleTasks,
+  onOpenPlugins,
+  activePluginsCount = 0,
   onOpenAuth,
   onLogout,
   onOpenSettings,
@@ -360,21 +365,42 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <span className="text-[10px] text-zinc-600 font-mono">Ctrl+N</span>
           </button>
 
-          {/* Scheduled Tasks Row */}
-          <button
-            type="button"
-            onClick={() => {
-              onOpenScheduleTasks();
-              onClose();
-            }}
-            className="w-full flex items-center justify-between px-3 py-2 text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900/80 rounded-lg text-xs font-medium transition-colors"
-          >
-            <div className="flex items-center space-x-2.5">
-              <CalendarClock className="w-4 h-4 text-zinc-500" />
-              <span>Scheduled</span>
-            </div>
-            <span className="text-[10px] text-zinc-600 font-mono">Tasks</span>
-          </button>
+          {/* Plugins Row (Research, Focus, Agents, Schedule & Voice) */}
+          {onOpenPlugins ? (
+            <button
+              type="button"
+              onClick={() => {
+                onOpenPlugins();
+                onClose();
+              }}
+              className="w-full flex items-center justify-between px-3 py-2 text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900/80 rounded-lg text-xs font-medium transition-colors"
+            >
+              <div className="flex items-center space-x-2.5">
+                <Puzzle className="w-4 h-4 text-zinc-500" />
+                <span>Plugins</span>
+              </div>
+              <span className="text-[10px] text-zinc-500 font-mono">
+                {activePluginsCount > 0 ? `${activePluginsCount} active` : "Tools"}
+              </span>
+            </button>
+          ) : (
+            onOpenScheduleTasks && (
+              <button
+                type="button"
+                onClick={() => {
+                  onOpenScheduleTasks();
+                  onClose();
+                }}
+                className="w-full flex items-center justify-between px-3 py-2 text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900/80 rounded-lg text-xs font-medium transition-colors"
+              >
+                <div className="flex items-center space-x-2.5">
+                  <CalendarClock className="w-4 h-4 text-zinc-500" />
+                  <span>Scheduled</span>
+                </div>
+                <span className="text-[10px] text-zinc-600 font-mono">Tasks</span>
+              </button>
+            )
+          )}
 
           {/* Search Symbol & Input Row (Container-free) */}
           <div className="relative flex items-center px-3 py-2 text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900/50 rounded-lg transition-colors">
