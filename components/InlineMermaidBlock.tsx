@@ -26,7 +26,7 @@ function sanitizeMermaidSyntax(raw: string): string {
       if (/^\s*(?:%%|subgraph\b|end\b|classDef\b|class\b|style\b|linkStyle\b)/i.test(line)) {
         return line;
       }
-      // Quote unquoted square-bracket node labels containing special characters: ID[Text (Info)] -> ID["Text (Info)"]
+      // Quote unquoted square-bracket node labels AND pipe edge labels containing special characters
       return line
         .replace(
           /(\b[A-Za-z_][\w-]*)\[([^"\n\]]+)\]/g,
@@ -36,6 +36,16 @@ function sanitizeMermaidSyntax(raw: string): string {
               return `${id}["${cleaned}"]`;
             }
             return `${id}[${cleaned}]`;
+          }
+        )
+        .replace(
+          /(-->|-\.->|==>|---)\|([^"\n|]+)\|/g,
+          (_m, arrow: string, edgeLabel: string) => {
+            const cleaned = edgeLabel.replace(/\\n/g, "<br/>").replace(/"/g, "'").trim();
+            if (/[()/:,&<>]/.test(cleaned)) {
+              return `${arrow}|"${cleaned}"|`;
+            }
+            return `${arrow}|${cleaned}|`;
           }
         )
         .replace(/"([^"\n]*)"/g, (_m, inner: string) => `"${inner.replace(/\\n/g, "<br/>")}"`);
