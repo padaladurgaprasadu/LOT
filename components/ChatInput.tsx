@@ -23,6 +23,7 @@ import {
   MessageSquare,
   Video,
   Radio,
+  CornerDownRight,
 } from "lucide-react";
 import { Attachment, IndustryFocus } from "@/lib/types";
 import { LotOsMode } from "@/lib/lot-os/types";
@@ -32,10 +33,18 @@ export interface ChatInputProps {
     message: string,
     attachment?: Attachment,
     searchFocus?: IndustryFocus,
-    options?: { forceWebSearch?: boolean; deepResearch?: boolean }
+    options?: {
+      forceWebSearch?: boolean;
+      deepResearch?: boolean;
+      goldfishReview?: boolean;
+      reviewTargetContent?: string;
+      reviewUserGoal?: string;
+    }
   ) => void;
   isLoading: boolean;
   onStopGeneration?: () => void;
+  queuedMessage?: { content: string } | null;
+  onClearQueue?: () => void;
   onOpenScheduleTasks?: () => void;
   onOpenLotCode?: () => void;
   onOpenBrowserAgent?: () => void;
@@ -54,6 +63,8 @@ export const ChatInput: React.FC<ChatInputProps> = ({
   onSendMessage,
   isLoading,
   onStopGeneration,
+  queuedMessage,
+  onClearQueue,
   onOpenScheduleTasks,
   onOpenLotCode,
   onOpenBrowserAgent,
@@ -78,6 +89,7 @@ export const ChatInput: React.FC<ChatInputProps> = ({
   const [forceWebSearch, setForceWebSearch] = useState(false);
 
   const SLASH_COMMANDS = [
+    { cmd: "/review", label: "Goldfish Review", hint: "Stateless fresh-eyes critique" },
     { cmd: "/deep", label: "Deep Research", hint: "Multi-round web + citation audit" },
     { cmd: "/web", label: "Web Grounding", hint: "Force live web search" },
     { cmd: "/diagram", label: "Mermaid Diagram", hint: "Visual architecture or flowchart" },
@@ -306,18 +318,26 @@ export const ChatInput: React.FC<ChatInputProps> = ({
 
   const handleSubmit = () => {
     const raw = input.trim();
-    if ((raw || attachment) && !isLoading) {
+    if (raw || attachment) {
       if (isListeningRef.current) {
         toggleSpeechRecognition();
       }
 
       let outgoing = raw;
-      let opts: { forceWebSearch?: boolean; deepResearch?: boolean } = {
+      let opts: {
+        forceWebSearch?: boolean;
+        deepResearch?: boolean;
+        goldfishReview?: boolean;
+      } = {
         forceWebSearch: forceWebSearch || undefined,
         deepResearch: deepResearch || undefined,
       };
 
-      if (/^\/deep\s+/i.test(raw)) {
+      if (/^\/review(?:\s+[\s\S]*)?$/i.test(raw)) {
+        const customTarget = raw.replace(/^\/review\s*/i, "").trim();
+        outgoing = customTarget || "/review";
+        opts = { ...opts, goldfishReview: true };
+      } else if (/^\/deep\s+/i.test(raw)) {
         outgoing = raw.replace(/^\/deep\s+/i, "").trim();
         opts = { ...opts, deepResearch: true };
       } else if (/^\/web\s+/i.test(raw)) {
@@ -492,6 +512,27 @@ export const ChatInput: React.FC<ChatInputProps> = ({
           >
             <X className="w-4 h-4" />
           </button>
+        </div>
+      )}
+
+      {/* Queued Follow-Up Chip (Mid-run steering while active stream finishes) */}
+      {queuedMessage && (
+        <div className="mb-1.5 flex items-center justify-between gap-2 rounded-lg border border-zinc-800 bg-[#121215] px-2.5 py-1 text-xs text-zinc-300">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <CornerDownRight className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+            <span className="text-[11px] font-mono text-zinc-400 shrink-0">Queued next:</span>
+            <span className="truncate text-zinc-200">{queuedMessage.content}</span>
+          </div>
+          {onClearQueue && (
+            <button
+              type="button"
+              onClick={onClearQueue}
+              className="p-0.5 text-zinc-400 hover:text-white rounded hover:bg-zinc-800 transition-colors shrink-0"
+              title="Cancel queued follow-up"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
         </div>
       )}
 
@@ -877,16 +918,29 @@ export const ChatInput: React.FC<ChatInputProps> = ({
             {isListening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
           </button>
 
-          {/* Send / Stop Generation Button */}
+          {/* Send / Queue / Stop Generation Button */}
           {isLoading ? (
-            <button
-              type="button"
-              onClick={onStopGeneration}
-              className="p-1.5 bg-zinc-800 text-zinc-200 hover:bg-zinc-700 rounded-lg transition-colors"
-              title="Stop generating"
-            >
-              <Square className="w-4 h-4 fill-current" />
-            </button>
+            <div className="flex items-center space-x-1">
+              {(input.trim() || attachment) && (
+                <button
+                  type="button"
+                  onClick={handleSubmit}
+                  className="inline-flex items-center gap-1 px-2 py-1 bg-zinc-900 border border-zinc-700 text-zinc-200 hover:bg-zinc-800 hover:text-white rounded-lg text-[11px] font-medium transition-colors"
+                  title="Queue follow-up to run next"
+                >
+                  <CornerDownRight className="w-3.5 h-3.5" />
+                  <span>Queue</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={onStopGeneration}
+                className="p-1.5 bg-zinc-800 text-zinc-200 hover:bg-zinc-700 rounded-lg transition-colors"
+                title="Stop generating"
+              >
+                <Square className="w-4 h-4 fill-current" />
+              </button>
+            </div>
           ) : (
             <button
               type="button"

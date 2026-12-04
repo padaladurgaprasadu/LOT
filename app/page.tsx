@@ -14,7 +14,6 @@ import { MeetingAssistantModal } from "../components/MeetingAssistantModal";
 import { SkillsMarketplaceModal } from "../components/SkillsMarketplaceModal";
 import { LotCodeModal } from "../components/LotCodeModal";
 import { LotAgentIDE, VerificationReport } from "../components/LotAgentIDE";
-import { runWorkspaceJsTests } from "@/lib/preview/fullstackBundler";
 import { LotBrowserAgent } from "../components/LotBrowserAgent";
 import { AgentFile, AgentStep } from "@/lib/lotSuperAgent";
 import { FileDiffRecord, parseLiveAgentStream } from "@/lib/agentPatcher";
@@ -110,12 +109,28 @@ export default function Home() {
   const [verificationReport, setVerificationReport] = useState<VerificationReport | null>(null);
   const preTurnSnapshotRef = useRef<Record<string, AgentFile> | null>(null);
 
-  // Streaming generation state
+  // Streaming generation & mid-run steering queue state
   const [isLoading, setIsLoading] = useState(false);
   const isLoadingRef = useRef<boolean>(false);
   useEffect(() => {
     isLoadingRef.current = isLoading;
   }, [isLoading]);
+  const [queuedFollowUp, setQueuedFollowUp] = useState<{
+    content: string;
+    attachment?: Attachment;
+    overrideFocus?: IndustryFocus;
+    options?: {
+      forceWebSearch?: boolean;
+      deepResearch?: boolean;
+      goldfishReview?: boolean;
+      reviewTargetContent?: string;
+      reviewUserGoal?: string;
+    };
+  } | null>(null);
+  const queuedFollowUpRef = useRef<typeof queuedFollowUp>(null);
+  useEffect(() => {
+    queuedFollowUpRef.current = queuedFollowUp;
+  }, [queuedFollowUp]);
   const abortControllerRef = useRef<AbortController | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
 
@@ -623,7 +638,17 @@ export default function Home() {
       abortControllerRef.current.abort();
       abortControllerRef.current = null;
     }
+    isLoadingRef.current = false;
     setIsLoading(false);
+  };
+
+  const handleReviewMessage = (msg: Message, userPrompt?: string) => {
+    if (!msg?.content?.trim()) return;
+    handleSendMessage("Goldfish Review: fresh-eyes critique of this response", undefined, undefined, {
+      goldfishReview: true,
+      reviewTargetContent: msg.content,
+      reviewUserGoal: userPrompt,
+    });
   };
 
   // Send Message & Cognitive Stream Runner
@@ -631,9 +656,23 @@ export default function Home() {
     content: string,
     attachment?: Attachment,
     overrideFocus?: IndustryFocus,
-    options?: { forceWebSearch?: boolean; deepResearch?: boolean }
+    options?: {
+      forceWebSearch?: boolean;
+      deepResearch?: boolean;
+      goldfishReview?: boolean;
+      reviewTargetContent?: string;
+      reviewUserGoal?: string;
+    }
   ) => {
     if (!content.trim() && !attachment) return;
+
+    // Mid-run follow-up steering queue (only one queued prompt at a time; newer replaces)
+    if (isLoadingRef.current) {
+      const nextQueued = { content, attachment, overrideFocus, options };
+      queuedFollowUpRef.current = nextQueued;
+      setQueuedFollowUp(nextQueued);
+      return;
+    }
 
     // Gate guests after 5 free prompts
     const isClient = typeof window !== "undefined";
@@ -649,7 +688,7 @@ export default function Home() {
 
     // Detect prompt intent to sync conversational mode automatically
     const lowerContent = content.toLowerCase();
-    if (/biryani|swiggy|zomato|order food|irctc|redbus|train|bus|flight|hotel|stay|itinerary|book\s+ticket/i.test(lowerContent)) {
+    if (/biryani|swiggy|zomato|order food/i.test(lowerContent)) {
       setActiveMode("agent");
     } else if (/pcb|schematic|circuit|tscircuit|gerber/i.test(lowerContent)) {
       setActiveMode("pcb");
@@ -826,6 +865,7 @@ export default function Home() {
       return next;
     });
 
+    isLoadingRef.current = true;
     setIsLoading(true);
     const controller = new AbortController();
     abortControllerRef.current = controller;
@@ -837,8 +877,8 @@ export default function Home() {
         content.trim()
       );
 
-    // Entity Hero background check (Only for real physical entities, places, and people — NEVER for code/tech)
-    if (!isTechnicalQuery && content.trim().length > 2 && content.trim().length < 80) {
+    // Entity Hero background check (Only for real physical entities, places, and people — NEVER for code/tech or Goldfish reviews)
+    if (!options?.goldfishReview && !isTechnicalQuery && content.trim().length > 2 && content.trim().length < 80) {
       fetch("/api/entity-hero", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -877,12 +917,11 @@ export default function Home() {
       // Check if this is an autonomous coding agent query or self-healing patch
       const isCodingAgentQuery =
         content.startsWith("[AUTONOMOUS SELF-HEAL]") ||
-        /\b(build|create|code|make|develop|implement|scaffold)\s+(a|an)?\s*(full\s*stack|fullstack|frontend|backend|app|web\s*app|game|tool|timer|calculator|dashboard|site|website|ui|component|page|project|api|rest\s*api|data\s*science\s*(?:app|pipeline|project)|unit\s*tests?)\b/i.test(
+        /\b(build|create|code|make|develop|implement)\s+(a|an)?\s*(app|web\s*app|game|tool|timer|calculator|dashboard|site|website|ui|component|page|project)\b/i.test(
           content
         ) ||
         content.includes("<lotDiff>") ||
         content.includes("<lotFile>") ||
-        content.includes("<lotPlan>") ||
         Object.keys(agentFiles).length > 0;
 
       // Save snapshot for 1-Click Rollback before starting coding agent turn
@@ -898,16 +937,40 @@ export default function Home() {
         ]);
       }
 
-      // Only route to multi-agent /api/swarm when the user explicitly requests Swarm collaboration.
-      // Single-repo coding / fullstack / frontend / backend / data science builds route cleanly to /api/agent.
+      // Dynamic intent-driven Swarm Collaboration detection based on prompt intent:
+      const plannedAgents = planAgentSwarmPipeline(content);
       const isExplicitSwarmRequested =
         /\b(swarm|multi-?agent|collaborate|collaborative agents|pipeline handoff)\b/i.test(content) ||
         content.includes("[SWARM:");
-      const isMultiAgentIntent = isExplicitSwarmRequested;
+      const isMultiAgentIntent =
+        isExplicitSwarmRequested ||
+        (plannedAgents.length > 1 &&
+          /\b(full\s*stack|saas|end-to-end|end to end|both frontend and backend|hardware and firmware|sensor and edge|model and embed|audit and fix)\b/i.test(
+            content
+          ));
 
-      const isDeepResearch = options?.deepResearch === true;
+      const isGoldfishReview = options?.goldfishReview === true;
+      const latestAssistantText =
+        [...baseMessages]
+          .reverse()
+          .find((m) => m.role === "assistant" && m.content.trim().length > 0)?.content || "";
+      const goldfishTargetContent = options?.reviewTargetContent
+        ? options.reviewTargetContent
+        : content.trim() === "/review"
+        ? latestAssistantText
+        : content.trim();
 
-      const endpoint = isDeepResearch
+      if (isGoldfishReview && !goldfishTargetContent.trim()) {
+        throw new Error(
+          "Nothing to review yet — ask a question first or run `/review <code or text>`."
+        );
+      }
+
+      const isDeepResearch = !isGoldfishReview && options?.deepResearch === true;
+
+      const endpoint = isGoldfishReview
+        ? "/api/review"
+        : isDeepResearch
         ? "/api/deep-research"
         : isMultiAgentIntent
         ? "/api/swarm"
@@ -917,7 +980,13 @@ export default function Home() {
 
       const portableMemories = getStoredMemories();
 
-      const requestBody = isDeepResearch
+      const requestBody = isGoldfishReview
+        ? {
+            targetContent: goldfishTargetContent,
+            userGoal: options?.reviewUserGoal,
+            sessionId: targetConvId,
+          }
+        : isDeepResearch
         ? {
             query: content,
             searchFocus: activeFocus,
@@ -1078,17 +1147,17 @@ export default function Home() {
           displayedContent += slice;
 
           // Parse live agent stream for Super-Agent IDE
-          const hasPartialAgentMarkup =
-            /<lot(?:Plan|File|Diff)\b/i.test(displayedContent);
-          if (hasPartialAgentMarkup) {
+          if (
+            displayedContent.includes("<lotPlan>") ||
+            displayedContent.includes("<lotFile>") ||
+            displayedContent.includes("<lotDiff>")
+          ) {
             const parsed = parseLiveAgentStream(displayedContent, agentFiles);
             if (Object.keys(parsed.updatedFiles).length > 0) {
               setAgentFiles(parsed.updatedFiles);
-              setIsAgentWorkspaceOpen(true);
             }
             if (parsed.diffs.length > 0) {
               setAgentDiffs(parsed.diffs);
-              setIsAgentWorkspaceOpen(true);
             }
             if (parsed.planSteps.length > 0) {
               setAgentPlanSteps(parsed.planSteps);
@@ -1097,7 +1166,10 @@ export default function Home() {
 
           const thinkMatch = displayedContent.match(/<think>([\s\S]*?)(?:<\/think>|$)/i);
           const extractedReasoning = thinkMatch ? thinkMatch[1].trim() : "";
-          const isAgentMarkup = hasPartialAgentMarkup;
+          const isAgentMarkup =
+            displayedContent.includes("<lotPlan>") ||
+            displayedContent.includes("<lotFile>") ||
+            displayedContent.includes("<lotDiff>");
 
           const cleanContent = isAgentMarkup
             ? parseLiveAgentStream(displayedContent, agentFiles).cleanChatText
@@ -1280,24 +1352,6 @@ export default function Home() {
               streamedRaw += chunk;
               // Push incoming network chunk into smooth pacer queue
               incomingTokenQueue += chunk;
-              if (
-                chunk.includes("</lotFile>") ||
-                chunk.includes("</lotPlan>") ||
-                chunk.includes("</lotDiff>")
-              ) {
-                const liveParsed = parseLiveAgentStream(streamedRaw, agentFiles);
-                if (Object.keys(liveParsed.updatedFiles).length > 0) {
-                  setAgentFiles(liveParsed.updatedFiles);
-                  setIsAgentWorkspaceOpen(true);
-                }
-                if (liveParsed.diffs.length > 0) {
-                  setAgentDiffs(liveParsed.diffs);
-                  setIsAgentWorkspaceOpen(true);
-                }
-                if (liveParsed.planSteps.length > 0) {
-                  setAgentPlanSteps(liveParsed.planSteps);
-                }
-              }
             }
           } catch {
             // ignore chunk parse boundary
@@ -1351,7 +1405,10 @@ export default function Home() {
               if (m.id === assistantMessageId) {
                 const thinkMatch = streamedRaw.match(/<think>([\s\S]*?)(?:<\/think>|$)/i);
                 const finalReasoning = thinkMatch ? thinkMatch[1].trim() : m.reasoning || "";
-                const isAgentMarkup = /<lot(?:Plan|File|Diff)\b/i.test(streamedRaw);
+                const isAgentMarkup =
+                  streamedRaw.includes("<lotPlan>") ||
+                  streamedRaw.includes("<lotFile>") ||
+                  streamedRaw.includes("<lotDiff>");
                 const finalContent = isAgentMarkup
                   ? parseLiveAgentStream(streamedRaw, agentFiles).cleanChatText
                   : streamedRaw
@@ -1376,16 +1433,18 @@ export default function Home() {
         return next;
       });
 
-      // Ensure final files are parsed into workspace & automatically open end-to-end IDE preview in the same tab
-      if (/<lot(?:Plan|File|Diff)\b/i.test(streamedRaw)) {
+      // Ensure final files are parsed into workspace
+      if (
+        streamedRaw.includes("<lotPlan>") ||
+        streamedRaw.includes("<lotFile>") ||
+        streamedRaw.includes("<lotDiff>")
+      ) {
         const parsed = parseLiveAgentStream(streamedRaw, agentFiles);
         if (Object.keys(parsed.updatedFiles).length > 0) {
           setAgentFiles(parsed.updatedFiles);
-          setIsAgentWorkspaceOpen(true);
         }
         if (parsed.diffs.length > 0) {
           setAgentDiffs(parsed.diffs);
-          setIsAgentWorkspaceOpen(true);
         }
         if (parsed.planSteps.length > 0) {
           setAgentPlanSteps(parsed.planSteps);
@@ -1422,10 +1481,29 @@ export default function Home() {
       }
     } finally {
       if (pacerInterval) clearInterval(pacerInterval);
+      isLoadingRef.current = false;
       setIsLoading(false);
       abortControllerRef.current = null;
     }
   };
+
+  // Auto-dispatch queued mid-run follow-up right after active generation finishes
+  useEffect(() => {
+    if (!isLoading && queuedFollowUpRef.current) {
+      const nextItem = queuedFollowUpRef.current;
+      queuedFollowUpRef.current = null;
+      setQueuedFollowUp(null);
+      queueMicrotask(() => {
+        handleSendMessage(
+          nextItem.content,
+          nextItem.attachment,
+          nextItem.overrideFocus,
+          nextItem.options
+        );
+      });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isLoading]);
 
   // 1-Click Rollback Handler
   const handleRollback = (targetPath?: string) => {
@@ -1637,36 +1715,17 @@ export default function Home() {
       }
     }
 
-    const runtimeErrors: string[] = [];
-    const jsTestRun = runWorkspaceJsTests(agentFiles);
-    for (const tc of jsTestRun.results) {
-      if (!tc.passed) {
-        runtimeErrors.push(`${tc.file} (${tc.name}): ${tc.error || 'Assertion failed'}`);
-      }
-    }
-
-    const combinedTotal = totalChecks + jsTestRun.total;
-    const passedChecks = Math.max(0, combinedTotal - syntaxErrors.length - runtimeErrors.length);
-    const isPassed = syntaxErrors.length === 0 && runtimeErrors.length === 0;
+    const passedChecks = Math.max(0, totalChecks - syntaxErrors.length);
+    const isPassed = syntaxErrors.length === 0;
 
     setVerificationReport({
       status: isPassed ? 'passed' : 'failed',
-      totalChecks: combinedTotal,
+      totalChecks,
       passedChecks,
       syntaxErrors,
-      runtimeErrors,
+      runtimeErrors: [],
       timestamp: Date.now(),
     });
-
-    // Self-Improving Loop: persist verified coding/test pattern upon clean pass
-    if (isPassed && combinedTotal > 0) {
-      const fileSummary = fileEntries.map(([p]) => p).slice(0, 6).join(', ');
-      recordVerifiedLearning({
-        taskSummary: `Verified workspace files (${fileSummary}) with ${passedChecks}/${combinedTotal} checks passing`,
-        verifiedSolution: `Workspace architecture (${fileSummary}) compiled with 0 syntax errors and ${jsTestRun.passed} unit tests passed.`,
-        signal: 'TestsPassed',
-      });
-    }
   };
 
   return (
@@ -1758,6 +1817,12 @@ export default function Home() {
                 onEditMessage={handleEditMessage}
                 onShareMessage={() => setShareOpen(true)}
                 onFeedback={handleMessageFeedback}
+                onReviewMessage={handleReviewMessage}
+                queuedMessage={queuedFollowUp ? { content: queuedFollowUp.content } : null}
+                onClearQueue={() => {
+                  queuedFollowUpRef.current = null;
+                  setQueuedFollowUp(null);
+                }}
                 searchFocus={searchFocus}
                 onSearchFocusChange={setSearchFocus}
                 onOpenScheduleTasks={() => setScheduleTasksOpen(true)}

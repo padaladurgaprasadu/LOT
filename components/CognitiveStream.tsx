@@ -10,7 +10,6 @@ import { ThinkingBlock } from "@/components/chat/ThinkingBlock";
 import { WelcomeHero } from "@/components/WelcomeHero";
 import { ChatInput } from "@/components/ChatInput";
 import { LotMeetilyAndVoice } from "@/components/LotMeetilyAndVoice";
-import { TravelHitlActionCard, TravelActionCardData } from "@/components/TravelHitlActionCard";
 import {
   Sparkles,
   ExternalLink,
@@ -47,12 +46,21 @@ export interface CognitiveStreamProps {
     message: string,
     attachment?: Attachment,
     searchFocus?: IndustryFocus,
-    options?: { forceWebSearch?: boolean; deepResearch?: boolean }
+    options?: {
+      forceWebSearch?: boolean;
+      deepResearch?: boolean;
+      goldfishReview?: boolean;
+      reviewTargetContent?: string;
+      reviewUserGoal?: string;
+    }
   ) => void;
   onStopGeneration?: () => void;
   onEditMessage?: (id: string, text: string) => void;
   onShareMessage?: (msg: Message) => void;
   onFeedback?: (msg: Message, isPositive: boolean, userPrompt?: string) => void;
+  onReviewMessage?: (msg: Message, userPrompt?: string) => void;
+  queuedMessage?: { content: string } | null;
+  onClearQueue?: () => void;
   onOpenActionInCanvas?: (actionPayload: any) => void;
   searchFocus?: IndustryFocus;
   onSearchFocusChange?: (focus: IndustryFocus) => void;
@@ -71,11 +79,10 @@ export interface CognitiveStreamProps {
  * Extracts action payloads or code intent from message text if present.
  */
 function extractActionPreview(content: string): {
-  type: "food" | "write" | "command" | "pcb" | "app" | "browser" | "travel";
+  type: "food" | "write" | "command" | "pcb" | "app" | "browser";
   title: string;
   summary: string;
   rawPayload?: any;
-  travelCard?: TravelActionCardData;
 } | null {
   if (!content) return null;
 
@@ -88,91 +95,7 @@ function extractActionPreview(content: string): {
     };
   }
 
-  // 1. JSON action / travel booking card block
-  const jsonActionMatch = content.match(/```(?:json-action|action)\s*([\s\S]*?)```/i);
-  if (jsonActionMatch) {
-    try {
-      const parsed = JSON.parse(jsonActionMatch[1]);
-      const svc = String(parsed.service || "").toLowerCase();
-      if (
-        svc.includes("train") ||
-        svc.includes("bus") ||
-        svc.includes("flight") ||
-        svc.includes("hotel") ||
-        svc.includes("travel") ||
-        svc.includes("ticket") ||
-        svc.includes("food") ||
-        parsed.trainNumber ||
-        parsed.trainName ||
-        parsed.busOperator ||
-        parsed.hotelName ||
-        parsed.flightNumber
-      ) {
-        const normalizedSvc = svc.includes("train")
-          ? "train_booking"
-          : svc.includes("bus")
-          ? "bus_booking"
-          : svc.includes("hotel")
-          ? "hotel_booking"
-          : svc.includes("travel") || Array.isArray(parsed.itinerary)
-          ? "travel_itinerary"
-          : svc.includes("flight")
-          ? "flight_booking"
-          : svc.includes("food")
-          ? "food_ordering"
-          : "ticket_booking";
-
-        return {
-          type: "travel",
-          title: parsed.title || `${normalizedSvc.replace("_", " ").toUpperCase()} — HITL Review`,
-          summary:
-            parsed.summary ||
-            (parsed.origin && parsed.destination
-              ? `${parsed.origin} → ${parsed.destination}`
-              : parsed.hotelName || "Review itinerary & open official portal"),
-          rawPayload: parsed,
-          travelCard: {
-            service: normalizedSvc,
-            title: parsed.title || `${normalizedSvc.replace("_", " ").toUpperCase()} — HITL Gate`,
-            summary:
-              parsed.summary ||
-              (parsed.origin && parsed.destination
-                ? `${parsed.origin} → ${parsed.destination}`
-                : parsed.hotelName || "Review travel & booking parameters before portal handoff"),
-            origin: parsed.origin || parsed.from,
-            destination: parsed.destination || parsed.to,
-            date: parsed.date || parsed.travelDate,
-            checkIn: parsed.checkIn,
-            checkOut: parsed.checkOut,
-            trainNumber: parsed.trainNumber,
-            trainName: parsed.trainName,
-            busOperator: parsed.busOperator || parsed.operator,
-            airline: parsed.airline,
-            flightNumber: parsed.flightNumber,
-            hotelName: parsed.hotelName || parsed.property,
-            nearLandmark: parsed.nearLandmark,
-            travelClass: parsed.travelClass || parsed.class,
-            bookingUrl: parsed.bookingUrl || parsed.url,
-            estimatedCost: parsed.estimatedCost,
-            fareNote: parsed.fareNote,
-            itinerary: parsed.itinerary,
-            rawPayload: parsed,
-          },
-        };
-      }
-
-      return {
-        type: parsed.tier === "COMMAND_EXECUTION" ? "command" : "write",
-        title: parsed.title || "Agent Execution Request",
-        summary: parsed.task || "Structured action payload awaiting runtime execution",
-        rawPayload: parsed,
-      };
-    } catch {
-      // ignore JSON parse error in snippet
-    }
-  }
-
-  // 2. Food action (Biryani / Swiggy / Zomato / Food Ordering)
+  // 1. Food action (Biryani / Swiggy / Zomato / Food Ordering)
   if (
     /biryani|swiggy|zomato|order food|restaurant/i.test(content) &&
     /mcp|dispatch|deliver|order id|cart|status|food_ordering/i.test(content)
@@ -182,6 +105,22 @@ function extractActionPreview(content: string): {
       title: "Autonomous Food Dispatch (Swiggy MCP)",
       summary: "Hyderabadi Dum Biryani order ready for autonomous dispatch & tracking",
     };
+  }
+
+  // 2. JSON action card block
+  const jsonActionMatch = content.match(/```(?:json-action|action)\s*([\s\S]*?)```/i);
+  if (jsonActionMatch) {
+    try {
+      const parsed = JSON.parse(jsonActionMatch[1]);
+      return {
+        type: parsed.tier === "COMMAND_EXECUTION" ? "command" : "write",
+        title: parsed.title || "Agent Execution Request",
+        summary: parsed.task || "Structured action payload awaiting runtime execution",
+        rawPayload: parsed,
+      };
+    } catch {
+      // ignore JSON parse error in snippet
+    }
   }
 
   // 3. Diff write block
@@ -228,6 +167,9 @@ export const CognitiveStream: React.FC<CognitiveStreamProps> = ({
   onEditMessage,
   onShareMessage,
   onFeedback,
+  onReviewMessage,
+  queuedMessage,
+  onClearQueue,
   onOpenActionInCanvas,
   searchFocus = "all",
   onSearchFocusChange,
@@ -271,7 +213,13 @@ export const CognitiveStream: React.FC<CognitiveStreamProps> = ({
     text: string,
     attachment?: Attachment,
     focus?: IndustryFocus,
-    options?: { forceWebSearch?: boolean; deepResearch?: boolean }
+    options?: {
+      forceWebSearch?: boolean;
+      deepResearch?: boolean;
+      goldfishReview?: boolean;
+      reviewTargetContent?: string;
+      reviewUserGoal?: string;
+    }
   ) => {
     shouldStickToBottomRef.current = true;
     onSendMessage(text, attachment, focus, options);
@@ -343,13 +291,12 @@ export const CognitiveStream: React.FC<CognitiveStreamProps> = ({
                   onEditMessage={handleEditMessageInternal}
                   onSelectFollowUp={(q) => onSendMessage(q)}
                   onFeedback={onFeedback}
+                  onReviewMessage={onReviewMessage}
                 />
               </div>
 
-              {/* Embedded Travel HITL Card OR Action Card Preview if tool/payload detected */}
-              {actionPreview?.travelCard ? (
-                <TravelHitlActionCard data={actionPreview.travelCard} />
-              ) : actionPreview ? (
+              {/* Embedded Action Card Preview if tool/payload detected */}
+              {actionPreview && (
                   <div className="w-full max-w-4xl mx-auto my-2">
                     <div className="rounded-xl border border-white/10 bg-white/[0.03] p-3 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
                       <div className="flex items-center gap-3 min-w-0">
@@ -383,24 +330,13 @@ export const CognitiveStream: React.FC<CognitiveStreamProps> = ({
                         </div>
                       </div>
 
-                      {/* Action status / workspace preview trigger */}
-                      {actionPreview.type === "app" && onOpenLotCode ? (
-                        <button
-                          type="button"
-                          onClick={onOpenLotCode}
-                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-white/15 bg-white/[0.06] hover:bg-white/[0.12] text-xs font-medium text-zinc-100 transition-colors shrink-0"
-                        >
-                          <ExternalLink className="w-3 h-3" />
-                          <span>Open Preview</span>
-                        </button>
-                      ) : (
-                        <span className="text-[11px] text-zinc-400 font-mono shrink-0">
-                          Ready
-                        </span>
-                      )}
+                      {/* Clean action status badge without side canvas trigger */}
+                      <span className="text-[11px] text-zinc-400 font-mono shrink-0">
+                        Ready
+                      </span>
                     </div>
                   </div>
-                ) : null}
+                )}
               </div>
             );
           });
@@ -440,6 +376,8 @@ export const CognitiveStream: React.FC<CognitiveStreamProps> = ({
           activeMode={mode}
           onSelectMode={(m) => onSelectMode(m as LotOsMode)}
           onStartMeetily={() => setTriggerMeeting((prev) => prev + 1)}
+          queuedMessage={queuedMessage}
+          onClearQueue={onClearQueue}
         />
       </div>
     </div>
