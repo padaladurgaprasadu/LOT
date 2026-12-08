@@ -308,20 +308,20 @@ export function compileEditorialJsonToSvg(
   const numRows = maxRow + 1;
 
   const width = 960;
-  const marginX = 48;
+  const marginX = numCols >= 4 ? 32 : 48;
   const usableW = width - marginX * 2;
-  const colGap = numCols >= 4 ? 44 : 64;
-  const boxW = snap4(Math.min(208, Math.max(152, (usableW - colGap * Math.max(0, numCols - 1)) / numCols)));
+  const colGap = numCols >= 4 ? 72 : 84;
+  const boxW = snap4(Math.min(208, Math.max(148, (usableW - colGap * Math.max(0, numCols - 1)) / numCols)));
   const boxH = 72;
-  const rowGap = numRows >= 3 ? 68 : 88;
+  const rowGap = numRows >= 3 ? 68 : 84;
   const gridTotalW = numCols * boxW + Math.max(0, numCols - 1) * colGap;
   const originX = snap4((width - gridTotalW) / 2);
 
   const hasZones = Array.isArray(spec.zones) && spec.zones.length > 0;
-  const headerBottom = hasZones ? 128 : 112;
-  const height = snap4(Math.max(520, headerBottom + numRows * boxH + Math.max(0, numRows - 1) * rowGap + 64));
+  const headerBottom = hasZones ? 148 : 124;
   const gridTotalH = numRows * boxH + Math.max(0, numRows - 1) * rowGap;
-  const originY = snap4(headerBottom + Math.max(0, (height - headerBottom - 40 - gridTotalH) / 2));
+  const height = snap4(Math.max(380, headerBottom + gridTotalH + 64));
+  const originY = snap4(headerBottom + Math.max(0, (height - headerBottom - 44 - gridTotalH) / 2));
 
   const boxMap = new Map<string, Box>();
   const boxes: Box[] = slotted.map((n) => {
@@ -348,99 +348,101 @@ export function compileEditorialJsonToSvg(
     .map((z) => {
       const members = (z.nodes || []).map((id) => boxMap.get(id)).filter((b): b is Box => Boolean(b));
       if (members.length === 0) return "";
-      const minX = Math.min(...members.map((b) => b.x)) - 20;
-      const minY = Math.min(...members.map((b) => b.y)) - 32;
-      const maxX = Math.max(...members.map((b) => b.x + b.w)) + 20;
-      const maxY = Math.max(...members.map((b) => b.y + b.h)) + 20;
+      const minX = Math.min(...members.map((b) => b.x)) - 16;
+      const minY = Math.min(...members.map((b) => b.y)) - 34;
+      const maxX = Math.max(...members.map((b) => b.x + b.w)) + 16;
+      const maxY = Math.max(...members.map((b) => b.y + b.h)) + 16;
       return `
   <rect x="${snap4(minX)}" y="${snap4(minY)}" width="${snap4(maxX - minX)}" height="${snap4(maxY - minY)}" rx="8" fill="${palette.zone}" stroke="${palette.border}" stroke-width="1" stroke-dasharray="4 4"/>
-  <text x="${snap4(minX + 12)}" y="${snap4(minY + 18)}" fill="${palette.muted}" font-family="ui-monospace, monospace" font-size="10" font-weight="600" letter-spacing="0.06em">${escapeXml(truncateText(z.label.toUpperCase(), 28))}</text>`;
+  <text x="${snap4(minX + 12)}" y="${snap4(minY + 18)}" fill="${palette.muted}" font-family="ui-monospace, monospace" font-size="10" font-weight="600" letter-spacing="0.06em">${escapeXml(truncateText(z.label.toUpperCase(), 24))}</text>`;
     })
     .join("");
 
-  // Orthogonal Edges + Masked Labels
-  const edgeSvg = rawEdges
-    .map((e, edgeIdx) => {
-      const src = boxMap.get(e.from);
-      const dst = boxMap.get(e.to);
-      if (!src || !dst || src.id === dst.id) return "";
+  // Orthogonal Edges (paths rendered behind nodes, labels rendered above nodes so nothing clips)
+  const edgePaths: string[] = [];
+  const edgeLabels: string[] = [];
+  rawEdges.forEach((e, edgeIdx) => {
+    const src = boxMap.get(e.from);
+    const dst = boxMap.get(e.to);
+    if (!src || !dst || src.id === dst.id) return;
 
-      let pts: Array<{ x: number; y: number }>;
-      let labelPos: { x: number; y: number };
+    let pts: Array<{ x: number; y: number }>;
+    let labelPos: { x: number; y: number };
 
-      if (src.row === dst.row && Math.abs(dst.col - src.col) === 1) {
-        // Adjacent columns on same row
-        const forward = dst.x > src.x;
-        const sx = forward ? src.x + src.w : src.x;
-        const ex = forward ? dst.x : dst.x + dst.w;
-        const y = src.y + src.h / 2;
-        pts = [
-          { x: sx, y },
-          { x: ex, y },
-        ];
-        labelPos = { x: (sx + ex) / 2, y: y - 10 };
-      } else if (src.col === dst.col && Math.abs(dst.row - src.row) === 1) {
-        // Adjacent rows in same column
-        const down = dst.y > src.y;
-        const x = src.x + src.w / 2;
-        const sy = down ? src.y + src.h : src.y;
-        const ey = down ? dst.y : dst.y + dst.h;
-        pts = [
-          { x, y: sy },
-          { x, y: ey },
-        ];
-        labelPos = { x, y: (sy + ey) / 2 };
-      } else if (src.row === dst.row) {
-        // Long horizontal jump over intermediate nodes -> route cleanly through bypass lane
-        const laneOffset = 24 + (edgeIdx % 3) * 12;
-        const above = src.row === 0;
-        const laneY = above ? src.y - laneOffset : src.y + src.h + laneOffset;
-        const sx = src.x + src.w / 2;
-        const ex = dst.x + dst.w / 2;
-        const sy = above ? src.y : src.y + src.h;
-        const ey = above ? dst.y : dst.y + dst.h;
-        pts = [
-          { x: sx, y: sy },
-          { x: sx, y: laneY },
-          { x: ex, y: laneY },
-          { x: ex, y: ey },
-        ];
-        labelPos = { x: (sx + ex) / 2, y: laneY };
-      } else {
-        // Cross-row & cross-column orthogonal Z/L elbow through open inter-column gap
-        const forward = dst.col > src.col;
-        const sx = forward ? src.x + src.w : src.x;
-        const sy = src.y + src.h / 2;
-        const ex = forward ? dst.x : dst.x + dst.w;
-        const ey = dst.y + dst.h / 2;
-        const gapOffset = ((edgeIdx % 3) - 1) * 8;
-        const midX = snap4((sx + ex) / 2 + gapOffset);
-        pts = [
-          { x: sx, y: sy },
-          { x: midX, y: sy },
-          { x: midX, y: ey },
-          { x: ex, y: ey },
-        ];
-        labelPos = { x: midX, y: (sy + ey) / 2 };
-      }
+    if (src.row === dst.row && Math.abs(dst.col - src.col) === 1) {
+      // Adjacent columns on same row
+      const forward = dst.x > src.x;
+      const sx = forward ? src.x + src.w : src.x;
+      const ex = forward ? dst.x : dst.x + dst.w;
+      const y = src.y + src.h / 2;
+      pts = [
+        { x: sx, y },
+        { x: ex, y },
+      ];
+      labelPos = { x: (sx + ex) / 2, y: y - 14 };
+    } else if (src.col === dst.col && Math.abs(dst.row - src.row) === 1) {
+      // Adjacent rows in same column
+      const down = dst.y > src.y;
+      const x = src.x + src.w / 2;
+      const sy = down ? src.y + src.h : src.y;
+      const ey = down ? dst.y : dst.y + dst.h;
+      pts = [
+        { x, y: sy },
+        { x, y: ey },
+      ];
+      labelPos = { x, y: (sy + ey) / 2 };
+    } else if (src.row === dst.row) {
+      // Long horizontal jump over intermediate nodes -> route cleanly above zone headers
+      const laneOffset = (hasZones ? 54 : 28) + (edgeIdx % 3) * 16;
+      const above = src.row === 0;
+      const laneY = above ? src.y - laneOffset : src.y + src.h + laneOffset;
+      const sx = src.x + src.w * 0.72;
+      const ex = dst.x + dst.w * 0.68;
+      const sy = above ? src.y : src.y + src.h;
+      const ey = above ? dst.y : dst.y + dst.h;
+      pts = [
+        { x: sx, y: sy },
+        { x: sx, y: laneY },
+        { x: ex, y: laneY },
+        { x: ex, y: ey },
+      ];
+      labelPos = { x: (sx + ex) / 2, y: laneY };
+    } else {
+      // Cross-row & cross-column orthogonal Z/L elbow through open inter-column gap
+      const forward = dst.col > src.col;
+      const sx = forward ? src.x + src.w : src.x;
+      const sy = src.y + src.h / 2;
+      const ex = forward ? dst.x : dst.x + dst.w;
+      const ey = dst.y + dst.h / 2;
+      const gapOffset = ((edgeIdx % 3) - 1) * 8;
+      const midX = snap4((sx + ex) / 2 + gapOffset);
+      pts = [
+        { x: sx, y: sy },
+        { x: midX, y: sy },
+        { x: midX, y: ey },
+        { x: ex, y: ey },
+      ];
+      labelPos = { x: midX, y: (sy + ey) / 2 };
+    }
 
-      const d = buildRoundedOrthogonalPath(pts, 8);
-      const dash = e.dashed ? ` stroke-dasharray="4 4"` : "";
-      const lbl = e.label ? truncateText(e.label.toUpperCase(), 14) : "";
-      const maskW = lbl ? snap4(Math.min(128, Math.max(40, lbl.length * 6.5 + 14))) : 0;
+    const d = buildRoundedOrthogonalPath(pts, 8);
+    const dash = e.dashed ? ` stroke-dasharray="4 4"` : "";
+    const lbl = e.label ? truncateText(e.label.toUpperCase(), 14) : "";
+    const maskW = lbl ? snap4(Math.min(128, Math.max(40, lbl.length * 6.5 + 14))) : 0;
 
-      return `
-  <path d="${d}" fill="none" stroke="${palette.edge}" stroke-width="1.5"${dash} marker-end="url(#arrow)"/>
-  ${
-    lbl
-      ? `<rect x="${snap4(labelPos.x - maskW / 2)}" y="${snap4(labelPos.y - 9)}" width="${maskW}" height="18" rx="3" fill="${palette.bg}"/>
-  <text x="${snap4(labelPos.x)}" y="${snap4(labelPos.y + 3)}" fill="${palette.muted}" font-family="ui-monospace, monospace" font-size="9.5" font-weight="500" text-anchor="middle">${escapeXml(lbl)}</text>`
-      : ""
-  }`;
-    })
-    .join("");
+    edgePaths.push(
+      `  <path d="${d}" fill="none" stroke="${palette.edge}" stroke-width="1.5"${dash} marker-end="url(#arrow)"/>`
+    );
+    if (lbl) {
+      edgeLabels.push(
+        `  <rect x="${snap4(labelPos.x - maskW / 2)}" y="${snap4(labelPos.y - 9)}" width="${maskW}" height="18" rx="3" fill="${palette.bg}"/>\n  <text x="${snap4(labelPos.x)}" y="${snap4(labelPos.y + 3)}" fill="${palette.muted}" font-family="ui-monospace, monospace" font-size="9.5" font-weight="500" text-anchor="middle">${escapeXml(lbl)}</text>`
+      );
+    }
+  });
+  const edgePathSvg = edgePaths.join("\n");
+  const edgeLabelSvg = edgeLabels.join("\n");
 
-  // Node Cards (rendered strictly after zones & arrows, text strictly after card rect)
+  // Node Cards (rendered strictly after zones & arrow paths, text strictly after card rect)
   const nodeSvg = boxes
     .map((b) => {
       const stroke = b.accent ? palette.accent : palette.border;
@@ -471,7 +473,8 @@ export function compileEditorialJsonToSvg(
   <text x="48" y="38" fill="${palette.text}" font-family="ui-sans-serif, system-ui, sans-serif" font-size="16" font-weight="600">${escapeXml(title)}</text>
   <text x="48" y="58" fill="${palette.muted}" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12">${escapeXml(subtitle)}</text>
   ${zoneSvg}
-  ${edgeSvg}
+  ${edgePathSvg}
   ${nodeSvg}
+  ${edgeLabelSvg}
 </svg>`;
 }
