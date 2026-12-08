@@ -81,41 +81,31 @@ export function buildEditorialDiagramDirective(
   const diagType = detectEditorialDiagramType(query);
   const typeRule = TYPE_LAYOUT_GUIDES[diagType];
 
-  const palette =
-    skin === "terminal"
-      ? {
-          bg: "#0a0a0a",
-          node: "#141414",
-          zone: "#111111",
-          border: "#2b2b2b",
-          text: "#f5f5f5",
-          muted: "#9a9a9a",
-          accent: "#ff5a36",
-        }
-      : {
-          bg: "#0d0d10",
-          node: "#18181b",
-          zone: "#121216",
-          border: "#52525b",
-          text: "#f4f4f5",
-          muted: "#a1a1aa",
-          accent: "#f08a59",
-        };
-
   return `
 
 [EDITORIAL DIAGRAM SPECIFICATION — TYPE: ${diagType.toUpperCase()}]:
-Render the diagram as a SINGLE self-contained accessible SVG inside a fenced \`\`\`lot-svg code block (NOT Mermaid).
-Layout pattern (${diagType}): ${typeRule}
+Output a SINGLE valid JSON diagram specification inside a fenced \`\`\`lot-svg code block (LOT's 4px-grid renderer compiles it directly into an accessible monochrome SVG; do NOT emit raw SVG XML or Mermaid).
+Pattern guidance (${diagType}): ${typeRule}
 
-Strict SVG Construction Rules:
-1. Root tag: \`<svg viewBox="0 0 960 520" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="lot-diag-title lot-diag-desc">\`
-2. First children MUST be \`<title id="lot-diag-title">...</title>\` and \`<desc id="lot-diag-desc">...</desc>\`, followed by:
-   \`<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M 0 1 L 9 5 L 0 9 z" fill="#71717a"/></marker></defs>\`
-3. Paint order: Canvas background \`<rect x="0" y="0" width="960" height="520" fill="${palette.bg}"/>\` -> optional outer zone frames (\`fill="${palette.zone}" stroke="${palette.border}" stroke-dasharray="4 4" rx="8"\`, enclosing member cards cleanly with >=24px inner padding) -> orthogonal \`<path marker-end="url(#arrow)" fill="none" stroke="#71717a" stroke-width="1.5"/>\` connectors -> opaque label mask \`<rect fill="${palette.bg}" .../>\` + uppercase connector text (<=14 chars, 10px monospace) -> node \`<rect>\` cards + node labels.
-4. 4px Structural Grid & Non-Overlapping Coordinates: Use exact multiples of 4 (node width 168–200, height 68–80; >=48px gap between sibling nodes, e.g. columns x=48, 280, 512, 728 and rows y=96, 232, 368). Use \`rx="6"\` and \`stroke-width="1"\` (\`stroke="${palette.border}"\`, \`fill="${palette.node}"\`). ZERO box-shadows or drop-shadow filters.
-5. Complexity Budget: Keep total leaf nodes <= 9 and total arrows <= 12. Highlight at most 1–2 focal nodes with \`stroke="${palette.accent}"\`. Text colors: title/primary \`fill="${palette.text}"\`, sublabels \`fill="${palette.muted}"\`.
-6. Orthogonal Connectors ONLY: Connect exact edge midpoints (\`M x2 yMid H midX V nextYMid H nextX\` or \`M xMid y2 V nextY\`) using right angles or smooth \`Q\` elbows (` + "`r=8`" + `). Arrows must NEVER pass behind non-endpoint nodes or detach from card borders.
-7. Security: Emit ONLY inside \`\`\`lot-svg (NEVER \`\`\`lot or \`\`\`mermaid). Pure static SVG geometry/typography ONLY — no \`<script>\`, no \`<foreignObject>\`, no external URLs, no \`on*\` attributes.
-Follow the diagram with a concise 3–5 bullet architectural explanation.`;
+Required JSON Schema inside \`\`\`lot-svg:
+{
+  "type": "${diagType}",
+  "title": "Short Diagram Title (<= 48 chars)",
+  "subtitle": "Concise 1-line architecture summary (<= 80 chars)",
+  "skin": "${skin}",
+  "zones": [{ "label": "Zone Name", "nodes": ["id1", "id2"] }],
+  "nodes": [
+    { "id": "id1", "label": "Primary Name", "sub": "Protocol / Role", "col": 0, "row": 0 },
+    { "id": "id2", "label": "Focal Service", "sub": "Core Engine", "col": 1, "row": 0, "accent": true }
+  ],
+  "edges": [
+    { "from": "id1", "to": "id2", "label": "SHORT ACTION" }
+  ]
+}
+
+Strict Constraints:
+1. Keep total \`nodes\` <= 9 and \`edges\` <= 12. Highlight 1–2 focal nodes with \`"accent": true\`.
+2. Assign logical grid columns \`col\` (0..3) and rows \`row\` (0..2) so flows read cleanly left-to-right or top-to-bottom with ZERO duplicate \`(col, row)\` slots (for sequence diagrams, list actors in left-to-right \`nodes\` order and sequential steps in \`edges\`, optionally \`"dashed": true\` for responses).
+3. Keep node \`label\` <= 20 chars, \`sub\` <= 24 chars, edge \`label\` <= 14 UPPERCASE chars. Keep JSON strictly valid (no trailing commas, no comments).
+Follow the \`\`\`lot-svg block with a concise 3–5 bullet architectural explanation.`;
 }

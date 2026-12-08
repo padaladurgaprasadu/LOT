@@ -130,7 +130,7 @@ export function verifyEditorialSvgGeometry(svgText: string): DiagramGeometryRepo
     // Skip full canvas backdrop, dashed zone containers, and tiny arrow-label masks
     if (w >= vbWidth * 0.88 && h >= vbHeight * 0.85) continue;
     if (/stroke-dasharray\s*=/i.test(attrs)) continue;
-    if (w < 68 && h < 26) continue;
+    if (w < 140 && h <= 24) continue;
     rects.push({ x, y, w, h });
   }
 

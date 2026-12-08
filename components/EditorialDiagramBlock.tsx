@@ -3,6 +3,7 @@
 import React, { useMemo, useState } from "react";
 import { Check, Code2, Copy, Download, Image as ImageIcon, Shapes, ShieldCheck } from "lucide-react";
 import { sanitizeEditorialSvg, verifyEditorialSvgGeometry } from "@/lib/diagrams/diagramVerifier";
+import { compileEditorialJsonToSvg } from "@/lib/diagrams/diagramRenderer";
 
 interface EditorialDiagramBlockProps {
   code: string;
@@ -17,7 +18,14 @@ export const EditorialDiagramBlock: React.FC<EditorialDiagramBlockProps> = ({
   const [copied, setCopied] = useState(false);
   const [exportingPng, setExportingPng] = useState(false);
 
-  const safeSvg = useMemo(() => sanitizeEditorialSvg(code), [code]);
+  const safeSvg = useMemo(() => {
+    const trimmed = (code || "").trim();
+    if (trimmed.startsWith("{")) {
+      const compiled = compileEditorialJsonToSvg(trimmed);
+      return compiled ? sanitizeEditorialSvg(compiled) : "";
+    }
+    return sanitizeEditorialSvg(trimmed);
+  }, [code]);
   const report = useMemo(
     () => (safeSvg ? verifyEditorialSvgGeometry(safeSvg) : null),
     [safeSvg]
@@ -172,9 +180,13 @@ export const EditorialDiagramBlock: React.FC<EditorialDiagramBlockProps> = ({
           className="p-3 sm:p-4 overflow-x-auto flex justify-center [&_svg]:max-w-full [&_svg]:h-auto"
           dangerouslySetInnerHTML={{ __html: safeSvg }}
         />
+      ) : !showCode && isStreaming ? (
+        <div className="px-4 py-8 text-center text-xs font-mono text-zinc-400">
+          Compiling 4px-grid editorial diagram...
+        </div>
       ) : (
         <pre className="p-4 text-xs font-mono overflow-x-auto text-zinc-300 leading-relaxed">
-          <code>{code}</code>
+          <code>{safeSvg || code}</code>
         </pre>
       )}
     </div>

@@ -27,6 +27,7 @@ import { ThreeSceneRunner } from "./ThreeSceneRunner";
 import { DiffViewer } from "./DiffViewer";
 import { InlineMermaidBlock } from "./InlineMermaidBlock";
 import { EditorialDiagramBlock } from "./EditorialDiagramBlock";
+import { isEditorialDiagramJson } from "@/lib/diagrams/diagramRenderer";
 import { ThinkingBlock } from "./chat/ThinkingBlock";
 import { auditCodeSecurity, SecurityVulnerability } from "@/lib/security/strixSecurityAuditor";
 import { StreamingText } from "@/components/assistant-ui/elements/streaming-text";
@@ -715,7 +716,9 @@ export const MessageItem: React.FC<MessageItemProps> = ({
                 // Inline Editorial 4px-Grid SVG Diagrams (diagram-design architecture)
                 if (
                   language === "lot-svg" ||
+                  language === "lot-diagram" ||
                   (language === "svg" && /<svg\b[\s\S]*viewBox=/i.test(codeText)) ||
+                  (language === "json" && isEditorialDiagramJson(codeText)) ||
                   (["lot", "xml"].includes(language) &&
                     trimmedSvg.startsWith("<svg") &&
                     /<svg\b[\s\S]*viewBox=/i.test(codeText))
