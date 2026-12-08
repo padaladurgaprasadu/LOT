@@ -182,16 +182,50 @@ export function AuthModal({
           }
         }
       } else {
-        // Instant local auth fallback before Supabase keys are added
-        loginLocally();
+        // Strict server-verified credential auth when Supabase is not configured
+        const endpoint = mode === "signup" ? "/api/auth/signup" : "/api/auth/signin";
+        const authRes = await fetch(endpoint, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(
+            mode === "signup"
+              ? {
+                  name: (name || extractFirstName(null, email) || "User").trim(),
+                  email: email.trim().toLowerCase(),
+                  password,
+                }
+              : {
+                  email: email.trim().toLowerCase(),
+                  password,
+                }
+          ),
+        });
+        const authData = await authRes.json().catch(() => ({}));
+        if (!authRes.ok || !authData?.user) {
+          throw new Error(authData?.error || "Authentication failed. Check your credentials.");
+        }
+        const serverUser: LotUser = {
+          id: String(authData.user.id),
+          email: String(authData.user.email || email),
+          name: String(authData.user.name || "User"),
+          plan: "free",
+        };
+        setLocalUser(serverUser);
+        onSuccess?.(serverUser);
+        onAuthSuccess?.({
+          id: serverUser.id,
+          name: serverUser.name,
+          email: serverUser.email,
+          isLoggedIn: true,
+        });
+        onClose();
       }
     } catch (err: any) {
-      if (isNetworkFailure(err)) {
-        console.warn("[LOT Auth] Supabase cloud unreachable. Falling back to sovereign local login:", err);
-        loginLocally();
-        return;
-      }
-      setError(err?.message || "Authentication failed. Please try again.");
+      setError(
+        isNetworkFailure(err)
+          ? "Network error while verifying credentials. Please check your connection and try again."
+          : err?.message || "Authentication failed. Please try again."
+      );
     } finally {
       setLoading(false);
     }

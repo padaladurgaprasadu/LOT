@@ -17,6 +17,7 @@ import {
   SlidersHorizontal,
 } from "lucide-react";
 import { IndustryFocus } from "@/lib/types";
+import { getAuthHeaders } from "@/lib/authClient";
 
 interface PluginsModalProps {
   isOpen: boolean;
@@ -71,7 +72,12 @@ export const PluginsModal: React.FC<PluginsModalProps> = ({
     try {
       const formData = new FormData();
       formData.append("audio", file, file.name);
-      const res = await fetch("/api/voice", { method: "POST", body: formData });
+      const authHeaders = await getAuthHeaders();
+      const res = await fetch("/api/voice", {
+        method: "POST",
+        headers: authHeaders,
+        body: formData,
+      });
       if (res.ok) {
         const data = await res.json();
         const transcript = typeof data?.text === "string" ? data.text.trim() : "";

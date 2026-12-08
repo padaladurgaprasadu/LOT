@@ -1,11 +1,21 @@
 // app/api/sandbox/execute/route.ts
 import { NextRequest, NextResponse } from "next/server";
 import { executeInSandbox, SandboxExecutionRequest } from "@/lib/sandbox/e2bRunner";
+import { enforceStrictApiSecurity } from "@/lib/platform/security";
 
 export const runtime = "nodejs";
 
 export async function POST(req: NextRequest) {
   try {
+    const security = await enforceStrictApiSecurity(req, {
+      routeTag: "sandbox",
+      requireAuth: true,
+      authRpm: 15,
+    });
+    if (!security.ok) {
+      return security.response;
+    }
+
     const body: SandboxExecutionRequest = await req.json();
 
     if (!body.code || !body.code.trim()) {

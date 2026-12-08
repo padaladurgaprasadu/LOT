@@ -32,6 +32,7 @@ import {
 } from '@/lib/intelligence/urlAndYoutubeExtractor';
 import { auditCitationsAgainstSources } from '@/lib/intelligence/citationVerifier';
 import { rewriteSearchQuery, SearchFocusMode } from '@/lib/queryRewriter';
+import { enforceStrictApiSecurity } from '@/lib/platform/security';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -98,6 +99,15 @@ async function generateJsonList(
 
 export async function POST(req: Request) {
   try {
+    const security = await enforceStrictApiSecurity(req, {
+      routeTag: 'deep-research',
+      requireAuth: true,
+      authRpm: 15,
+    });
+    if (!security.ok) {
+      return security.response;
+    }
+
     const body = await req.json().catch(() => ({}));
     const rawQuery =
       typeof body.query === 'string' && body.query.trim()

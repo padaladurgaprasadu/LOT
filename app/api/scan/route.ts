@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { verifySession } from "@/lib/platform/auth";
+import { enforceStrictApiSecurity } from "@/lib/platform/security";
 import {
   NIM_BASE_URL,
   VERIFIED_NIM_MODELS,
@@ -18,7 +18,15 @@ export const dynamic = "force-dynamic";
 
 export async function POST(req: NextRequest) {
   try {
-    const session = await verifySession(req);
+    const security = await enforceStrictApiSecurity(req, {
+      routeTag: "scan",
+      requireAuth: true,
+      authRpm: 20,
+    });
+    if (!security.ok) {
+      return security.response;
+    }
+
     const body = await req.json().catch(() => null);
     if (!body || typeof body !== "object" || typeof body.filename !== "string") {
       return NextResponse.json(
@@ -29,7 +37,7 @@ export async function POST(req: NextRequest) {
 
     const filename: string = body.filename;
     const mimeType: string = typeof body.mimeType === "string" ? body.mimeType : "";
-    const userId: string = typeof body.userId === "string" && body.userId ? body.userId : session.sessionId;
+    const userId: string = security.auth?.userId || "authenticated_user";
     const prompt: string =
       typeof body.prompt === "string" && body.prompt.trim()
         ? body.prompt.trim()

@@ -2,7 +2,7 @@
 // Autonomous Coding Endpoint (lotCodeEngine)
 import { NextRequest, NextResponse } from "next/server";
 import { verifyWorkspaceSession } from "@/lib/platform/auth";
-import { checkRateLimit } from "@/lib/platform/rateLimiter";
+import { enforceStrictApiSecurity } from "@/lib/platform/security";
 import {
   LotCodeEngine,
   extractReactArtifact,
@@ -22,10 +22,15 @@ export async function POST(req: NextRequest) {
   let isEphemeral = false;
 
   try {
-    const session = verifyWorkspaceSession(req.headers);
-    if (!checkRateLimit(session.sessionId)) {
-      return NextResponse.json({ error: "Rate limit exceeded. Try again in a moment." }, { status: 429 });
+    const security = await enforceStrictApiSecurity(req, {
+      routeTag: "coding",
+      requireAuth: true,
+      authRpm: 20,
+    });
+    if (!security.ok) {
+      return security.response;
     }
+    verifyWorkspaceSession(req.headers);
 
     const body = await req.json();
     const {

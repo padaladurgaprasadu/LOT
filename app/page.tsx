@@ -19,7 +19,7 @@ import { LotBrowserAgent } from "../components/LotBrowserAgent";
 import { AgentFile, AgentStep } from "@/lib/lotSuperAgent";
 import { FileDiffRecord, parseLiveAgentStream } from "@/lib/agentPatcher";
 import { LotUser, getLocalUser, setLocalUser, supabase, isSupabaseConfigured, extractFirstName, getAuthHeaders } from "@/lib/authClient";
-import { saveChatSession, deleteChatSession } from "@/lib/chatStorage";
+import { saveChatSession, deleteChatSession, getAllChatSessions } from "@/lib/chatStorage";
 import { pushSessionToCloud, deleteSessionFromCloud, syncAllSessionsWithCloudDetailed, isValidSupabaseUuid } from "@/lib/cloudSync";
 import { subscribeCrossDeviceSync } from "@/lib/lotSyncClient";
 import { LearnedSkill, selectRelevantSkills } from "@/lib/scannerEngine";
@@ -276,6 +276,23 @@ export default function Home() {
     } else if (storedConvs.length > 0) {
       setActiveConvId(storedConvs[0].id);
     }
+
+    // Hydrate richer/fuller chat sessions from IndexedDB when localStorage was compacted
+    getAllChatSessions()
+      .then((idbSessions) => {
+        if (!isMounted || !Array.isArray(idbSessions) || idbSessions.length === 0) return;
+        setConversations((prev) => {
+          const map = new Map<string, Conversation>();
+          for (const c of idbSessions) {
+            if (c?.id) map.set(c.id, c as Conversation);
+          }
+          for (const c of prev) {
+            if (c?.id && !map.has(c.id)) map.set(c.id, c);
+          }
+          return Array.from(map.values()).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+        });
+      })
+      .catch(() => {});
 
     return () => {
       isMounted = false;
@@ -1053,8 +1070,12 @@ export default function Home() {
       });
 
       if (response.status === 401) {
+        const errJson = await response.json().catch(() => ({}));
+        const reason =
+          errJson?.error || "Authentication required. Please sign in or create an account.";
+        setAuthReason(reason);
         setAuthOpen(true);
-        throw new Error("Authentication required. Please sign in or create an account.");
+        throw new Error(reason);
       }
 
       if (!response.ok) {

@@ -6,7 +6,7 @@ import {
   AgentId,
 } from '@/lib/lotSwarmOrchestrator';
 import { generateAiderRepoMap, WorkspaceFile } from '@/lib/repoMap';
-import { VERIFIED_NIM_MODELS, getNimApiKeyPool } from '@/lib/intelligence/nimCatalog';
+import { enforceStrictApiSecurity } from '@/lib/platform/security';
 
 export const runtime = 'nodejs';
 
@@ -23,14 +23,13 @@ function getOpenAIClient(): OpenAI {
     });
   }
 
-  const nimKey = getNimApiKeyPool()[0];
   const apiKey =
-    nimKey ||
+    process.env.NVIDIA_API_KEY ||
     process.env.OPENROUTER_API_KEY ||
     process.env.GROQ_API_KEY ||
     'dummy_key';
 
-  const baseURL = nimKey
+  const baseURL = process.env.NVIDIA_API_KEY
     ? 'https://integrate.api.nvidia.com/v1'
     : process.env.OPENROUTER_API_KEY
     ? 'https://openrouter.ai/api/v1'
@@ -52,13 +51,22 @@ INTER-AGENT SWARM PROTOCOL:
 
 export async function POST(req: Request) {
   try {
+    const security = await enforceStrictApiSecurity(req, {
+      routeTag: 'swarm',
+      requireAuth: true,
+      authRpm: 15,
+    });
+    if (!security.ok) {
+      return security.response;
+    }
+
     const {
       prompt = '',
       files = {} as Record<string, WorkspaceFile>,
       selectedAgents = [] as AgentId[],
     } = await req.json();
 
-    const pipeline = planAgentSwarmPipeline(prompt, selectedAgents).slice(0, 2);
+    const pipeline = planAgentSwarmPipeline(prompt, selectedAgents);
     const { repoMapString } = generateAiderRepoMap(files, prompt);
 
     const client = getOpenAIClient();
@@ -80,39 +88,35 @@ export async function POST(req: Request) {
           controller.enqueue(encoder.encode(headerBanner));
 
           let currentAgentOutput = '';
-          const candidateModels = Array.from(new Set([
-            VERIFIED_NIM_MODELS.CODING_FLASH,
-            VERIFIED_NIM_MODELS.EVERYDAY_FAST,
-            VERIFIED_NIM_MODELS.TOOLS_MULTIMODAL,
+          const candidateModels = [
             agent.preferredModel,
+            'meta/llama-3.3-70b-instruct',
             'meta-llama/llama-3.3-70b-instruct',
+            'qwen/qwen-2.5-coder-32b-instruct',
             'llama-3.3-70b-versatile',
-          ]));
+          ];
 
           let agentSucceeded = false;
           for (const modelCandidate of candidateModels) {
             try {
-              const res = await client.chat.completions.create(
-                {
-                  model: modelCandidate,
-                  temperature: agent.temperature,
-                  max_tokens: 1800,
-                  stream: true,
-                  messages: [
-                    {
-                      role: 'system',
-                      content: `${agent.systemInstruction}\n${INTER_AGENT_PROTOCOL}`,
-                    },
-                    {
-                      role: 'user',
-                      content: `${repoMapString}\n\n[SHARED SWARM BUS FROM PREVIOUS AGENTS]:\n${
-                        sharedSwarmBus || 'You are the first agent in the chain.'
-                      }\n\n[USER TASK]:\n${prompt}`,
-                    },
-                  ],
-                },
-                { signal: AbortSignal.timeout(18000) }
-              );
+              const res = await client.chat.completions.create({
+                model: modelCandidate,
+                temperature: agent.temperature,
+                max_tokens: 2200,
+                stream: true,
+                messages: [
+                  {
+                    role: 'system',
+                    content: `${agent.systemInstruction}\n${INTER_AGENT_PROTOCOL}`,
+                  },
+                  {
+                    role: 'user',
+                    content: `${repoMapString}\n\n[SHARED SWARM BUS FROM PREVIOUS AGENTS]:\n${
+                      sharedSwarmBus || 'You are the first agent in the chain.'
+                    }\n\n[USER TASK]:\n${prompt}`,
+                  },
+                ],
+              });
 
               for await (const chunk of res) {
                 const delta = chunk.choices?.[0]?.delta?.content || '';

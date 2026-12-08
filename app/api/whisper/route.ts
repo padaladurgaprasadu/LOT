@@ -1,14 +1,21 @@
 import { NextRequest, NextResponse } from "next/server";
 import { transcribeAudioWithWhisper } from "@/lib/whisper";
-import { verifyJwt } from "@/lib/auth";
+import { enforceStrictApiSecurity } from "@/lib/platform/security";
 
 export const runtime = "nodejs";
 
+const MAX_AUDIO_BYTES = 15 * 1024 * 1024;
+
 export async function POST(req: NextRequest) {
   try {
-    const token = req.cookies.get("lot_session_token")?.value;
-    const session = token ? verifyJwt(token) : null;
-    // Permit anonymous guest sessions to transcribe voice inputs seamlessly
+    const security = await enforceStrictApiSecurity(req, {
+      routeTag: "whisper",
+      requireAuth: true,
+      authRpm: 20,
+    });
+    if (!security.ok) {
+      return security.response;
+    }
 
     const contentType = req.headers.get("content-type") || "";
 
@@ -18,6 +25,9 @@ export async function POST(req: NextRequest) {
 
       if (!file) {
         return NextResponse.json({ error: "No audio file provided" }, { status: 400 });
+      }
+      if (file.size > MAX_AUDIO_BYTES) {
+        return NextResponse.json({ error: "Audio file exceeds 15MB limit" }, { status: 413 });
       }
 
       const bytes = await file.arrayBuffer();

@@ -1,5 +1,6 @@
 // lib/chatStorage.ts
 import { Message } from "./types";
+import { compactConversationForLocalStorage, setStoredConversations } from "./storage";
 
 export interface ChatSession {
   id: string;
@@ -60,19 +61,20 @@ function getDB(): Promise<IDBDatabase | null> {
 export async function saveChatSession(session: ChatSession): Promise<void> {
   if (!isBrowser()) return;
 
-  // 1. Always sync to localStorage for immediate UI reads
+  // 1. Sync compact preview safely to localStorage without throwing QuotaExceededError
   try {
     const raw = localStorage.getItem(LOCAL_STORAGE_BACKUP_KEY);
     const list: ChatSession[] = raw ? JSON.parse(raw) : [];
-    const idx = list.findIndex((s) => s.id === session.id);
+    const compacted = compactConversationForLocalStorage(session, 50);
+    const idx = list.findIndex((s) => s.id === compacted.id);
     if (idx >= 0) {
-      list[idx] = session;
+      list[idx] = compacted;
     } else {
-      list.unshift(session);
+      list.unshift(compacted);
     }
-    localStorage.setItem(LOCAL_STORAGE_BACKUP_KEY, JSON.stringify(list));
+    setStoredConversations(list as any);
   } catch (e) {
-    console.warn("localStorage save error:", e);
+    console.warn("localStorage save fallback skipped:", e);
   }
 
   // 2. Save to IndexedDB (asynchronous high-capacity storage)
@@ -191,11 +193,13 @@ export function getActiveSessionId(): string | null {
 
 export function setActiveSessionId(id: string | null): void {
   if (!isBrowser()) return;
-  if (id) {
-    localStorage.setItem(ACTIVE_SESSION_KEY, id);
-    localStorage.setItem("lot_current_conv_id_v1", id);
-  } else {
-    localStorage.removeItem(ACTIVE_SESSION_KEY);
-    localStorage.removeItem("lot_current_conv_id_v1");
-  }
+  try {
+    if (id) {
+      localStorage.setItem(ACTIVE_SESSION_KEY, id);
+      localStorage.setItem("lot_current_conv_id_v1", id);
+    } else {
+      localStorage.removeItem(ACTIVE_SESSION_KEY);
+      localStorage.removeItem("lot_current_conv_id_v1");
+    }
+  } catch {}
 }

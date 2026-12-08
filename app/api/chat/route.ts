@@ -25,7 +25,7 @@
 
 import { NextResponse } from "next/server";
 import { verifySession, SessionContext } from "@/lib/platform/auth";
-import { checkRateLimit, getRateLimitHeaders, RateLimitResult } from "@/lib/platform/rateLimiter";
+import { enforceStrictApiSecurity } from "@/lib/platform/security";
 import { classifyQueryIntent, IntentClassification, QueryIntent } from "@/lib/intelligence/queryRouter";
 import { performWebGrounding, WebSearchResult } from "@/lib/intelligence/webSearch";
 import {
@@ -202,30 +202,23 @@ export async function POST(req: Request): Promise<Response> {
       }
     }
 
-    // 2. Platform Services Integration: Auth Session Verification & Rate Limiting
+    // 2. Strict Platform Security Gate: Origin Integrity + Auth + Distributed IP/User Limits
+    const security = await enforceStrictApiSecurity(req, {
+      routeTag: "chat",
+      requireAuth: false,
+      authRpm: 30,
+      guestRpm: 12,
+      guestHourlyLimit: 15,
+    });
+    if (!security.ok) {
+      return security.response;
+    }
+
     const session: SessionContext = await verifySession(req);
     const sessionId =
-      req.headers.get("x-session-id") ||
-      req.headers.get("x-lot-session-id") ||
-      body.sessionId ||
+      security.auth?.userId ||
       session.sessionId;
-
-    // Sliding-window rate limit: 30 requests per 60,000ms
-    const rateLimit: RateLimitResult = checkRateLimit(sessionId, 30, 60000);
-    const rateHeaders = getRateLimitHeaders(rateLimit);
-
-    if (!rateLimit.allowed) {
-      return NextResponse.json(
-        { error: "Rate limit exceeded" },
-        {
-          status: 429,
-          headers: {
-            ...rateHeaders,
-            "X-Session-Id": sessionId,
-          },
-        }
-      );
-    }
+    const rateHeaders = security.rateHeaders;
 
     // 3. Intent Classification (with NFKC Indic/Hinglish normalization)
     const rawMessages: Array<{ role: string; content: string }> = body.messages;
@@ -497,20 +490,6 @@ export async function POST(req: Request): Promise<Response> {
         onStage?.("searching", [query]);
         try {
           searchResults = await performWebGrounding(query);
-          if (searchResults.length > 0) {
-            liveSources = searchResults.slice(0, 5).map((r) => {
-              let domain = "web";
-              try {
-                domain = new URL(r.url).hostname.replace(/^www\./, "");
-              } catch {}
-              return {
-                title: r.title,
-                url: r.url,
-                snippet: sanitizeUntrustedWebText(r.snippet),
-                domain,
-              };
-            });
-          }
         } catch (groundingErr) {
           console.warn("[LOT CHAT] Grounding search failed gracefully:", groundingErr);
           searchResults = [];
@@ -529,12 +508,6 @@ Follow these strict rules in every response:
    - Start directly with a clear, high-value, structured answer.
    - NEVER narrate your internal thought process, prompt rules, or formatting plan (e.g., NEVER write "The user is asking...", "I need to output a HERO tag...", or "Provide follow-ups at the end.").
    - Use clean Markdown: bold key terms, structured bullet points, and numbered steps.
-   - For Data Science / Analytics / ML queries, write complete reproducible Python code using NumPy, Pandas, SciPy, scikit-learn, and Matplotlib (with plt.show() for plots) so users can execute it in browser Pyodide WASM.
-   - When comparing architectures, frameworks, or travel choices, include concise decision trade-offs (cost, latency, reliability, constraints).
-   - For Travel Plans, Trains (IRCTC), Buses, Flights, or Nearby Hotels/Stays:
-     * Ground schedules, stations, distances, and hotels strictly in the live web search sources above.
-     * Compare realistic options in a clean Markdown table; NEVER fabricate confirmed PNR numbers or invent prices absent from sources (write "Verify live fare on portal" when needed).
-     * Include ONE structured action JSON block (\`\`\`action ... \`\`\`) with service ("train_booking" | "bus_booking" | "flight_booking" | "hotel_booking" | "travel_itinerary"), origin, destination, date, bookingUrl (verified or official portal URL), and fareNote for Human-in-the-Loop confirmation.
    - For code, always write complete, production-ready code inside language-tagged code blocks (e.g. \`\`\`python, \`\`\`tsx).
    - When explaining system architectures, workflows, state machines, or processes, you can include clean \`\`\`mermaid diagrams (\`flowchart TD\`, \`sequenceDiagram\`, \`erDiagram\`) — quote node labels containing parentheses or special characters.
    - For multi-term math equations or derivations, use standard \`$$...$$\` display blocks or \`$...$\` inline LaTeX (escape literal dollar amounts as \\$100).

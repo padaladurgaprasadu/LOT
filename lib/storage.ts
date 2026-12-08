@@ -24,9 +24,55 @@ export function getStoredModel(): string {
   return localStorage.getItem(KEYS.SELECTED_MODEL) || DEFAULT_MODEL_ID;
 }
 
+export function safeLocalStorageSet(key: string, value: string): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    localStorage.setItem(key, value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function compactConversationForLocalStorage<T extends { messages?: any[] }>(
+  conv: T,
+  maxMessages = 60
+): T {
+  if (!conv || !Array.isArray(conv.messages)) return conv;
+  const recentMessages =
+    conv.messages.length > maxMessages ? conv.messages.slice(-maxMessages) : conv.messages;
+
+  return {
+    ...conv,
+    messages: recentMessages.map((m) => {
+      if (!m || typeof m !== "object") return m;
+      const nextMsg: any = { ...m };
+      if (nextMsg.attachment && typeof nextMsg.attachment === "object") {
+        const att = { ...nextMsg.attachment };
+        if (typeof att.dataUrl === "string" && att.dataUrl.length > 2048) {
+          att.dataUrl = "";
+        }
+        if (typeof att.extractedText === "string" && att.extractedText.length > 4000) {
+          att.extractedText = att.extractedText.slice(0, 4000);
+        }
+        nextMsg.attachment = att;
+      }
+      if (typeof nextMsg.content === "string" && nextMsg.content.length > 32000) {
+        nextMsg.content = nextMsg.content.slice(0, 32000);
+      }
+      if (nextMsg.heroImage && Array.isArray(nextMsg.heroImage.images)) {
+        nextMsg.heroImage = {
+          ...nextMsg.heroImage,
+          images: nextMsg.heroImage.images.slice(0, 3),
+        };
+      }
+      return nextMsg;
+    }),
+  };
+}
+
 export function setStoredModel(modelId: string): void {
-  if (typeof window === "undefined") return;
-  localStorage.setItem(KEYS.SELECTED_MODEL, modelId);
+  safeLocalStorageSet(KEYS.SELECTED_MODEL, modelId);
 }
 
 export function getStoredUserProfile(): UserProfile {
@@ -45,8 +91,7 @@ export function getStoredUserProfile(): UserProfile {
 }
 
 export function setStoredUserProfile(profile: UserProfile): void {
-  if (typeof window === "undefined") return;
-  localStorage.setItem(KEYS.USER_PROFILE, JSON.stringify(profile));
+  safeLocalStorageSet(KEYS.USER_PROFILE, JSON.stringify(profile));
 }
 
 export function getStoredConversations(): Conversation[] {
@@ -75,21 +120,46 @@ export function getStoredConversations(): Conversation[] {
 
 export function setStoredConversations(conversations: Conversation[]): void {
   if (typeof window === "undefined") return;
-  localStorage.setItem(KEYS.CONVERSATIONS, JSON.stringify(conversations));
+  const safeList = Array.isArray(conversations) ? conversations : [];
+  const caps = Array.from(
+    new Set([Math.min(safeList.length, 30), 15, 8, 3, 1].filter((n) => n >= 0))
+  );
+
+  for (const cap of caps) {
+    const slice = safeList.slice(0, cap).map((c) => compactConversationForLocalStorage(c, 50));
+    try {
+      localStorage.setItem(KEYS.CONVERSATIONS, JSON.stringify(slice));
+      return;
+    } catch {
+      // Progressively evict oldest entries until storage quota fits without crashing UI
+    }
+  }
+
+  // Last-resort minimal current conversation slice (latest 6 text-only messages)
+  if (safeList.length > 0) {
+    const minimal = [compactConversationForLocalStorage(safeList[0], 6)];
+    safeLocalStorageSet(KEYS.CONVERSATIONS, JSON.stringify(minimal));
+  }
 }
 
 export function getStoredCurrentConvId(): string | null {
   if (typeof window === "undefined") return null;
-  return localStorage.getItem(KEYS.CURRENT_CONV_ID);
+  try {
+    return localStorage.getItem(KEYS.CURRENT_CONV_ID);
+  } catch {
+    return null;
+  }
 }
 
 export function setStoredCurrentConvId(id: string | null): void {
   if (typeof window === "undefined") return;
-  if (id) {
-    localStorage.setItem(KEYS.CURRENT_CONV_ID, id);
-  } else {
-    localStorage.removeItem(KEYS.CURRENT_CONV_ID);
-  }
+  try {
+    if (id) {
+      localStorage.setItem(KEYS.CURRENT_CONV_ID, id);
+    } else {
+      localStorage.removeItem(KEYS.CURRENT_CONV_ID);
+    }
+  } catch {}
 }
 
 export function getStoredProjects(): Project[] {
@@ -116,8 +186,7 @@ export function getStoredProjects(): Project[] {
 }
 
 export function setStoredProjects(projects: Project[]): void {
-  if (typeof window === "undefined") return;
-  localStorage.setItem(KEYS.PROJECTS, JSON.stringify(projects));
+  safeLocalStorageSet(KEYS.PROJECTS, JSON.stringify(projects));
 }
 
 export function getStoredTasks(): ScheduledTask[] {
@@ -132,8 +201,7 @@ export function getStoredTasks(): ScheduledTask[] {
 }
 
 export function setStoredTasks(tasks: ScheduledTask[]): void {
-  if (typeof window === "undefined") return;
-  localStorage.setItem(KEYS.TASKS, JSON.stringify(tasks));
+  safeLocalStorageSet(KEYS.TASKS, JSON.stringify(tasks));
 }
 
 export function getStoredMemories(): string[] {
@@ -158,7 +226,7 @@ export function setStoredMemories(memories: string[]): void {
     .filter((m) => typeof m === "string" && m.trim().length > 0)
     .map((m) => m.trim().slice(0, 360))
     .slice(0, 25);
-  localStorage.setItem(KEYS.PORTABLE_MEMORIES, JSON.stringify(clean));
+  safeLocalStorageSet(KEYS.PORTABLE_MEMORIES, JSON.stringify(clean));
 }
 
 export function addStoredMemory(fact: string): string[] {

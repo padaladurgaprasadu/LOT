@@ -9,12 +9,22 @@
  */
 
 import { globalDualModelOrchestrator } from '@/lib/agent/dualModelOrchestrator';
+import { enforceStrictApiSecurity } from '@/lib/platform/security';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 export async function POST(req: Request) {
   try {
+    const security = await enforceStrictApiSecurity(req, {
+      routeTag: 'agent',
+      requireAuth: true,
+      authRpm: 20,
+    });
+    if (!security.ok) {
+      return security.response;
+    }
+
     const { messages = [], files = {} } = await req.json().catch(() => ({ messages: [], files: {} }));
     const lastUserMsg = messages[messages.length - 1]?.content || '';
 

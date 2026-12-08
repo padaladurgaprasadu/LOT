@@ -27,6 +27,7 @@ import {
 } from "lucide-react";
 import { Attachment, IndustryFocus } from "@/lib/types";
 import { LotOsMode } from "@/lib/lot-os/types";
+import { getAuthHeaders } from "@/lib/authClient";
 
 export interface ChatInputProps {
   onSendMessage: (
@@ -398,8 +399,10 @@ export const ChatInput: React.FC<ChatInputProps> = ({
       formData.append("audio", file, file.name);
 
       try {
+        const authHeaders = await getAuthHeaders();
         const res = await fetch("/api/voice", {
           method: "POST",
+          headers: authHeaders,
           body: formData,
         });
         if (res.ok) {
@@ -445,9 +448,10 @@ export const ChatInput: React.FC<ChatInputProps> = ({
       reader.onload = async (event) => {
         const dataUrl = event.target?.result as string;
         try {
+          const authHeaders = await getAuthHeaders();
           const res = await fetch("/api/scan", {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
+            headers: { "Content-Type": "application/json", ...authHeaders },
             body: JSON.stringify({
               filename: file.name,
               mimeType: file.type,

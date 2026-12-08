@@ -1,6 +1,7 @@
 // app/api/browser/route.ts
 import { NextRequest, NextResponse } from "next/server";
 import { runBrowserUseWorkflow } from "@/lib/agent/browserUseEngine";
+import { enforceStrictApiSecurity } from "@/lib/platform/security";
 
 export const runtime = "nodejs";
 
@@ -8,6 +9,15 @@ const LOCAL_FASTAPI_URL = process.env.LOCAL_FASTAPI_URL || "http://127.0.0.1:800
 
 export async function POST(req: NextRequest) {
   try {
+    const security = await enforceStrictApiSecurity(req, {
+      routeTag: "browser",
+      requireAuth: true,
+      authRpm: 15,
+    });
+    if (!security.ok) {
+      return security.response;
+    }
+
     const body = await req.json().catch(() => ({}));
     const { task = "", action = "run", cardId, authToken } = body;
 

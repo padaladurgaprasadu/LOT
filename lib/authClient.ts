@@ -116,11 +116,13 @@ export function getLocalUser(): LotUser | null {
 
 export function setLocalUser(user: LotUser | null) {
   if (typeof window === "undefined") return;
-  if (user) {
-    localStorage.setItem(LOCAL_USER_KEY, JSON.stringify(user));
-  } else {
-    localStorage.removeItem(LOCAL_USER_KEY);
-  }
+  try {
+    if (user) {
+      localStorage.setItem(LOCAL_USER_KEY, JSON.stringify(user));
+    } else {
+      localStorage.removeItem(LOCAL_USER_KEY);
+    }
+  } catch {}
 }
 
 export async function getAuthHeaders(): Promise<Record<string, string>> {

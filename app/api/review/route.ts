@@ -9,7 +9,7 @@
 
 import { NextResponse } from "next/server";
 import { verifySession } from "@/lib/platform/auth";
-import { checkRateLimit, getRateLimitHeaders } from "@/lib/platform/rateLimiter";
+import { enforceStrictApiSecurity } from "@/lib/platform/security";
 import {
   NIM_DEEP_CANDIDATES,
   VERIFIED_NIM_MODELS,
@@ -69,18 +69,19 @@ export async function POST(req: Request): Promise<Response> {
       );
     }
 
-    const session = await verifySession(req);
-    const sessionId =
-      req.headers.get("x-session-id") || body.sessionId || session.sessionId;
-    const rateLimit = checkRateLimit(sessionId, 30, 60000);
-    const rateHeaders = getRateLimitHeaders(rateLimit);
-
-    if (!rateLimit.allowed) {
-      return NextResponse.json(
-        { error: "Rate limit exceeded" },
-        { status: 429, headers: rateHeaders }
-      );
+    const security = await enforceStrictApiSecurity(req, {
+      routeTag: "review",
+      requireAuth: false,
+      authRpm: 30,
+      guestRpm: 10,
+      guestHourlyLimit: 15,
+    });
+    if (!security.ok) {
+      return security.response;
     }
+    const session = await verifySession(req);
+    const sessionId = security.auth?.userId || session.sessionId;
+    const rateHeaders = security.rateHeaders;
 
     const staticAuditText = collectDeterministicFindings(targetContent);
     const nimPool = getNimApiKeyPool();
