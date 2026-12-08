@@ -1,11 +1,12 @@
 "use client";
 
 import React, { useEffect, useId, useState } from "react";
-import { Check, Code2, Copy, GitFork } from "lucide-react";
+import { Check, Code2, Copy, GitFork, Shapes } from "lucide-react";
 
 interface InlineMermaidBlockProps {
   code: string;
   isStreaming?: boolean;
+  onUpgradeToEditorial?: (mermaidCode: string) => void;
 }
 
 /**
@@ -65,6 +66,7 @@ function sanitizeMermaidSyntax(raw: string): string {
 export const InlineMermaidBlock: React.FC<InlineMermaidBlockProps> = ({
   code,
   isStreaming = false,
+  onUpgradeToEditorial,
 }) => {
   const rawId = useId().replace(/[^a-zA-Z0-9_-]/g, "");
   const [svgHtml, setSvgHtml] = useState<string>("");
@@ -139,6 +141,17 @@ export const InlineMermaidBlock: React.FC<InlineMermaidBlockProps> = ({
           <span>mermaid</span>
         </div>
         <div className="flex items-center gap-1.5">
+          {!isStreaming && onUpgradeToEditorial && (
+            <button
+              type="button"
+              onClick={() => onUpgradeToEditorial(code)}
+              className="flex items-center gap-1 px-2 py-1 rounded text-[11px] text-zinc-300 hover:text-white hover:bg-zinc-800/60 transition-colors"
+              title="Redraw as crisp 4px-grid Editorial SVG"
+            >
+              <Shapes className="w-3.5 h-3.5" />
+              <span>Editorial</span>
+            </button>
+          )}
           {svgHtml && !renderFailed && (
             <button
               type="button"

@@ -26,6 +26,7 @@ import { Message } from "@/lib/types";
 import { ThreeSceneRunner } from "./ThreeSceneRunner";
 import { DiffViewer } from "./DiffViewer";
 import { InlineMermaidBlock } from "./InlineMermaidBlock";
+import { EditorialDiagramBlock } from "./EditorialDiagramBlock";
 import { ThinkingBlock } from "./chat/ThinkingBlock";
 import { auditCodeSecurity, SecurityVulnerability } from "@/lib/security/strixSecurityAuditor";
 import { StreamingText } from "@/components/assistant-ui/elements/streaming-text";
@@ -49,6 +50,7 @@ interface MessageItemProps {
   onSelectFollowUp?: (question: string) => void;
   onFeedback?: (message: Message, isPositive: boolean, userPrompt?: string) => void;
   onReviewMessage?: (message: Message, userPrompt?: string) => void;
+  onUpgradeDiagramToEditorial?: (mermaidCode: string) => void;
 }
 
 export function cleanAndNormalizeMarkdown(content: string): string {
@@ -242,6 +244,7 @@ export const MessageItem: React.FC<MessageItemProps> = ({
   onSelectFollowUp,
   onFeedback,
   onReviewMessage,
+  onUpgradeDiagramToEditorial,
 }) => {
   const [copied, setCopied] = useState(false);
   const [liked, setLiked] = useState<boolean | null>(null);
@@ -708,9 +711,23 @@ export const MessageItem: React.FC<MessageItemProps> = ({
                 const codeText = String(children).replace(/\n$/, "");
                 const language = match ? match[1] : "code";
 
+                // Inline Editorial 4px-Grid SVG Diagrams (diagram-design architecture)
+                if (
+                  language.toLowerCase() === "lot-svg" ||
+                  (language.toLowerCase() === "svg" && /<svg[\s\S]*viewBox=/i.test(codeText))
+                ) {
+                  return <EditorialDiagramBlock code={codeText} isStreaming={Boolean(isStreaming)} />;
+                }
+
                 // Inline Interactive Mermaid Architecture / Flow Diagrams
                 if (language.toLowerCase() === "mermaid") {
-                  return <InlineMermaidBlock code={codeText} isStreaming={Boolean(isStreaming)} />;
+                  return (
+                    <InlineMermaidBlock
+                      code={codeText}
+                      isStreaming={Boolean(isStreaming)}
+                      onUpgradeToEditorial={onUpgradeDiagramToEditorial}
+                    />
+                  );
                 }
 
                 // Cursor-Style Interactive Diff Viewer

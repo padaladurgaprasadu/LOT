@@ -15,6 +15,7 @@ import {
   Video,
   Music,
   SlidersHorizontal,
+  Shapes,
 } from "lucide-react";
 import { IndustryFocus } from "@/lib/types";
 import { getAuthHeaders } from "@/lib/authClient";
@@ -26,6 +27,8 @@ interface PluginsModalProps {
   onToggleDeepResearch: () => void;
   forceWebSearch: boolean;
   onToggleForceWebSearch: () => void;
+  editorialDiagram?: boolean;
+  onToggleEditorialDiagram?: () => void;
   searchFocus: IndustryFocus;
   onSelectSearchFocus: (focus: IndustryFocus) => void;
   onInsertPromptTemplate: (template: string) => void;
@@ -51,6 +54,8 @@ export const PluginsModal: React.FC<PluginsModalProps> = ({
   onToggleDeepResearch,
   forceWebSearch,
   onToggleForceWebSearch,
+  editorialDiagram = false,
+  onToggleEditorialDiagram,
   searchFocus,
   onSelectSearchFocus,
   onInsertPromptTemplate,
@@ -158,6 +163,26 @@ export const PluginsModal: React.FC<PluginsModalProps> = ({
                 </div>
                 {forceWebSearch && <Check className="w-3.5 h-3.5 text-white shrink-0" />}
               </button>
+
+              {onToggleEditorialDiagram && (
+                <button
+                  type="button"
+                  onClick={onToggleEditorialDiagram}
+                  className={`sm:col-span-2 flex items-center justify-between px-3.5 py-2.5 rounded-xl border text-left text-xs transition-colors ${
+                    editorialDiagram
+                      ? "border-zinc-500 bg-zinc-900 text-white"
+                      : "border-zinc-800/90 bg-[#121215] text-zinc-300 hover:border-zinc-700 hover:text-white"
+                  }`}
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <Shapes className="w-3.5 h-3.5 text-zinc-300 shrink-0" />
+                    <span className="truncate font-medium">
+                      Editorial SVG Diagrams (4px Grid &amp; Orthogonal Connectors)
+                    </span>
+                  </div>
+                  {editorialDiagram && <Check className="w-3.5 h-3.5 text-white shrink-0" />}
+                </button>
+              )}
             </div>
           </section>
 

@@ -18,6 +18,7 @@ import {
 import { normalizeIndicText, redactSecrets } from "@/lib/intelligence/policyGuard";
 import { synthesizeLocalDiagnostic } from "@/lib/intelligence/modelRotation";
 import { auditCodeSecurity } from "@/lib/security/strixSecurityAuditor";
+import { sanitizeEditorialSvg, verifyEditorialSvgGeometry } from "@/lib/diagrams/diagramVerifier";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -42,6 +43,16 @@ function collectDeterministicFindings(target: string): string {
   blocks.forEach((m, idx) => {
     const lang = (m[1] || "ts").toLowerCase();
     const code = m[2] || "";
+    if (lang === "lot-svg" || (lang === "svg" && /<svg[\s\S]*viewBox=/i.test(code))) {
+      const sanitized = sanitizeEditorialSvg(code);
+      const geom = verifyEditorialSvgGeometry(sanitized);
+      if (!geom.valid) {
+        for (const w of geom.warnings) {
+          findings.push(`- [Medium] Diagram Geometry (${lang}): ${w}`);
+        }
+      }
+      return;
+    }
     const vulns = auditCodeSecurity(code, `snippet_${idx + 1}.${lang}`);
     for (const v of vulns) {
       findings.push(`- [${v.severity}] ${v.category}: ${v.description} (Fix: ${v.remediation})`);

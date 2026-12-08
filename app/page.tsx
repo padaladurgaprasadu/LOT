@@ -20,6 +20,7 @@ import { AgentFile, AgentStep } from "@/lib/lotSuperAgent";
 import { FileDiffRecord, parseLiveAgentStream } from "@/lib/agentPatcher";
 import { LotUser, getLocalUser, setLocalUser, supabase, isSupabaseConfigured, extractFirstName, getAuthHeaders } from "@/lib/authClient";
 import { saveChatSession, deleteChatSession, getAllChatSessions } from "@/lib/chatStorage";
+import { extractMermaidAndDiagramToIr } from "@/lib/diagrams/diagramVerifier";
 import { pushSessionToCloud, deleteSessionFromCloud, syncAllSessionsWithCloudDetailed, isValidSupabaseUuid } from "@/lib/cloudSync";
 import { subscribeCrossDeviceSync } from "@/lib/lotSyncClient";
 import { LearnedSkill, selectRelevantSkills } from "@/lib/scannerEngine";
@@ -87,6 +88,7 @@ export default function Home() {
   const [searchFocus, setSearchFocus] = useState<IndustryFocus>("all");
   const [deepResearch, setDeepResearch] = useState(false);
   const [forceWebSearch, setForceWebSearch] = useState(false);
+  const [editorialDiagram, setEditorialDiagram] = useState(false);
   const [meetilyTriggerNonce, setMeetilyTriggerNonce] = useState(0);
   const [customPrompt, setCustomPrompt] = useState("");
   const [theme, setTheme] = useState<"dark" | "light">("dark");
@@ -127,6 +129,7 @@ export default function Home() {
     options?: {
       forceWebSearch?: boolean;
       deepResearch?: boolean;
+      editorialDiagram?: boolean;
       goldfishReview?: boolean;
       reviewTargetContent?: string;
       reviewUserGoal?: string;
@@ -681,6 +684,17 @@ export default function Home() {
     });
   };
 
+  const handleUpgradeDiagramToEditorial = (mermaidCode: string) => {
+    const ir = extractMermaidAndDiagramToIr(mermaidCode, "mermaid");
+    if (!ir.trim()) return;
+    handleSendMessage(
+      `Redraw this Mermaid diagram from scratch as a crisp 4px-grid dark Editorial SVG:\n\n${ir}`,
+      undefined,
+      undefined,
+      { editorialDiagram: true }
+    );
+  };
+
   // Send Message & Cognitive Stream Runner
   const handleSendMessage = async (
     content: string,
@@ -689,6 +703,7 @@ export default function Home() {
     options?: {
       forceWebSearch?: boolean;
       deepResearch?: boolean;
+      editorialDiagram?: boolean;
       goldfishReview?: boolean;
       reviewTargetContent?: string;
       reviewUserGoal?: string;
@@ -1048,6 +1063,7 @@ export default function Home() {
             portableMemories,
             searchFocus: activeFocus,
             forceWebSearch: options?.forceWebSearch,
+            editorialDiagram: options?.editorialDiagram,
             stream: true,
           };
 
@@ -1780,6 +1796,7 @@ export default function Home() {
         activePluginsCount={
           (deepResearch ? 1 : 0) +
           (forceWebSearch ? 1 : 0) +
+          (editorialDiagram ? 1 : 0) +
           (searchFocus !== "all" ? 1 : 0)
         }
         onOpenMeetingAssistant={() => setMeetingAssistantOpen(true)}
@@ -1877,6 +1894,9 @@ export default function Home() {
                 onDeepResearchChange={setDeepResearch}
                 forceWebSearch={forceWebSearch}
                 onForceWebSearchChange={setForceWebSearch}
+                editorialDiagram={editorialDiagram}
+                onEditorialDiagramChange={setEditorialDiagram}
+                onUpgradeDiagramToEditorial={handleUpgradeDiagramToEditorial}
                 meetilyTriggerNonce={meetilyTriggerNonce}
                 onOpenScheduleTasks={() => setScheduleTasksOpen(true)}
                 onOpenLotCode={() => setIsAgentWorkspaceOpen(true)}
@@ -1952,6 +1972,8 @@ export default function Home() {
         onToggleDeepResearch={() => setDeepResearch((prev) => !prev)}
         forceWebSearch={forceWebSearch}
         onToggleForceWebSearch={() => setForceWebSearch((prev) => !prev)}
+        editorialDiagram={editorialDiagram}
+        onToggleEditorialDiagram={() => setEditorialDiagram((prev) => !prev)}
         searchFocus={searchFocus}
         onSelectSearchFocus={setSearchFocus}
         onInsertPromptTemplate={(template) => {

@@ -49,6 +49,7 @@ export interface CognitiveStreamProps {
     options?: {
       forceWebSearch?: boolean;
       deepResearch?: boolean;
+      editorialDiagram?: boolean;
       goldfishReview?: boolean;
       reviewTargetContent?: string;
       reviewUserGoal?: string;
@@ -68,6 +69,9 @@ export interface CognitiveStreamProps {
   onDeepResearchChange?: (enabled: boolean) => void;
   forceWebSearch?: boolean;
   onForceWebSearchChange?: (enabled: boolean) => void;
+  editorialDiagram?: boolean;
+  onEditorialDiagramChange?: (enabled: boolean) => void;
+  onUpgradeDiagramToEditorial?: (mermaidCode: string) => void;
   meetilyTriggerNonce?: number;
   onOpenScheduleTasks?: () => void;
   onOpenLotCode?: () => void;
@@ -182,6 +186,9 @@ export const CognitiveStream: React.FC<CognitiveStreamProps> = ({
   onDeepResearchChange,
   forceWebSearch = false,
   onForceWebSearchChange,
+  editorialDiagram = false,
+  onEditorialDiagramChange,
+  onUpgradeDiagramToEditorial,
   meetilyTriggerNonce = 0,
   onOpenScheduleTasks,
   onOpenLotCode,
@@ -232,6 +239,7 @@ export const CognitiveStream: React.FC<CognitiveStreamProps> = ({
     options?: {
       forceWebSearch?: boolean;
       deepResearch?: boolean;
+      editorialDiagram?: boolean;
       goldfishReview?: boolean;
       reviewTargetContent?: string;
       reviewUserGoal?: string;
@@ -308,6 +316,7 @@ export const CognitiveStream: React.FC<CognitiveStreamProps> = ({
                   onSelectFollowUp={(q) => onSendMessage(q)}
                   onFeedback={onFeedback}
                   onReviewMessage={onReviewMessage}
+                  onUpgradeDiagramToEditorial={onUpgradeDiagramToEditorial}
                 />
               </div>
 
@@ -393,6 +402,8 @@ export const CognitiveStream: React.FC<CognitiveStreamProps> = ({
           onDeepResearchChange={onDeepResearchChange}
           forceWebSearch={forceWebSearch}
           onForceWebSearchChange={onForceWebSearchChange}
+          editorialDiagram={editorialDiagram}
+          onEditorialDiagramChange={onEditorialDiagramChange}
           activeMode={mode}
           onSelectMode={(m) => onSelectMode(m as LotOsMode)}
           onStartMeetily={() => setTriggerMeeting((prev) => prev + 1)}

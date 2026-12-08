@@ -83,6 +83,7 @@ import {
   shouldSearchYouTube,
 } from "@/lib/intelligence/urlAndYoutubeExtractor";
 import { SearchFocusMode } from "@/lib/queryRewriter";
+import { buildEditorialDiagramDirective } from "@/lib/diagrams/diagramCatalog";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -548,6 +549,13 @@ Follow these strict rules in every response:
       }
     } catch {
       // Gracefully continue with base prompt if parsing fails
+    }
+
+    if (body.editorialDiagram === true) {
+      domainDirective += buildEditorialDiagramDirective(
+        query,
+        body.diagramSkin === "terminal" ? "terminal" : "dark"
+      );
     }
 
     let groundingSystemContent = "";

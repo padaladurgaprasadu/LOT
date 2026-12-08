@@ -28,6 +28,7 @@ import {
 import { Attachment, IndustryFocus } from "@/lib/types";
 import { LotOsMode } from "@/lib/lot-os/types";
 import { getAuthHeaders } from "@/lib/authClient";
+import { extractMermaidAndDiagramToIr } from "@/lib/diagrams/diagramVerifier";
 
 export interface ChatInputProps {
   onSendMessage: (
@@ -37,6 +38,7 @@ export interface ChatInputProps {
     options?: {
       forceWebSearch?: boolean;
       deepResearch?: boolean;
+      editorialDiagram?: boolean;
       goldfishReview?: boolean;
       reviewTargetContent?: string;
       reviewUserGoal?: string;
@@ -59,6 +61,8 @@ export interface ChatInputProps {
   onDeepResearchChange?: (enabled: boolean) => void;
   forceWebSearch?: boolean;
   onForceWebSearchChange?: (enabled: boolean) => void;
+  editorialDiagram?: boolean;
+  onEditorialDiagramChange?: (enabled: boolean) => void;
   activeMode?: string;
   onSelectMode?: (mode: string) => void;
   onStartMeetily?: () => void;
@@ -83,6 +87,8 @@ export const ChatInput: React.FC<ChatInputProps> = ({
   onDeepResearchChange,
   forceWebSearch: controlledForceWebSearch,
   onForceWebSearchChange,
+  editorialDiagram: controlledEditorialDiagram,
+  onEditorialDiagramChange,
   activeMode = "chat",
   onSelectMode,
   onStartMeetily,
@@ -96,10 +102,13 @@ export const ChatInput: React.FC<ChatInputProps> = ({
   const [plusMenuOpen, setPlusMenuOpen] = useState(false);
   const [deepResearchState, setDeepResearchState] = useState(Boolean(controlledDeepResearch));
   const [forceWebSearchState, setForceWebSearchState] = useState(Boolean(controlledForceWebSearch));
+  const [editorialDiagramState, setEditorialDiagramState] = useState(Boolean(controlledEditorialDiagram));
   const deepResearch =
     controlledDeepResearch !== undefined ? controlledDeepResearch : deepResearchState;
   const forceWebSearch =
     controlledForceWebSearch !== undefined ? controlledForceWebSearch : forceWebSearchState;
+  const editorialDiagram =
+    controlledEditorialDiagram !== undefined ? controlledEditorialDiagram : editorialDiagramState;
 
   const updateDeepResearch = (val: boolean) => {
     setDeepResearchState(val);
@@ -109,12 +118,17 @@ export const ChatInput: React.FC<ChatInputProps> = ({
     setForceWebSearchState(val);
     onForceWebSearchChange?.(val);
   };
+  const updateEditorialDiagram = (val: boolean) => {
+    setEditorialDiagramState(val);
+    onEditorialDiagramChange?.(val);
+  };
 
   useEffect(() => {
     setInternalFocus(searchFocus);
   }, [searchFocus]);
 
   const SLASH_COMMANDS = [
+    { cmd: "/editorial", label: "Editorial SVG", hint: "4px-grid accessible SVG diagram" },
     { cmd: "/review", label: "Goldfish Review", hint: "Stateless fresh-eyes critique" },
     { cmd: "/deep", label: "Deep Research", hint: "Multi-round web + citation audit" },
     { cmd: "/web", label: "Web Grounding", hint: "Force live web search" },
@@ -353,13 +367,19 @@ export const ChatInput: React.FC<ChatInputProps> = ({
       let opts: {
         forceWebSearch?: boolean;
         deepResearch?: boolean;
+        editorialDiagram?: boolean;
         goldfishReview?: boolean;
       } = {
         forceWebSearch: forceWebSearch || undefined,
         deepResearch: deepResearch || undefined,
+        editorialDiagram: editorialDiagram || undefined,
       };
 
-      if (/^\/review(?:\s+[\s\S]*)?$/i.test(raw)) {
+      if (/^\/editorial\s+/i.test(raw)) {
+        const topic = raw.replace(/^\/editorial\s+/i, "").trim();
+        outgoing = `Design a crisp editorial SVG architecture diagram for: ${topic}`;
+        opts = { ...opts, editorialDiagram: true };
+      } else if (/^\/review(?:\s+[\s\S]*)?$/i.test(raw)) {
         const customTarget = raw.replace(/^\/review\s*/i, "").trim();
         outgoing = customTarget || "/review";
         opts = { ...opts, goldfishReview: true };
@@ -371,7 +391,12 @@ export const ChatInput: React.FC<ChatInputProps> = ({
         opts = { ...opts, forceWebSearch: true };
       } else if (/^\/diagram\s+/i.test(raw)) {
         const topic = raw.replace(/^\/diagram\s+/i, "").trim();
-        outgoing = `Create a clear, valid Mermaid diagram (\`\`\`mermaid — always double-quote labels with parentheses like A["Label (Info)"]) and concise explanation for: ${topic}`;
+        if (editorialDiagram) {
+          outgoing = `Design a crisp editorial SVG architecture diagram for: ${topic}`;
+          opts = { ...opts, editorialDiagram: true };
+        } else {
+          outgoing = `Create a clear, valid Mermaid diagram (\`\`\`mermaid — always double-quote labels with parentheses like A["Label (Info)"]) and concise explanation for: ${topic}`;
+        }
       } else if (/^\/code\s+/i.test(raw)) {
         const task = raw.replace(/^\/code\s+/i, "").trim();
         outgoing = `[Coder Mode]: Generate a clean Unified Diff patch to refactor and implement:\n${task}`;
@@ -486,7 +511,28 @@ export const ChatInput: React.FC<ChatInputProps> = ({
       return;
     }
 
-    // 4. Plain Text & Code Files -> Chunked attachment + short inline option
+    // 4. Draw.io / Excalidraw Diagram Files -> Deterministic IR Extraction
+    if (/\.(drawio|excalidraw)$/i.test(file.name)) {
+      reader.onload = (event) => {
+        const rawDiag = (event.target?.result as string) || "";
+        const kind = /\.drawio$/i.test(file.name) ? "drawio" : "excalidraw";
+        const irText = extractMermaidAndDiagramToIr(rawDiag, kind);
+        setAttachment({
+          name: file.name,
+          type: file.type || "text/plain",
+          dataUrl: "",
+          extractedText: irText.slice(0, 32000),
+          scanKind: "PlainOrCode",
+          scanSummary: `Extracted ${kind.toUpperCase()} IR for Editorial SVG redraw`,
+        });
+        updateEditorialDiagram(true);
+        setPlusMenuOpen(false);
+      };
+      reader.readAsText(file);
+      return;
+    }
+
+    // 5. Plain Text & Code Files -> Chunked attachment + short inline option
     reader.onload = (event) => {
       const content = (event.target?.result as string) || "";
       setAttachment({
@@ -566,8 +612,18 @@ export const ChatInput: React.FC<ChatInputProps> = ({
       )}
 
       {/* Armed Mode / Focus Chips (Only visible when non-default mode active) */}
-      {(deepResearch || forceWebSearch || internalFocus !== "all") && (
+      {(deepResearch || forceWebSearch || editorialDiagram || internalFocus !== "all") && (
         <div className="mb-1.5 flex flex-wrap items-center gap-1.5 px-1">
+          {editorialDiagram && (
+            <button
+              type="button"
+              onClick={() => updateEditorialDiagram(false)}
+              className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.05] hover:bg-white/[0.09] px-2.5 py-0.5 text-[11px] font-medium text-zinc-200 transition-colors"
+            >
+              <span>Editorial SVG</span>
+              <X className="w-3 h-3 text-zinc-400" />
+            </button>
+          )}
           {deepResearch && (
             <button
               type="button"
@@ -698,7 +754,7 @@ export const ChatInput: React.FC<ChatInputProps> = ({
                     type="file"
                     onChange={handleFileUpload}
                     className="hidden"
-                    accept=".pdf,.docx,.pptx,.txt,.js,.ts,.tsx,.jsx,.py,.html,.css,.json,.md,.csv,.rs,.go,.mp3,.wav,.m4a,.ogg,.webm"
+                    accept=".pdf,.docx,.pptx,.txt,.js,.ts,.tsx,.jsx,.py,.html,.css,.json,.md,.csv,.rs,.go,.drawio,.excalidraw,.mp3,.wav,.m4a,.ogg,.webm"
                   />
                 </label>
               </div>
