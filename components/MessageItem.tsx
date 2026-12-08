@@ -697,7 +697,7 @@ export const MessageItem: React.FC<MessageItemProps> = ({
                 return <>{children}</>;
               },
               code({ node, className, children, ...props }) {
-                const match = /language-(\w+)/.exec(className || "");
+                const match = /language-([\w-]+)/.exec(className || "");
                 const isInline = !match && !String(children).includes("\n");
 
                 if (isInline) {
@@ -709,12 +709,16 @@ export const MessageItem: React.FC<MessageItemProps> = ({
                 }
 
                 const codeText = String(children).replace(/\n$/, "");
-                const language = match ? match[1] : "code";
+                const language = (match ? match[1] : "code").toLowerCase();
+                const trimmedSvg = codeText.trimStart();
 
                 // Inline Editorial 4px-Grid SVG Diagrams (diagram-design architecture)
                 if (
-                  language.toLowerCase() === "lot-svg" ||
-                  (language.toLowerCase() === "svg" && /<svg[\s\S]*viewBox=/i.test(codeText))
+                  language === "lot-svg" ||
+                  (language === "svg" && /<svg\b[\s\S]*viewBox=/i.test(codeText)) ||
+                  (["lot", "xml"].includes(language) &&
+                    trimmedSvg.startsWith("<svg") &&
+                    /<svg\b[\s\S]*viewBox=/i.test(codeText))
                 ) {
                   return <EditorialDiagramBlock code={codeText} isStreaming={Boolean(isStreaming)} />;
                 }

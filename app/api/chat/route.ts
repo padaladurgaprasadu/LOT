@@ -103,6 +103,8 @@ export interface ChatApiRequest {
   customPrompt?: string;
   temperature?: number;
   maxTokens?: number;
+  editorialDiagram?: boolean;
+  diagramSkin?: "dark" | "terminal";
   summary?: string;
   existingSummary?: string;
   attachment?: {
@@ -899,28 +901,30 @@ STRICT CITATION & ACCURACY RULES:
                 (v, i, a) => Boolean(v) && a.indexOf(v) === i
               );
 
-              let streamStarted = false;
+              let contentStarted = false;
 
               if (apiKey && apiKey.trim().length > 0) {
                 for (let i = 0; i < candidates.length; i++) {
-                  if (streamStarted) break;
+                  if (contentStarted) break;
                   const candidate = candidates[i];
                   let timeoutId: NodeJS.Timeout | null = null;
+                  let candidateStreamActive = false;
                   try {
                     const nimController = new AbortController();
                     const timeoutDuration = i === 0 ? 12000 : 8000;
                     timeoutId = setTimeout(() => {
-                      if (!streamStarted) {
+                      if (!candidateStreamActive) {
                         console.warn(`[LOT CHAT] Candidate ${candidate} queued > ${timeoutDuration}ms. Auto-switching to fast fallback...`);
                         nimController.abort();
                       }
                     }, timeoutDuration);
 
-                    const isEverydayOnly = !isDeepIntent && !isCodingIntent;
+                    const isEditorialRequest = body.editorialDiagram === true;
                     const allowVisibleReasoning =
-                      isCodingIntent ||
-                      body.deepResearch === true ||
-                      intentClassification.intent === "ACADEMIC_RESEARCH";
+                      !isEditorialRequest &&
+                      (isCodingIntent ||
+                        body.deepResearch === true ||
+                        intentClassification.intent === "ACADEMIC_RESEARCH");
                     const nimPayload: Record<string, any> = {
                       model: candidate,
                       messages: modelMessages,
@@ -930,7 +934,12 @@ STRICT CITATION & ACCURACY RULES:
                           : liveSources.length > 0
                           ? 0.1
                           : 0.3,
-                      max_tokens: typeof body.maxTokens === "number" ? body.maxTokens : 4096,
+                      max_tokens:
+                        typeof body.maxTokens === "number"
+                          ? body.maxTokens
+                          : isEditorialRequest
+                          ? 6144
+                          : 4096,
                       stream: true,
                     };
                     if (!allowVisibleReasoning && candidate.includes("nemotron")) {
@@ -1008,10 +1017,10 @@ STRICT CITATION & ACCURACY RULES:
                             const parsed = JSON.parse(dataStr);
                             const reasoningChunk = parsed.choices?.[0]?.delta?.reasoning_content || "";
                             if (reasoningChunk && allowVisibleReasoning) {
-                              if (!streamStarted && timeoutId) {
+                              if (!candidateStreamActive && timeoutId) {
                                 clearTimeout(timeoutId);
                               }
-                              streamStarted = true;
+                              candidateStreamActive = true;
                               controller.enqueue(
                                 encoder.encode(
                                   `data: ${JSON.stringify({
@@ -1026,10 +1035,13 @@ STRICT CITATION & ACCURACY RULES:
                             const textChunk = rawTextChunk ? stripInlineThinkChunk(rawTextChunk) : "";
 
                             if (textChunk) {
-                              if (!streamStarted && timeoutId) {
+                              if (!candidateStreamActive && timeoutId) {
                                 clearTimeout(timeoutId);
                               }
-                              streamStarted = true;
+                              candidateStreamActive = true;
+                              if (textChunk.trim().length > 0) {
+                                contentStarted = true;
+                              }
                               accumulatedContent += textChunk;
                               controller.enqueue(
                                 encoder.encode(
@@ -1043,20 +1055,21 @@ STRICT CITATION & ACCURACY RULES:
                         }
                       }
                       if (timeoutId) clearTimeout(timeoutId);
-                      if (streamStarted) break;
+                      if (contentStarted && accumulatedContent.trim().length > 0) break;
+                      console.warn(`[LOT CHAT] Candidate ${candidate} ended without visible content; rotating to next candidate...`);
                     } else {
                       if (timeoutId) clearTimeout(timeoutId);
                     }
                   } catch (candidateErr) {
                     if (timeoutId) clearTimeout(timeoutId);
-                    if (streamStarted) break;
+                    if (contentStarted && accumulatedContent.trim().length > 0) break;
                     console.warn(`[LOT CHAT] Upstream candidate ${candidate} failed/timed out, rotating immediately:`, candidateErr);
                   }
                 }
               }
 
-              // Fallback to local diagnostic synthesizer if remote didn't stream
-              if (!streamStarted) {
+              // Fallback to local diagnostic synthesizer if remote didn't emit visible content
+              if (!contentStarted || !accumulatedContent.trim()) {
                 const fallbackResponse = synthesizeLocalDiagnostic(modelMessages, { preferredModel });
                 accumulatedContent = fallbackResponse.content;
                 const tokens = accumulatedContent.match(/\S+\s*/g) || [accumulatedContent];

@@ -51,9 +51,37 @@ export function sanitizeEditorialSvg(raw: string): string {
     .replace(/url\(\s*['"]?\s*https?:[^)]+\)/gi, "none")
     .replace(/@import\s+[^;]+;/gi, "");
 
-  // Ensure accessible role="img"
+  // Ensure accessible role="img" and responsive scaling
   if (!/\brole\s*=/i.test(svg)) {
     svg = svg.replace(/<svg\b/i, '<svg role="img"');
+  }
+  if (!/\bpreserveAspectRatio\s*=/i.test(svg)) {
+    svg = svg.replace(/<svg\b/i, '<svg preserveAspectRatio="xMidYMid meet"');
+  }
+
+  // Normalize arrowhead marker IDs if referenced via url(#arrow) / url(#arrowhead)
+  const usesArrow = /url\(#arrow\)/i.test(svg);
+  const usesArrowhead = /url\(#arrowhead\)/i.test(svg);
+  if (usesArrow && !/<marker[^>]*\bid=["']arrow["']/i.test(svg)) {
+    if (/<marker\b(?![^>]*\bid=)/i.test(svg)) {
+      svg = svg.replace(/<marker\b/i, '<marker id="arrow"');
+    } else if (!/<defs[\s>]/i.test(svg)) {
+      svg = svg.replace(
+        /(<svg[^>]*>)/i,
+        '$1<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M 0 1 L 9 5 L 0 9 z" fill="#71717a"/></marker></defs>'
+      );
+    } else {
+      svg = svg.replace(
+        /<\/defs>/i,
+        '<marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M 0 1 L 9 5 L 0 9 z" fill="#71717a"/></marker></defs>'
+      );
+    }
+  }
+  if (usesArrowhead && !/<marker[^>]*\bid=["']arrowhead["']/i.test(svg)) {
+    svg = svg.replace(
+      /<\/defs>/i,
+      '<marker id="arrowhead" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M 0 1 L 9 5 L 0 9 z" fill="#71717a"/></marker></defs>'
+    );
   }
 
   return svg.trim();
@@ -99,8 +127,9 @@ export function verifyEditorialSvgGeometry(svgText: string): DiagramGeometryRepo
     const w = parseNumAttr(attrs, "width");
     const h = parseNumAttr(attrs, "height");
     if (w === null || h === null || w <= 0 || h <= 0) continue;
-    // Skip full canvas backdrop and tiny arrow-label masks
+    // Skip full canvas backdrop, dashed zone containers, and tiny arrow-label masks
     if (w >= vbWidth * 0.88 && h >= vbHeight * 0.85) continue;
+    if (/stroke-dasharray\s*=/i.test(attrs)) continue;
     if (w < 68 && h < 26) continue;
     rects.push({ x, y, w, h });
   }
