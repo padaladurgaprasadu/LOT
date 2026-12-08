@@ -704,16 +704,11 @@ export default function Home() {
       return;
     }
 
-    // Gate guests after 5 free prompts
-    const isClient = typeof window !== "undefined";
-    const guestCount = Number(isClient ? localStorage.getItem("lot_guest_count") || "0" : "0");
-    if (!user && !userProfile.isLoggedIn && guestCount >= 5) {
-      setAuthReason("You reached the 5-message guest limit. Sign in for free to continue chatting.");
+    // Strict Turn-1 authentication gate: require verified sign-in before executing prompts
+    if (!user && !userProfile.isLoggedIn) {
+      setAuthReason("Sign in or create a free LOT account to continue.");
       setAuthOpen(true);
       return;
-    }
-    if (!user && !userProfile.isLoggedIn && isClient) {
-      localStorage.setItem("lot_guest_count", String(guestCount + 1));
     }
 
     // Detect prompt intent to sync conversational mode automatically

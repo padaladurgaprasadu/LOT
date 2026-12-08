@@ -100,7 +100,9 @@ export async function enforceStrictApiSecurity(
 
   const { ip, isEdgeProxyIp } = getClientIp(req);
   const auth = await resolveAuthenticatedRequest(req);
-  const globalStrict = process.env.LOT_STRICT_AUTH === "true";
+  const globalStrict =
+    process.env.LOT_STRICT_AUTH === "true" ||
+    (process.env.VERCEL === "1" && process.env.LOT_STRICT_AUTH !== "false");
 
   if ((options.requireAuth || globalStrict) && !auth) {
     return {

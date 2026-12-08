@@ -267,24 +267,6 @@ export function AuthModal({
         });
         if (oauthErr) throw oauthErr;
       } catch (err: any) {
-        if (isNetworkFailure(err)) {
-          const providerUser: LotUser = {
-            id: crypto.randomUUID(),
-            email: `user_${provider}@lot.ai`,
-            name: `${provider.charAt(0).toUpperCase() + provider.slice(1)} User`,
-            plan: "free",
-          };
-          setLocalUser(providerUser);
-          onSuccess?.(providerUser);
-          onAuthSuccess?.({
-            id: providerUser.id,
-            name: providerUser.name,
-            email: providerUser.email,
-            isLoggedIn: true,
-          });
-          onClose();
-          return;
-        }
         const rawMsg = String(err?.message || "");
         if (/unsupported provider|not enabled/i.test(rawMsg)) {
           setError(
@@ -295,22 +277,8 @@ export function AuthModal({
         }
       }
     } else {
-      // Instant local login with that provider
-      const providerUser: LotUser = {
-        id: crypto.randomUUID(),
-        email: `guest_${provider}@lot.local`,
-        name: `${provider.charAt(0).toUpperCase() + provider.slice(1)} Explorer`,
-        plan: "free",
-      };
-      setLocalUser(providerUser);
-      onSuccess?.(providerUser);
-      onAuthSuccess?.({
-        id: providerUser.id,
-        name: providerUser.name,
-        email: providerUser.email,
-        isLoggedIn: true,
-      });
-      onClose();
+      const label = provider.charAt(0).toUpperCase() + provider.slice(1);
+      setError(`${label} OAuth requires Supabase configuration. Please sign in with Email & Password below.`);
     }
   };
 
