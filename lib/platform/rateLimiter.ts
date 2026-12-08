@@ -108,8 +108,18 @@ export async function checkDistributedRateLimit(
   limit: number = DEFAULT_RATE_LIMIT,
   windowMs: number = DEFAULT_WINDOW_MS
 ): Promise<RateLimitResult> {
-  const upstashUrl = (process.env.UPSTASH_REDIS_REST_URL || "").trim().replace(/\/+$/, "");
-  const upstashToken = (process.env.UPSTASH_REDIS_REST_TOKEN || "").trim();
+  const upstashUrl = (
+    process.env.UPSTASH_REDIS_REST_URL ||
+    process.env.KV_REST_API_URL ||
+    ""
+  )
+    .trim()
+    .replace(/\/+$/, "");
+  const upstashToken = (
+    process.env.UPSTASH_REDIS_REST_TOKEN ||
+    process.env.KV_REST_API_TOKEN ||
+    ""
+  ).trim();
 
   if (!upstashUrl || !upstashToken || limit <= 0) {
     return checkRateLimit(identifier, limit, windowMs);
