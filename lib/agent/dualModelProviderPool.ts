@@ -52,6 +52,13 @@ export interface StreamCallbacks {
   onDelta?: (delta: string) => void;
   onReasoningDelta?: (reasoning: string) => void;
   onCandidateAttempt?: (candidate: ModelCandidate) => void;
+  onFallback?: (info: {
+    role: "architect" | "editor";
+    provider: "sovereign";
+    model: string;
+    fallbackUsed: true;
+    reason: string;
+  }) => void;
   signal?: AbortSignal;
 }
 
@@ -103,7 +110,7 @@ export const DEFAULT_ARCHITECT_CASCADE: ModelCandidate[] = [
   },
   {
     provider: "nvidia",
-    model: "nvidia/nemotron-3.5-super-vl-120b-a12b",
+    model: "deepseek-ai/deepseek-r1",
     role: "architect",
     priority: 2,
     baseUrl: "https://integrate.api.nvidia.com/v1/chat/completions",
@@ -114,14 +121,6 @@ export const DEFAULT_ARCHITECT_CASCADE: ModelCandidate[] = [
     model: "nvidia/nemotron-3-ultra-550b-a55b",
     role: "architect",
     priority: 3,
-    baseUrl: "https://integrate.api.nvidia.com/v1/chat/completions",
-    envKey: "NVIDIA_API_KEY",
-  },
-  {
-    provider: "nvidia",
-    model: "nvidia/nemotron-3.5-lightning-30b-a3b",
-    role: "architect",
-    priority: 4,
     baseUrl: "https://integrate.api.nvidia.com/v1/chat/completions",
     envKey: "NVIDIA_API_KEY",
   },
@@ -177,7 +176,7 @@ export const DEFAULT_EDITOR_CASCADE: ModelCandidate[] = [
   },
   {
     provider: "nvidia",
-    model: "minimaxai/minimax-m3.1-flash",
+    model: "qwen/qwen-2.5-coder-32b-instruct",
     role: "editor",
     priority: 3,
     baseUrl: "https://integrate.api.nvidia.com/v1/chat/completions",
@@ -185,17 +184,9 @@ export const DEFAULT_EDITOR_CASCADE: ModelCandidate[] = [
   },
   {
     provider: "nvidia",
-    model: "nvidia/nemotron-3.5-super-vl-120b-a12b",
+    model: "meta/llama-3.3-70b-instruct",
     role: "editor",
     priority: 4,
-    baseUrl: "https://integrate.api.nvidia.com/v1/chat/completions",
-    envKey: "NVIDIA_API_KEY",
-  },
-  {
-    provider: "nvidia",
-    model: "nvidia/nemotron-3-ultra-550b-a55b",
-    role: "editor",
-    priority: 5,
     baseUrl: "https://integrate.api.nvidia.com/v1/chat/completions",
     envKey: "NVIDIA_API_KEY",
   },
@@ -203,7 +194,7 @@ export const DEFAULT_EDITOR_CASCADE: ModelCandidate[] = [
     provider: "openrouter",
     model: "meta-llama/llama-3.3-70b-instruct",
     role: "editor",
-    priority: 6,
+    priority: 5,
     baseUrl: "https://openrouter.ai/api/v1/chat/completions",
     envKey: "OPENROUTER_API_KEY",
   },
@@ -211,7 +202,7 @@ export const DEFAULT_EDITOR_CASCADE: ModelCandidate[] = [
     provider: "sovereign",
     model: "lot-editor-sovereign-patcher",
     role: "editor",
-    priority: 7,
+    priority: 6,
   },
 ];
 
@@ -263,10 +254,8 @@ export class CircuitBreakerRegistry {
     p.totalCalls += 1;
 
     const isRateLimit = statusCode === 429 || statusCode === "429";
-    if (isRateLimit || p.consecutiveFailures >= 3) {
-      p.cooldownMs = isRateLimit ? this.rateLimitCooldownMs : this.errorCooldownMs;
-      p.circuitState = "OPEN";
-    }
+    p.cooldownMs = isRateLimit ? this.rateLimitCooldownMs : this.errorCooldownMs;
+    p.circuitState = "OPEN";
   }
 
   public isHealthy(provider: ProviderName, now: number = Date.now()): boolean {
@@ -328,8 +317,8 @@ export class DualModelProviderPool {
     this.circuitBreaker = new CircuitBreakerRegistry();
     this.apiKeys = { ...(options?.apiKeys || {}) };
     this.baseUrls = { ...(options?.baseUrls || {}) };
-    this.ttftTimeoutMs = options?.ttftTimeoutMs ?? 7500;
-    this.requestTimeoutMs = options?.requestTimeoutMs ?? 45000;
+    this.ttftTimeoutMs = options?.ttftTimeoutMs ?? 4500;
+    this.requestTimeoutMs = options?.requestTimeoutMs ?? 30000;
     this.fetchFn = options?.fetchFn ?? (typeof fetch !== "undefined" ? fetch.bind(globalThis) : (null as any));
   }
 
@@ -398,6 +387,13 @@ export class DualModelProviderPool {
       // Check sovereign fallback
       if (candidate.provider === "sovereign") {
         callbacks?.onCandidateAttempt?.(candidate);
+        callbacks?.onFallback?.({
+          role: candidate.role,
+          provider: "sovereign",
+          model: candidate.model,
+          fallbackUsed: true,
+          reason: lastError?.message || "no_external_provider_available",
+        });
         const fallbackResult = this.generateSovereignFallback(
           candidate.role,
           messages,
@@ -458,6 +454,15 @@ export class DualModelProviderPool {
 
     // If all external candidates exhausted and no sovereign in cascade, run sovereign directly
     const role = candidates[0]?.role || "editor";
+    const sovereignModel =
+      role === "architect" ? "lot-architect-sovereign-planner" : "lot-editor-sovereign-patcher";
+    callbacks?.onFallback?.({
+      role,
+      provider: "sovereign",
+      model: sovereignModel,
+      fallbackUsed: true,
+      reason: lastError?.message || "all_external_providers_exhausted",
+    });
     const emergencySovereign = this.generateSovereignFallback(
       role,
       messages,
@@ -468,7 +473,7 @@ export class DualModelProviderPool {
       content: emergencySovereign.content,
       reasoning: emergencySovereign.reasoning,
       provider: "sovereign",
-      model: role === "architect" ? "lot-architect-sovereign-planner" : "lot-editor-sovereign-patcher",
+      model: sovereignModel,
       durationMs: Date.now() - startTime,
       fallbackUsed: true,
     };
@@ -502,17 +507,13 @@ export class DualModelProviderPool {
       headers["X-Title"] = "LOT AI Dual-Model Orchestrator";
     }
 
-    const payload: Record<string, any> = {
+    const payload = {
       model: candidate.model,
       messages,
       temperature: candidate.role === "architect" ? 0.2 : 0.0,
-      max_tokens: candidate.role === "architect" ? 1200 : 4096,
+      max_tokens: 4096,
       stream: true,
     };
-
-    if (candidate.provider === "nvidia" && candidate.model.includes("nemotron") && candidate.role === "editor") {
-      payload.chat_template_kwargs = { enable_thinking: false };
-    }
 
     const abortController = new AbortController();
     let ttftTimer: NodeJS.Timeout | null = null;
@@ -670,7 +671,7 @@ export class DualModelProviderPool {
     messages: ChatMessage[],
     callbacks?: StreamCallbacks,
     contextInfo?: { prompt?: string; workspaceFiles?: Record<string, { path: string; content: string }> }
-  ): { content: string; reasoning?: string } {
+  ): { content: string; reasoning?: string; fallbackUsed: true; provider: "sovereign" } {
     const userPrompt =
       contextInfo?.prompt ||
       [...messages].reverse().find((m) => m.role === "user")?.content ||
@@ -707,7 +708,7 @@ Target Files:
 
       callbacks?.onReasoningDelta?.(reasoning);
       callbacks?.onDelta?.(content);
-      return { content, reasoning };
+      return { content, reasoning, fallbackUsed: true, provider: "sovereign" };
     }
 
     // Editor Phase Sovereign Fallback
@@ -770,7 +771,7 @@ ${code}
     }
 
     callbacks?.onDelta?.(diffBlock);
-    return { content: diffBlock };
+    return { content: diffBlock, fallbackUsed: true, provider: "sovereign" };
   }
 }
 

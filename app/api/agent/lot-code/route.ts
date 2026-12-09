@@ -1,9 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
-import { LotCodeEngine, AgentStepEvent } from "@/lib/agent/lotCodeEngine";
+import {
+  LotCodeEngine,
+  registerActiveCodingWorkspace,
+} from "@/lib/agent/lotCodeEngine";
+import type { CodingStreamEvent } from "@/lib/agent/codingStreamProtocol";
 import { LotAgentMode, LOT_MODES } from "@/lib/agent/modes";
 import { resolveAuthenticatedRequest } from "@/lib/auth";
 import { checkRateLimit } from "@/lib/rateLimiter";
 import { isModelConfigured } from "@/lib/agent/modelClient";
+import { rollbackManager } from "@/lib/diff/rollbackManager";
 import { AgentWorkspace, WorkspaceMode, createAgentWorkspace } from "@/lib/workspace";
 
 export const runtime = "nodejs";
@@ -43,6 +48,10 @@ export async function POST(req: NextRequest) {
       targetFiles = [],
       workspaceFiles = {},
       autoApply,
+      stage2Confirmed,
+      approvalToken,
+      runVerification,
+      useNativeTools,
       workspaceMode,
       backend,
       workspaceConfig = {},
@@ -153,17 +162,20 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: msg }, { status });
     }
 
+    const transactionId = rollbackManager.beginTransaction();
+    if (!isEphemeral) {
+      registerActiveCodingWorkspace(transactionId, workspace);
+    }
+
     const encoder = new TextEncoder();
     const stream = new TransformStream();
     const writer = stream.writable.getWriter();
 
-    // onEvent is a synchronous callback, so awaiting inside it did nothing and left
-    // floating write promises that reject unhandled when the client disconnects.
     // Serialise every write onto one chain and swallow post-disconnect failures.
     let writeChain: Promise<void> = Promise.resolve();
     let streamBroken = false;
 
-    const enqueue = (event: AgentStepEvent) => {
+    const enqueueEvent = (event: CodingStreamEvent) => {
       if (streamBroken) return;
       writeChain = writeChain
         .then(() => writer.write(encoder.encode(`data: ${JSON.stringify(event)}\n\n`)))
@@ -172,23 +184,38 @@ export async function POST(req: NextRequest) {
         });
     };
 
-    // Execute agent in background and stream events via SSE
+    // Execute agent in background and stream CodingStreamEvent frames via SSE
     (async () => {
       try {
+        enqueueEvent({
+          type: "metadata",
+          mode: mode as LotAgentMode,
+          provider: "lot-engine",
+          model: "lot-code-react",
+          fallbackUsed: false,
+          timestamp: Date.now(),
+        });
+
         await LotCodeEngine.runTask({
           prompt,
           mode: mode as LotAgentMode,
           workspace,
           targetFiles,
-          // Propose-and-approve by default; auto mode (or an explicit flag) auto-applies.
+          rollbackManager,
+          transactionId,
           autoApply: typeof autoApply === "boolean" ? autoApply : mode === "auto",
-          onEvent: enqueue,
+          stage2Confirmed: typeof stage2Confirmed === "boolean" ? stage2Confirmed : undefined,
+          approvalToken: typeof approvalToken === "string" ? approvalToken : undefined,
+          runVerification: typeof runVerification === "boolean" ? runVerification : undefined,
+          useNativeTools: typeof useNativeTools === "boolean" ? useNativeTools : undefined,
+          onStreamEvent: enqueueEvent,
         });
       } catch (err: any) {
         console.error("[LOT CODE] agent run failed:", err);
-        enqueue({
+        enqueueEvent({
           type: "error",
           message: err?.message || "Agent execution failed",
+          recoverable: false,
           timestamp: Date.now(),
         });
       } finally {
