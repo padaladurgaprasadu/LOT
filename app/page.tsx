@@ -13,11 +13,22 @@ import { ShareModal } from "../components/ShareModal";
 import { MeetingAssistantModal } from "../components/MeetingAssistantModal";
 import { SkillsMarketplaceModal } from "../components/SkillsMarketplaceModal";
 import { PluginsModal } from "../components/PluginsModal";
-import { LotCodeModal } from "../components/LotCodeModal";
 import { LotAgentIDE, VerificationReport } from "../components/LotAgentIDE";
 import { LotBrowserAgent } from "../components/LotBrowserAgent";
-import { AgentFile, AgentStep } from "@/lib/lotSuperAgent";
-import { FileDiffRecord, parseLiveAgentStream } from "@/lib/agentPatcher";
+import { AgentFile } from "@/lib/lotSuperAgent";
+import { validateCodeSyntax } from "@/lib/agent/selfHealingLoop";
+import type { CodingStreamEvent } from "@/lib/agent/codingStreamProtocol";
+import {
+  IdeAgentSessionState,
+  createInitialIdeSessionState,
+  beginIdeTransaction,
+  applyCodingStreamEvent,
+  applyLegacyMarkupToSession,
+  setHunkStatus,
+  setAllHunksStatus,
+  rollbackTransaction,
+  toLotAgentIdeDiffs,
+} from "@/lib/ide/diffState";
 import { LotUser, getLocalUser, setLocalUser, supabase, isSupabaseConfigured, extractFirstName, getAuthHeaders } from "@/lib/authClient";
 import { saveChatSession, deleteChatSession, getAllChatSessions } from "@/lib/chatStorage";
 import { extractMermaidAndDiagramToIr } from "@/lib/diagrams/diagramVerifier";
@@ -81,7 +92,6 @@ export default function Home() {
     userIdRef.current = user?.id || null;
   }, [user?.id]);
   const [shareOpen, setShareOpen] = useState(false);
-  const [lotCodeOpen, setLotCodeOpen] = useState(false);
 
   // App data state
   const [selectedModel, setSelectedModel] = useState(DEFAULT_MODEL_ID);
@@ -105,16 +115,35 @@ export default function Home() {
   const [activeMode, setActiveMode] = useState<LotOsMode>("chat");
 
   // LOT Super-Agent Closed-Loop IDE State
-  const [agentFiles, setAgentFiles] = useState<Record<string, AgentFile>>({});
-  const [agentDiffs, setAgentDiffs] = useState<FileDiffRecord[]>([]);
-  const [agentPlanSteps, setAgentPlanSteps] = useState<AgentStep[]>([]);
+  const [ideSession, setIdeSession] = useState<IdeAgentSessionState>(() =>
+    createInitialIdeSessionState()
+  );
+  const ideSessionRef = useRef<IdeAgentSessionState>(ideSession);
+  const updateIdeSession = useCallback(
+    (updater: (prev: IdeAgentSessionState) => IdeAgentSessionState) => {
+      setIdeSession((prev) => {
+        const next = updater(prev);
+        ideSessionRef.current = next;
+        return next;
+      });
+    },
+    []
+  );
   const [isAgentWorkspaceOpen, setIsAgentWorkspaceOpen] = useState<boolean>(false);
   const [isBrowserAgentOpen, setIsBrowserAgentOpen] = useState<boolean>(false);
-  const [revisionHistory, setRevisionHistory] = useState<
-    Array<{ timestamp: number; label: string; files: Record<string, AgentFile> }>
-  >([]);
   const [verificationReport, setVerificationReport] = useState<VerificationReport | null>(null);
-  const preTurnSnapshotRef = useRef<Record<string, AgentFile> | null>(null);
+  const [autoHealAttempts, setAutoHealAttempts] = useState<number>(0);
+
+  const agentFiles = ideSession.files;
+  const agentDiffs = toLotAgentIdeDiffs(ideSession);
+  const agentPlanSteps = ideSession.planSteps;
+  const latestTransactionId =
+    ideSession.transactions.length > 0
+      ? ideSession.transactions[ideSession.transactions.length - 1].transactionId
+      : undefined;
+  const canRollback =
+    ideSession.transactions.length > 0 ||
+    Object.keys(ideSession.fileDiffs).length > 0;
 
   // Streaming generation & mid-run steering queue state
   const [isLoading, setIsLoading] = useState(false);
@@ -459,9 +488,9 @@ export default function Home() {
     setEditingMessageId(null);
     clearInputDraft(activeConvId);
     setInputDraft("");
-    setAgentFiles({});
-    setAgentDiffs([]);
-    setAgentPlanSteps([]);
+    updateIdeSession(() => createInitialIdeSessionState());
+    setVerificationReport(null);
+    setAutoHealAttempts(0);
   };
 
   const handleDeleteConversation = (id: string) => {
@@ -954,27 +983,30 @@ export default function Home() {
     let pacerInterval: any = null;
 
     try {
+      const currentAgentFiles = ideSessionRef.current.files;
+
       // Check if this is an autonomous coding agent query or self-healing patch
+      const isAutoHealTurn = content.startsWith("[AUTONOMOUS SELF-HEAL]");
       const isCodingAgentQuery =
-        content.startsWith("[AUTONOMOUS SELF-HEAL]") ||
+        isAutoHealTurn ||
         /\b(build|create|code|make|develop|implement)\s+(a|an)?\s*(app|web\s*app|game|tool|timer|calculator|dashboard|site|website|ui|component|page|project)\b/i.test(
           content
         ) ||
         content.includes("<lotDiff>") ||
         content.includes("<lotFile>") ||
-        Object.keys(agentFiles).length > 0;
+        Object.keys(currentAgentFiles).length > 0;
 
-      // Save snapshot for 1-Click Rollback before starting coding agent turn
-      if (Object.keys(agentFiles).length > 0) {
-        preTurnSnapshotRef.current = { ...agentFiles };
-        setRevisionHistory((prev) => [
-          ...prev.slice(-15),
-          {
-            timestamp: Date.now(),
-            label: `Turn: ${content.slice(0, 30)}`,
-            files: { ...agentFiles },
-          },
-        ]);
+      if (isAutoHealTurn) {
+        setAutoHealAttempts((prev) => prev + 1);
+      } else if (isCodingAgentQuery) {
+        setAutoHealAttempts(0);
+      }
+
+      // Save atomic transaction checkpoint for 1-Click Rollback before starting coding turn
+      if (isCodingAgentQuery) {
+        updateIdeSession((prev) =>
+          beginIdeTransaction(prev, `Turn: ${content.slice(0, 30)}`)
+        );
       }
 
       // Dynamic intent-driven Swarm Collaboration detection based on prompt intent:
@@ -1039,7 +1071,7 @@ export default function Home() {
         : isMultiAgentIntent
         ? {
             prompt: content,
-            files: agentFiles,
+            files: currentAgentFiles,
           }
         : isCodingAgentQuery
         ? {
@@ -1047,7 +1079,9 @@ export default function Home() {
               role: m.role,
               content: m.content,
             })),
-            files: agentFiles,
+            files: currentAgentFiles,
+            mode: "act",
+            streamEvents: true,
           }
         : {
             messages: [...baseMessages, userMessage].map((m) => ({
@@ -1180,6 +1214,7 @@ export default function Home() {
       let displayedContent = "";
       let pacerActive = true;
       let networkDone = false;
+      let receivedStructuredCodingEvents = false;
 
       pacerInterval = setInterval(() => {
         if (!pacerActive) return;
@@ -1191,36 +1226,35 @@ export default function Home() {
           incomingTokenQueue = incomingTokenQueue.slice(step);
           displayedContent += slice;
 
-          // Parse live agent stream for Super-Agent IDE
-          if (
-            displayedContent.includes("<lotPlan>") ||
-            displayedContent.includes("<lotFile>") ||
-            displayedContent.includes("<lotDiff>")
-          ) {
-            const parsed = parseLiveAgentStream(displayedContent, agentFiles);
-            if (Object.keys(parsed.updatedFiles).length > 0) {
-              setAgentFiles(parsed.updatedFiles);
-            }
-            if (parsed.diffs.length > 0) {
-              setAgentDiffs(parsed.diffs);
-            }
-            if (parsed.planSteps.length > 0) {
-              setAgentPlanSteps(parsed.planSteps);
-            }
-          }
-
-          const thinkMatch = displayedContent.match(/<think>([\s\S]*?)(?:<\/think>|$)/i);
-          const extractedReasoning = thinkMatch ? thinkMatch[1].trim() : "";
           const isAgentMarkup =
             displayedContent.includes("<lotPlan>") ||
             displayedContent.includes("<lotFile>") ||
             displayedContent.includes("<lotDiff>");
 
-          const cleanContent = isAgentMarkup
-            ? parseLiveAgentStream(displayedContent, agentFiles).cleanChatText
-            : displayedContent
-                .replace(/<think>[\s\S]*?(?:<\/think>|$)/gi, "")
-                .trimStart();
+          let cleanContent: string;
+          if (isAgentMarkup) {
+            if (!receivedStructuredCodingEvents) {
+              let legacyClean = "";
+              updateIdeSession((prev) => {
+                const res = applyLegacyMarkupToSession(prev, displayedContent);
+                legacyClean = res.cleanChatText;
+                return res.nextState;
+              });
+              cleanContent = legacyClean;
+            } else {
+              cleanContent = applyLegacyMarkupToSession(
+                ideSessionRef.current,
+                displayedContent
+              ).cleanChatText;
+            }
+          } else {
+            cleanContent = displayedContent
+              .replace(/<think>[\s\S]*?(?:<\/think>|$)/gi, "")
+              .trimStart();
+          }
+
+          const thinkMatch = displayedContent.match(/<think>([\s\S]*?)(?:<\/think>|$)/i);
+          const extractedReasoning = thinkMatch ? thinkMatch[1].trim() : "";
 
           setConversations((prev) =>
             prev.map((c) => {
@@ -1347,6 +1381,85 @@ export default function Home() {
               continue;
             }
 
+            // Structured CodingStreamEvent handling (plan_step, thought, tool_call, tool_result, diff_hunk, diff_generated, verification, checkpoint, hitl_request, delta, error, done)
+            if (
+              data.type === "plan_step" ||
+              data.type === "thought" ||
+              data.type === "tool_call" ||
+              data.type === "tool_result" ||
+              data.type === "diff_hunk" ||
+              data.type === "diff_generated" ||
+              data.type === "verification" ||
+              data.type === "checkpoint" ||
+              data.type === "hitl_request"
+            ) {
+              receivedStructuredCodingEvents = true;
+              updateIdeSession((prev) =>
+                applyCodingStreamEvent(prev, data as CodingStreamEvent)
+              );
+              if (
+                data.type === "diff_hunk" ||
+                data.type === "diff_generated" ||
+                data.type === "hitl_request"
+              ) {
+                setIsAgentWorkspaceOpen(true);
+              }
+              if (data.type === "verification" && data.verification) {
+                setVerificationReport({
+                  status:
+                    data.verification.status === "passed"
+                      ? "passed"
+                      : data.verification.status === "failed"
+                      ? "failed"
+                      : "running",
+                  totalChecks: 3,
+                  passedChecks:
+                    (data.verification.syntaxOk ? 1 : 0) +
+                    (data.verification.lintTypecheckOk ? 1 : 0) +
+                    (data.verification.testsOk ? 1 : 0),
+                  syntaxErrors: (data.verification.errors || []).map(
+                    (msg: string) => ({
+                      file: data.filePath || "workspace",
+                      message: msg,
+                    })
+                  ),
+                  runtimeErrors: data.stderr ? [data.stderr] : [],
+                  timestamp: Date.now(),
+                });
+              }
+              continue;
+            }
+
+            if (data.type === "metadata" && typeof data.fallbackUsed === "boolean") {
+              updateIdeSession((prev) =>
+                applyCodingStreamEvent(prev, data as CodingStreamEvent)
+              );
+            }
+
+            if (data.type === "done" && isCodingAgentQuery) {
+              updateIdeSession((prev) =>
+                applyCodingStreamEvent(prev, data as CodingStreamEvent)
+              );
+              if (!streamedRaw && (data.summary || data.message)) {
+                const summaryText = String(data.summary || data.message);
+                streamedRaw += summaryText;
+                incomingTokenQueue += summaryText;
+              }
+              continue;
+            }
+
+            if (data.type === "error" && isCodingAgentQuery) {
+              updateIdeSession((prev) =>
+                applyCodingStreamEvent(prev, data as CodingStreamEvent)
+              );
+              if (data.message) {
+                const errChunk = `\n\n⚠️ ${data.message}`;
+                streamedRaw += errChunk;
+                incomingTokenQueue += errChunk;
+              }
+              continue;
+            }
+
             // Capture model + mode metadata from SSE stream
             if (data.type === "metadata" && data.model) {
               const modeLabel = isDeepResearch
@@ -1388,7 +1501,11 @@ export default function Home() {
             }
 
             const delta = data.choices?.[0]?.delta;
-            const isContentEvent = !data.type || data.type === "content" || data.type === "text";
+            const isContentEvent =
+              !data.type ||
+              data.type === "content" ||
+              data.type === "text" ||
+              data.type === "delta";
             const chunk =
               delta?.content ??
               (isContentEvent ? data.delta : null) ??
@@ -1455,7 +1572,8 @@ export default function Home() {
                   streamedRaw.includes("<lotFile>") ||
                   streamedRaw.includes("<lotDiff>");
                 const finalContent = isAgentMarkup
-                  ? parseLiveAgentStream(streamedRaw, agentFiles).cleanChatText
+                  ? applyLegacyMarkupToSession(ideSessionRef.current, streamedRaw)
+                      .cleanChatText
                   : streamedRaw
                       .replace(/<think>[\s\S]*?(?:<\/think>|$)/gi, "")
                       .trim();
@@ -1478,22 +1596,16 @@ export default function Home() {
         return next;
       });
 
-      // Ensure final files are parsed into workspace
+      // Ensure final legacy markup files are parsed into workspace if structured events were absent
       if (
-        streamedRaw.includes("<lotPlan>") ||
-        streamedRaw.includes("<lotFile>") ||
-        streamedRaw.includes("<lotDiff>")
+        !receivedStructuredCodingEvents &&
+        (streamedRaw.includes("<lotPlan>") ||
+          streamedRaw.includes("<lotFile>") ||
+          streamedRaw.includes("<lotDiff>"))
       ) {
-        const parsed = parseLiveAgentStream(streamedRaw, agentFiles);
-        if (Object.keys(parsed.updatedFiles).length > 0) {
-          setAgentFiles(parsed.updatedFiles);
-        }
-        if (parsed.diffs.length > 0) {
-          setAgentDiffs(parsed.diffs);
-        }
-        if (parsed.planSteps.length > 0) {
-          setAgentPlanSteps(parsed.planSteps);
-        }
+        updateIdeSession(
+          (prev) => applyLegacyMarkupToSession(prev, streamedRaw).nextState
+        );
       }
 
       // Maintain active mode classification without side canvas
@@ -1550,225 +1662,192 @@ export default function Home() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isLoading]);
 
-  // 1-Click Rollback Handler
+  // 1-Click Rollback Handler (surgical file or full turn transaction checkpoint)
   const handleRollback = (targetPath?: string) => {
-    if (targetPath) {
-      if (preTurnSnapshotRef.current && preTurnSnapshotRef.current[targetPath]) {
-        setAgentFiles((prev) => ({
-          ...prev,
-          [targetPath]: preTurnSnapshotRef.current![targetPath],
-        }));
-      } else if (revisionHistory.length > 0) {
-        for (let i = revisionHistory.length - 1; i >= 0; i--) {
-          const snapFile = revisionHistory[i].files[targetPath];
-          if (snapFile) {
-            setAgentFiles((prev) => ({
-              ...prev,
-              [targetPath]: snapFile,
-            }));
-            break;
-          }
-        }
-      }
-    } else {
-      if (revisionHistory.length > 0) {
-        const lastRev = revisionHistory[revisionHistory.length - 1];
-        setAgentFiles(lastRev.files);
-        setRevisionHistory((prev) => prev.slice(0, -1));
-        if (revisionHistory.length > 1) {
-          preTurnSnapshotRef.current = revisionHistory[revisionHistory.length - 2].files;
-        } else {
-          preTurnSnapshotRef.current = null;
-        }
-      } else if (preTurnSnapshotRef.current) {
-        setAgentFiles(preTurnSnapshotRef.current);
-        preTurnSnapshotRef.current = null;
-      }
+    const currentTxs = ideSessionRef.current.transactions;
+    const topTx =
+      currentTxs.length > 0 ? currentTxs[currentTxs.length - 1] : null;
+    updateIdeSession((prev) => rollbackTransaction(prev, targetPath));
+
+    if (topTx && topTx.checkpoints.length > 0) {
+      getAuthHeaders()
+        .then((authHeaders) =>
+          fetch("/api/agent/lot-code/approve", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              ...authHeaders,
+            },
+            body: JSON.stringify({
+              decision: "rollback",
+              transactionId: topTx.transactionId,
+              filePath: targetPath,
+            }),
+          })
+        )
+        .catch(() => {});
     }
   };
 
-  // Interactive Hunk Review Handlers
+  // Interactive Hunk Review Handlers (surgical per-hunk recomputation from baseFiles)
   const handleAcceptHunk = (filePath: string, hunkId: string) => {
-    setAgentDiffs((prev) =>
-      prev.map((d) => {
-        if (d.path === filePath) {
-          const hunks = (d as any).hunks;
-          if (Array.isArray(hunks)) {
-            return {
-              ...d,
-              hunks: hunks.map((h: any) =>
-                h.id === hunkId ? { ...h, status: 'accepted' } : h
-              ),
-            };
-          }
-        }
-        return d;
-      })
-    );
+    updateIdeSession((prev) => setHunkStatus(prev, filePath, hunkId, "accepted"));
   };
 
   const handleRejectHunk = (filePath: string, hunkId: string) => {
-    setAgentDiffs((prev) =>
-      prev.map((d) => {
-        if (d.path === filePath) {
-          const hunks = (d as any).hunks;
-          if (Array.isArray(hunks)) {
-            return {
-              ...d,
-              hunks: hunks.map((h: any) =>
-                h.id === hunkId ? { ...h, status: 'rejected' } : h
-              ),
-            };
-          }
-        }
-        return d;
-      })
-    );
-    if (preTurnSnapshotRef.current && preTurnSnapshotRef.current[filePath]) {
-      setAgentFiles((prev) => ({
-        ...prev,
-        [filePath]: preTurnSnapshotRef.current![filePath],
-      }));
-    }
+    updateIdeSession((prev) => setHunkStatus(prev, filePath, hunkId, "rejected"));
   };
 
   const handleAcceptAllDiffs = () => {
-    setAgentDiffs((prev) =>
-      prev.map((d) => {
-        const hunks = (d as any).hunks;
-        if (Array.isArray(hunks)) {
-          return {
-            ...d,
-            hunks: hunks.map((h: any) => ({ ...h, status: 'accepted' })),
-          };
-        }
-        return d;
-      })
-    );
+    updateIdeSession((prev) => setAllHunksStatus(prev, "accepted"));
   };
 
   const handleRejectAllDiffs = () => {
-    setAgentDiffs((prev) =>
-      prev.map((d) => {
-        const hunks = (d as any).hunks;
-        if (Array.isArray(hunks)) {
-          return {
-            ...d,
-            hunks: hunks.map((h: any) => ({ ...h, status: 'rejected' })),
-          };
-        }
-        return d;
-      })
-    );
-    if (preTurnSnapshotRef.current) {
-      setAgentFiles(preTurnSnapshotRef.current);
-    }
+    updateIdeSession((prev) => setAllHunksStatus(prev, "rejected"));
   };
 
-  // Automated Verification Runner
+  // Real Server Verification & Sandbox Runner (replaces toy bracket counter)
   const handleRunVerification = async () => {
+    const currentFiles = ideSessionRef.current.files;
+    const fileEntries = Object.entries(currentFiles);
+
     setVerificationReport({
-      status: 'running',
-      totalChecks: 0,
+      status: "running",
+      totalChecks: Math.max(1, fileEntries.length),
       passedChecks: 0,
       syntaxErrors: [],
       runtimeErrors: [],
       timestamp: Date.now(),
     });
+    updateIdeSession((prev) => ({
+      ...prev,
+      verification: {
+        status: "running",
+        syntaxOk: false,
+        lintTypecheckOk: false,
+        testsOk: false,
+        attempts: (prev.verification?.attempts || 0) + 1,
+        errors: [],
+      },
+    }));
 
     const syntaxErrors: Array<{ file: string; line?: number; message: string }> = [];
-    const fileEntries = Object.entries(agentFiles);
-    const totalChecks = fileEntries.length;
-
     for (const [path, fileObj] of fileEntries) {
-      const code = fileObj.content || '';
-      const ext = path.split('.').pop()?.toLowerCase();
-
-      if (ext === 'json') {
-        try {
-          JSON.parse(code);
-        } catch (e: any) {
-          syntaxErrors.push({
-            file: path,
-            message: `Malformed JSON: ${e?.message || 'Parse error'}`,
-          });
-        }
-      } else if (
-        ext === 'js' ||
-        ext === 'jsx' ||
-        ext === 'ts' ||
-        ext === 'tsx' ||
-        ext === 'html' ||
-        ext === 'css'
-      ) {
-        let brace = 0,
-          paren = 0,
-          bracket = 0;
-        let inStr = false;
-        let quoteChar = '';
-        const lines = code.split(/\r?\n/);
-
-        for (let lineIdx = 0; lineIdx < lines.length; lineIdx++) {
-          const line = lines[lineIdx];
-          for (let colIdx = 0; colIdx < line.length; colIdx++) {
-            const ch = line[colIdx];
-            const prev = colIdx > 0 ? line[colIdx - 1] : '';
-
-            if (inStr) {
-              if (ch === quoteChar && prev !== '\\') inStr = false;
-            } else {
-              if (ch === '"' || ch === "'" || ch === '`') {
-                inStr = true;
-                quoteChar = ch;
-              } else if (ch === '{') brace++;
-              else if (ch === '}') brace--;
-              else if (ch === '(') paren++;
-              else if (ch === ')') paren--;
-              else if (ch === '[') bracket++;
-              else if (ch === ']') bracket--;
-            }
-          }
-
-          if (brace < 0 || paren < 0 || bracket < 0) {
-            syntaxErrors.push({
-              file: path,
-              line: lineIdx + 1,
-              message: `Mismatched closing bracket/brace/paren at line ${lineIdx + 1}`,
-            });
-            break;
-          }
-        }
-
-        if (syntaxErrors.filter((e) => e.file === path).length === 0) {
-          if (brace !== 0) {
-            syntaxErrors.push({
-              file: path,
-              message: `Unclosed brace '{' (balance: ${brace})`,
-            });
-          } else if (paren !== 0) {
-            syntaxErrors.push({
-              file: path,
-              message: `Unclosed parenthesis '(' (balance: ${paren})`,
-            });
-          } else if (bracket !== 0) {
-            syntaxErrors.push({
-              file: path,
-              message: `Unclosed square bracket '[' (balance: ${bracket})`,
-            });
+      const code = fileObj.content || "";
+      const ext = path.split(".").pop()?.toLowerCase() || "";
+      if (["ts", "tsx", "js", "jsx", "mjs", "cjs", "json", "py"].includes(ext)) {
+        const res = validateCodeSyntax(path, code);
+        if (!res.valid) {
+          for (const errMsg of res.errors) {
+            syntaxErrors.push({ file: path, message: errMsg });
           }
         }
       }
     }
 
-    const passedChecks = Math.max(0, totalChecks - syntaxErrors.length);
-    const isPassed = syntaxErrors.length === 0;
+    const syntaxOk = syntaxErrors.length === 0;
+    let sandboxStdout = "";
+    let sandboxStderr = "";
+    let sandboxOk = true;
+    const runtimeErrors: string[] = [];
+
+    // Execute runnable JS/TS/Python entry file in server /api/sandbox/execute
+    const runnableEntry =
+      fileEntries.find(([p]) => /\.(js|mjs|ts|py)$/i.test(p)) || null;
+    let execCode = runnableEntry?.[1]?.content || "";
+    let execLang: "javascript" | "typescript" | "python" = runnableEntry?.[0]
+      .toLowerCase()
+      .endsWith(".py")
+      ? "python"
+      : runnableEntry?.[0].toLowerCase().endsWith(".ts")
+      ? "typescript"
+      : "javascript";
+
+    // If only HTML exists, extract inline <script> for server sandbox smoke check
+    if (!runnableEntry) {
+      const htmlFile = fileEntries.find(([p]) => /\.html?$/i.test(p));
+      if (htmlFile?.[1]?.content) {
+        const scriptMatches = Array.from(
+          htmlFile[1].content.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)
+        )
+          .map((m) => m[1].trim())
+          .filter(Boolean);
+        if (scriptMatches.length > 0) {
+          execCode = scriptMatches.join("\n");
+          execLang = "javascript";
+        }
+      }
+    }
+
+    if (execCode.trim() && syntaxOk) {
+      try {
+        const authHeaders = await getAuthHeaders();
+        const res = await fetch("/api/sandbox/execute", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            ...authHeaders,
+          },
+          body: JSON.stringify({
+            code: execCode,
+            language: execLang,
+            timeoutMs: 10000,
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          sandboxOk = false;
+          const msg = data?.error || `Sandbox HTTP ${res.status}`;
+          sandboxStderr = msg;
+          runtimeErrors.push(msg);
+        } else {
+          sandboxStdout = String(data.stdout || "");
+          sandboxStderr = String(data.stderr || data.error || "");
+          sandboxOk = Boolean(data.success);
+          if (!sandboxOk && sandboxStderr) {
+            runtimeErrors.push(sandboxStderr);
+          }
+        }
+      } catch (err: any) {
+        sandboxOk = false;
+        const msg = err?.message || "Sandbox request failed";
+        sandboxStderr = msg;
+        runtimeErrors.push(msg);
+      }
+    }
+
+    const allErrors = [
+      ...syntaxErrors.map((e) => `${e.file}: ${e.message}`),
+      ...runtimeErrors,
+    ];
+    const isPassed = syntaxOk && sandboxOk;
+    const totalChecks = Math.max(1, fileEntries.length + (execCode.trim() ? 1 : 0));
+    const passedChecks = isPassed
+      ? totalChecks
+      : Math.max(0, totalChecks - allErrors.length);
+
+    updateIdeSession((prev) => ({
+      ...prev,
+      verification: {
+        status: isPassed ? "passed" : "failed",
+        syntaxOk,
+        lintTypecheckOk: syntaxOk,
+        testsOk: isPassed,
+        attempts: prev.verification?.attempts || 1,
+        errors: allErrors,
+      },
+      verificationOutput: {
+        stdout: sandboxStdout,
+        stderr: sandboxStderr,
+      },
+    }));
 
     setVerificationReport({
-      status: isPassed ? 'passed' : 'failed',
+      status: isPassed ? "passed" : "failed",
       totalChecks,
       passedChecks,
       syntaxErrors,
-      runtimeErrors: [],
+      runtimeErrors,
       timestamp: Date.now(),
     });
   };
@@ -1801,7 +1880,7 @@ export default function Home() {
         }
         onOpenMeetingAssistant={() => setMeetingAssistantOpen(true)}
         onOpenSkillsMarketplace={() => setSkillsMarketplaceOpen(true)}
-        onOpenLotCode={() => setLotCodeOpen(true)}
+        onOpenLotCode={() => setIsAgentWorkspaceOpen(true)}
         onOpenAuth={() => setAuthOpen(true)}
         onLogout={() => {
           supabase?.auth.signOut().catch(() => {});
@@ -1910,22 +1989,46 @@ export default function Home() {
           </div>
 
           {/* LOT Super-Agent Closed-Loop IDE Workspace */}
-          {(isAgentWorkspaceOpen || Object.keys(agentFiles).length > 0 || agentPlanSteps.length > 0) && (
+          {(isAgentWorkspaceOpen ||
+            Object.keys(agentFiles).length > 0 ||
+            agentPlanSteps.length > 0 ||
+            ideSession.timeline.length > 0) && (
             <LotAgentIDE
               files={agentFiles}
               diffs={agentDiffs}
               planSteps={agentPlanSteps}
               isStreaming={isLoading}
-              canRollback={Boolean(preTurnSnapshotRef.current || revisionHistory.length > 0)}
+              canRollback={canRollback}
               verificationReport={verificationReport}
-              onUpdateFile={(path, content) => {
-                setAgentFiles((prev) => ({
+              timeline={ideSession.timeline}
+              pendingHitl={ideSession.pendingHitl}
+              transactionId={latestTransactionId}
+              verificationSummary={ideSession.verification}
+              verificationStdout={ideSession.verificationOutput?.stdout || ""}
+              verificationStderr={ideSession.verificationOutput?.stderr || ""}
+              fallbackUsed={Boolean(ideSession.fallbackUsed)}
+              autoHealAttempts={autoHealAttempts}
+              maxAutoHealAttempts={2}
+              onHitlResolved={(requestId) => {
+                updateIdeSession((prev) => ({
                   ...prev,
-                  [path]: {
-                    path,
-                    content,
-                    language: path.split(".").pop() || "html",
-                    lastModified: Date.now(),
+                  pendingHitl:
+                    prev.pendingHitl?.requestId === requestId
+                      ? null
+                      : prev.pendingHitl,
+                }));
+              }}
+              onUpdateFile={(path, content) => {
+                updateIdeSession((prev) => ({
+                  ...prev,
+                  files: {
+                    ...prev.files,
+                    [path]: {
+                      path,
+                      content,
+                      language: path.split(".").pop() || "html",
+                      lastModified: Date.now(),
+                    },
                   },
                 }));
               }}
@@ -1940,10 +2043,9 @@ export default function Home() {
               }}
               onClose={() => {
                 setIsAgentWorkspaceOpen(false);
-                setAgentFiles({});
-                setAgentPlanSteps([]);
-                setAgentDiffs([]);
+                updateIdeSession(() => createInitialIdeSessionState());
                 setVerificationReport(null);
+                setAutoHealAttempts(0);
               }}
             />
           )}
@@ -1964,7 +2066,6 @@ export default function Home() {
           </div>
         </div>
       )}
-      <LotCodeModal isOpen={lotCodeOpen} onClose={() => setLotCodeOpen(false)} />
       <PluginsModal
         isOpen={pluginsOpen}
         onClose={() => setPluginsOpen(false)}

@@ -228,10 +228,13 @@ export const PluginsModal: React.FC<PluginsModalProps> = ({
                   onOpenLotCode();
                   onClose();
                 }}
-                className="flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl border border-zinc-800/90 bg-[#121215] hover:border-zinc-700 text-xs text-zinc-300 hover:text-white text-left transition-colors"
+                className="flex items-center justify-between gap-2.5 px-3.5 py-2.5 rounded-xl border border-zinc-800/90 bg-[#121215] hover:border-zinc-700 text-xs text-zinc-300 hover:text-white text-left transition-colors"
               >
-                <Sparkles className="w-3.5 h-3.5 text-zinc-300 shrink-0" />
-                <span className="font-medium">LOT CODE Agent</span>
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <Sparkles className="w-3.5 h-3.5 text-zinc-300 shrink-0" />
+                  <span className="font-medium truncate">LOT CODE Agent</span>
+                </div>
+                <span className="text-[10px] font-mono text-zinc-500 shrink-0">IDE</span>
               </button>
 
               <button

@@ -16,6 +16,7 @@ import {
   RefreshCw,
   LogOut,
   Puzzle,
+  Code2,
 } from "lucide-react";
 import { Conversation, UserProfile } from "@/lib/types";
 import { LotOsMode } from "@/lib/lot-os/types";
@@ -133,6 +134,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onOpenScheduleTasks,
   onOpenPlugins,
   activePluginsCount = 0,
+  onOpenLotCode,
   onOpenAuth,
   onLogout,
   onOpenSettings,
@@ -364,6 +366,24 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </div>
             <span className="text-[10px] text-zinc-600 font-mono">Ctrl+N</span>
           </button>
+
+          {/* Unified LOT CODE Workspace Row */}
+          {onOpenLotCode && (
+            <button
+              type="button"
+              onClick={() => {
+                onOpenLotCode();
+                onClose();
+              }}
+              className="w-full flex items-center justify-between px-3 py-2 text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900/80 rounded-lg text-xs font-medium transition-colors"
+            >
+              <div className="flex items-center space-x-2.5">
+                <Code2 className="w-4 h-4 text-zinc-500" />
+                <span>LOT CODE Workspace</span>
+              </div>
+              <span className="text-[10px] text-zinc-500 font-mono">IDE</span>
+            </button>
+          )}
 
           {/* Plugins Row (Research, Focus, Agents, Schedule & Voice) */}
           {onOpenPlugins ? (
