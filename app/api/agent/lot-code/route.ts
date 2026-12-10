@@ -10,6 +10,8 @@ import { checkRateLimit } from "@/lib/rateLimiter";
 import { isModelConfigured } from "@/lib/agent/modelClient";
 import { rollbackManager } from "@/lib/diff/rollbackManager";
 import { AgentWorkspace, WorkspaceMode, createAgentWorkspace } from "@/lib/workspace";
+import { validateMcpServerUrl } from "@/lib/mcp/mcpClient";
+import type { McpRuntimeConfig } from "@/lib/mcp/mcpRegistry";
 
 export const runtime = "nodejs";
 // The agent runs a multi-step model loop; give it more than the default budget.
@@ -55,7 +57,22 @@ export async function POST(req: NextRequest) {
       workspaceMode,
       backend,
       workspaceConfig = {},
+      mcpConfig,
     } = body || {};
+
+    if (mcpConfig !== undefined && (mcpConfig === null || typeof mcpConfig !== "object" || Array.isArray(mcpConfig))) {
+      return NextResponse.json({ error: "mcpConfig must be an object" }, { status: 400 });
+    }
+    if (mcpConfig && Array.isArray((mcpConfig as McpRuntimeConfig).customServers)) {
+      for (const srv of (mcpConfig as McpRuntimeConfig).customServers || []) {
+        if (srv && srv.enabled !== false && typeof srv.url === "string") {
+          const check = validateMcpServerUrl(srv.url);
+          if (!check.valid) {
+            return NextResponse.json({ error: check.reason }, { status: 400 });
+          }
+        }
+      }
+    }
 
     if (!prompt || typeof prompt !== "string" || !prompt.trim()) {
       return NextResponse.json(
@@ -208,6 +225,7 @@ export async function POST(req: NextRequest) {
           approvalToken: typeof approvalToken === "string" ? approvalToken : undefined,
           runVerification: typeof runVerification === "boolean" ? runVerification : undefined,
           useNativeTools: typeof useNativeTools === "boolean" ? useNativeTools : undefined,
+          mcpConfig: mcpConfig as McpRuntimeConfig | undefined,
           onStreamEvent: enqueueEvent,
         });
       } catch (err: any) {

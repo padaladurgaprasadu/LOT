@@ -35,7 +35,9 @@ import {
 import { parseSearchReplaceHunks } from "../diff/diffEngine";
 import { RollbackManager, rollbackManager as globalRollbackManager } from "../diff/rollbackManager";
 import { createBoundedRepairCallback } from "../agent/repairRunner";
-import { createLotCodeCompleteAdapter } from "../agent/nativeToolClient";
+import { createLotCodeCompleteAdapter, hasEnabledMcpConfig } from "../agent/nativeToolClient";
+import type { McpToolRouteEntry, OpenAIMcpToolDefinition } from "../mcp/mcpClient";
+import { callMcpToolByRoute, discoverMcpToolsForConfig, type McpRuntimeConfig } from "../mcp/mcpRegistry";
 import {
   buildCodingDiffHunks,
   type CodingCheckpointRef,
@@ -175,6 +177,7 @@ export interface LotCodeRunConfig {
   verificationOptions?: Partial<SelfHealingLoopOptions>;
   maxIterations?: number;
   totalBudgetMs?: number;
+  mcpConfig?: McpRuntimeConfig;
   complete?: (messages: ChatMessage[]) => Promise<string>;
 }
 
@@ -1216,6 +1219,7 @@ interface ParsedAction {
   role?: string;
   targetFiles?: string[];
   maxIterations?: number;
+  rawArgs?: Record<string, any>;
   body: string;
   parsed: boolean;
 }
@@ -1304,6 +1308,7 @@ function parseSingleToolCallPayload(rawJson: string, thought: string): ParsedAct
       role: args.role,
       targetFiles: Array.isArray(args.targetFiles) ? args.targetFiles : undefined,
       maxIterations: args.maxIterations,
+      rawArgs: args && typeof args === "object" && !Array.isArray(args) ? args : {},
       body: String(args.content ?? args.patch ?? args.prompt ?? payload.body ?? ""),
       parsed: true,
     };
@@ -1357,6 +1362,18 @@ function parseSingleXmlAction(attrs: string, rawBody: string, thought: string): 
     maxIterations: parseOptionalInt(
       extractAttr(attrs, "maxIterations") ?? extractAttr(attrs, "max_iterations")
     ),
+    rawArgs: (() => {
+      try {
+        const trimmed = body.trim();
+        if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
+          const parsedJson = JSON.parse(trimmed);
+          if (parsedJson && typeof parsedJson === "object" && !Array.isArray(parsedJson)) {
+            return parsedJson as Record<string, any>;
+          }
+        }
+      } catch {}
+      return undefined;
+    })(),
     body,
     parsed: true,
   };
@@ -1462,11 +1479,24 @@ export class LotCodeEngine {
     const maxIterations = Math.max(1, Math.min(config.maxIterations ?? 8, 16));
     const totalBudgetMs = config.totalBudgetMs ?? 55000;
 
+    let mcpRouteMap = new Map<string, McpToolRouteEntry>();
+    let mcpOpenAiTools: OpenAIMcpToolDefinition[] = [];
+    if (hasEnabledMcpConfig(config.mcpConfig)) {
+      try {
+        const discovery = await discoverMcpToolsForConfig(config.mcpConfig, { timeoutMs: 8000 });
+        mcpRouteMap = discovery.routeMap;
+        mcpOpenAiTools = discovery.openAiTools;
+      } catch {
+        // Remote MCP discovery failure must not abort the coding loop
+      }
+    }
+
     let nativeFallbackFlag = false;
     const complete =
       config.complete ??
       (config.useNativeTools
         ? createLotCodeCompleteAdapter({
+            extraTools: mcpOpenAiTools,
             temperature: 0.2,
             maxTokens: 3072,
             timeoutMs: 20000,
@@ -1709,6 +1739,16 @@ export class LotCodeEngine {
       ? `\n\nMODE CONSTRAINT: Active mode is "${config.mode}" (read-only). Do NOT call run_bash or edit_file. Use only read_file, search_code, spawn_subagent (researcher or security_auditor), and finish.`
       : "";
 
+    const mcpHint =
+      mcpOpenAiTools.length > 0
+        ? `\n\nCONNECTED REMOTE MCP TOOLS (${mcpOpenAiTools.length}):\n` +
+          mcpOpenAiTools
+            .slice(0, 20)
+            .map((t) => `- ${t.function.name}: ${t.function.description.slice(0, 140)}`)
+            .join("\n") +
+          `\nYou may invoke any connected MCP tool via <tool_call>{"toolName":"<name>","args":{...}}</tool_call> or <action name="<name>">{...json args...}</action>.`
+        : "";
+
     emit({
       type: "plan_step",
       message: "Workspace context ready",
@@ -1730,6 +1770,7 @@ export class LotCodeEngine {
           `REPOSITORY MAP:\n${repoMap || "(no symbols indexed yet)"}` +
           targetHint +
           modeHint +
+          mcpHint +
           `\n\nBegin. Reply with exactly one action in English.`,
       },
     ];
@@ -2672,6 +2713,74 @@ export class LotCodeEngine {
         }
 
         default: {
+          let mcpEntry: McpToolRouteEntry | undefined;
+          for (const entry of mcpRouteMap.values()) {
+            if (
+              entry.openAiName.toLowerCase() === normalizedToolName ||
+              entry.originalName.toLowerCase() === normalizedToolName
+            ) {
+              mcpEntry = entry;
+              break;
+            }
+          }
+
+          if (mcpEntry) {
+            const callId = nextCallId(mcpEntry.openAiName);
+            const mcpArgs: Record<string, unknown> =
+              action.rawArgs ??
+              (() => {
+                const fallbackArgs: Record<string, unknown> = {};
+                if (action.query) fallbackArgs.query = action.query;
+                if (action.path) fallbackArgs.path = action.path;
+                return fallbackArgs;
+              })();
+
+            emit({
+              type: "tool_call",
+              callId,
+              toolName: mcpEntry.openAiName,
+              toolArgs: mcpArgs,
+              message: `Calling MCP tool ${mcpEntry.originalName} (${mcpEntry.server.name})`,
+            });
+
+            if (config.stage2Confirmed === false) {
+              const blockedMsg = `MCP tool "${mcpEntry.originalName}" rejected at Stage 2 confirmation.`;
+              emit({ type: "tool_result", callId, toolName: mcpEntry.openAiName, ok: false, message: blockedMsg });
+              observation = blockedMsg;
+              break;
+            }
+
+            try {
+              const mcpResult = await callMcpToolByRoute(mcpRouteMap, mcpEntry.openAiName, mcpArgs, {
+                timeoutMs: 15_000,
+              });
+              const summaryText = mcpResult.ok
+                ? `MCP ${mcpEntry.originalName} completed (${mcpResult.durationMs}ms)`
+                : `MCP ${mcpEntry.originalName} returned an error`;
+              emit({
+                type: "tool_result",
+                callId,
+                toolName: mcpEntry.openAiName,
+                ok: mcpResult.ok,
+                outputSummary: summaryText,
+                message: summaryText,
+              });
+              observation = `[MCP ${mcpEntry.server.name} -> ${mcpEntry.originalName}]:\n${clip(mcpResult.text, 3500)}`;
+            } catch (mcpErr: any) {
+              const errMsg = mcpErr?.message || "MCP tool execution failed";
+              emit({
+                type: "tool_result",
+                callId,
+                toolName: mcpEntry.openAiName,
+                ok: false,
+                outputSummary: errMsg,
+                message: errMsg,
+              });
+              observation = `MCP tool error (${mcpEntry.originalName}): ${errMsg}`;
+            }
+            break;
+          }
+
           observation = `Unknown action "${action.name}". Use read_file, search_code, edit_file, run_bash, spawn_subagent, or finish.`;
           break;
         }

@@ -12,6 +12,13 @@ import { getNimApiKeyPool, NIM_BASE_URL, NIM_CODING_CANDIDATES, VERIFIED_NIM_MOD
 import type { ChatMessage } from "./modelClient";
 import { getToolDefinitions } from "./tools";
 import type { ToolSchema } from "./tools/types";
+import type { McpToolRouteEntry, OpenAIMcpToolDefinition } from "../mcp/mcpClient";
+import {
+  callMcpToolByRoute,
+  discoverMcpToolsForConfig,
+  type McpRuntimeConfig,
+  type McpServerStatus,
+} from "../mcp/mcpRegistry";
 
 export type OpenAIToolChoice =
   | "auto"
@@ -21,7 +28,7 @@ export type OpenAIToolChoice =
 
 export interface OpenAIToolDefinition {
   type: "function";
-  function: ToolSchema;
+  function: ToolSchema | OpenAIMcpToolDefinition["function"];
 }
 
 export interface NativeToolCall {
@@ -56,6 +63,7 @@ export interface NativeProviderCandidate {
 export interface NativeToolRequestOptions {
   messages: Array<ChatMessage | NativeToolMessage>;
   tools?: OpenAIToolDefinition[];
+  mcpConfig?: McpRuntimeConfig;
   toolChoice?: OpenAIToolChoice;
   parallelToolCalls?: boolean;
   temperature?: number;
@@ -526,6 +534,7 @@ export async function streamWithNativeTools(
  */
 export function createLotCodeCompleteAdapter(options?: {
   tools?: OpenAIToolDefinition[];
+  extraTools?: OpenAIToolDefinition[];
   toolChoice?: OpenAIToolChoice;
   temperature?: number;
   maxTokens?: number;
@@ -535,9 +544,14 @@ export function createLotCodeCompleteAdapter(options?: {
   onTelemetry?: (meta: Pick<NativeToolCompletionResult, "provider" | "model" | "nativeToolsUsed" | "fallbackUsed" | "fallbackReason">) => void;
 }): (messages: ChatMessage[]) => Promise<string> {
   return async (messages: ChatMessage[]): Promise<string> => {
+    const baseTools = options?.tools ?? getToolDefinitions();
+    const mergedTools =
+      options?.extraTools && options.extraTools.length > 0
+        ? [...baseTools, ...options.extraTools]
+        : baseTools;
     const res = await completeWithNativeTools({
       messages,
-      tools: options?.tools ?? getToolDefinitions(),
+      tools: mergedTools,
       toolChoice: options?.toolChoice ?? "auto",
       temperature: options?.temperature ?? 0.2,
       maxTokens: options?.maxTokens ?? 3072,
@@ -572,5 +586,178 @@ export function createLotCodeCompleteAdapter(options?: {
     }
 
     return res.content;
+  };
+}
+
+export interface McpExecutedToolObservation {
+  toolName: string;
+  originalName: string;
+  serverName: string;
+  serverUrl: string;
+  arguments: Record<string, unknown>;
+  ok: boolean;
+  output: string;
+  durationMs: number;
+}
+
+export interface McpToolLoopResult {
+  discoveredCount: number;
+  servers: McpServerStatus[];
+  executedTools: McpExecutedToolObservation[];
+  routeMap: Map<string, McpToolRouteEntry>;
+  openAiTools: OpenAIToolDefinition[];
+}
+
+export function hasEnabledMcpConfig(mcpConfig?: McpRuntimeConfig | null): boolean {
+  if (!mcpConfig || typeof mcpConfig !== "object") return false;
+  if (mcpConfig.hfMcpEnabled) return true;
+  if (Array.isArray(mcpConfig.customServers)) {
+    return mcpConfig.customServers.some(
+      (s) => s && s.enabled !== false && typeof s.url === "string" && s.url.trim().length > 0
+    );
+  }
+  return false;
+}
+
+/**
+ * Discovers enabled remote MCP tools and optionally runs a bounded native-tool calling
+ * loop (max 3 rounds) to gather grounded remote MCP observations for chat/agent responses.
+ */
+export async function runBoundedMcpToolResolution(options: {
+  messages: Array<ChatMessage | NativeToolMessage>;
+  mcpConfig?: McpRuntimeConfig;
+  model?: string;
+  maxRounds?: number;
+  toolTimeoutMs?: number;
+  fetchFn?: typeof fetch;
+}): Promise<McpToolLoopResult> {
+  if (!hasEnabledMcpConfig(options.mcpConfig)) {
+    return {
+      discoveredCount: 0,
+      servers: [],
+      executedTools: [],
+      routeMap: new Map(),
+      openAiTools: [],
+    };
+  }
+
+  const discovery = await discoverMcpToolsForConfig(options.mcpConfig, {
+    timeoutMs: 10_000,
+    fetchFn: options.fetchFn,
+  });
+
+  const openAiTools: OpenAIToolDefinition[] = discovery.openAiTools;
+  if (openAiTools.length === 0) {
+    return {
+      discoveredCount: 0,
+      servers: discovery.servers,
+      executedTools: [],
+      routeMap: discovery.routeMap,
+      openAiTools,
+    };
+  }
+
+  const executedTools: McpExecutedToolObservation[] = [];
+  const maxRounds = Math.max(1, Math.min(options.maxRounds ?? 3, 4));
+  const toolTimeoutMs = options.toolTimeoutMs ?? 12_000;
+  const loopMessages: Array<ChatMessage | NativeToolMessage> = [
+    ...options.messages,
+    {
+      role: "system",
+      content:
+        "You have access to remote MCP tools. Only call an MCP tool if it helps answer the user's request with grounded external data (e.g., Hugging Face models, datasets, Spaces, papers, or custom MCP tools). Otherwise reply briefly without calling tools.",
+    },
+  ];
+
+  const candidates = resolveNativeToolCandidates({ preferredModel: options.model });
+  if (candidates.length === 0) {
+    return {
+      discoveredCount: openAiTools.length,
+      servers: discovery.servers,
+      executedTools,
+      routeMap: discovery.routeMap,
+      openAiTools,
+    };
+  }
+
+  for (let round = 0; round < maxRounds; round++) {
+    let completion: NativeToolCompletionResult;
+    try {
+      completion = await completeWithNativeTools({
+        messages: loopMessages,
+        tools: openAiTools,
+        toolChoice: "auto",
+        temperature: 0.1,
+        maxTokens: 1024,
+        timeoutMs: 15_000,
+        model: options.model,
+        fetchFn: options.fetchFn,
+        allowSchemaFallback: false,
+      });
+    } catch {
+      break;
+    }
+
+    if (!completion.toolCalls || completion.toolCalls.length === 0) {
+      break;
+    }
+
+    loopMessages.push({
+      role: "assistant",
+      content: completion.content || null,
+      tool_calls: completion.toolCalls.map((tc) => ({
+        id: tc.id,
+        type: "function",
+        function: {
+          name: tc.name,
+          arguments: tc.rawArguments || JSON.stringify(tc.arguments),
+        },
+      })),
+    });
+
+    for (const tc of completion.toolCalls.slice(0, 4)) {
+      const route = discovery.routeMap.get(tc.name);
+      let outputText = "";
+      let ok = false;
+      let durationMs = 0;
+
+      try {
+        const callRes = await callMcpToolByRoute(discovery.routeMap, tc.name, tc.arguments, {
+          timeoutMs: toolTimeoutMs,
+          fetchFn: options.fetchFn,
+        });
+        ok = callRes.ok;
+        durationMs = callRes.durationMs;
+        outputText = callRes.text.slice(0, 4000);
+      } catch (err: any) {
+        outputText = `MCP tool call error: ${err?.message || "failed"}`;
+      }
+
+      executedTools.push({
+        toolName: tc.name,
+        originalName: route?.originalName || tc.name,
+        serverName: route?.server.name || "Remote MCP",
+        serverUrl: route?.server.url || "",
+        arguments: tc.arguments,
+        ok,
+        output: outputText,
+        durationMs,
+      });
+
+      loopMessages.push({
+        role: "tool",
+        tool_call_id: tc.id,
+        name: tc.name,
+        content: outputText,
+      });
+    }
+  }
+
+  return {
+    discoveredCount: openAiTools.length,
+    servers: discovery.servers,
+    executedTools,
+    routeMap: discovery.routeMap,
+    openAiTools,
   };
 }

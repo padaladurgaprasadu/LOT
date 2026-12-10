@@ -84,6 +84,12 @@ import {
 } from "@/lib/intelligence/urlAndYoutubeExtractor";
 import { SearchFocusMode } from "@/lib/queryRewriter";
 import { buildEditorialDiagramDirective } from "@/lib/diagrams/diagramCatalog";
+import {
+  hasEnabledMcpConfig,
+  runBoundedMcpToolResolution,
+  type McpExecutedToolObservation,
+} from "@/lib/agent/nativeToolClient";
+import type { McpRuntimeConfig, McpServerStatus } from "@/lib/mcp/mcpRegistry";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -115,6 +121,7 @@ export interface ChatApiRequest {
     scanKind?: "Image" | "Document" | "PlainOrCode";
   };
   learnedSkills?: Array<Partial<LearnedSkill>>;
+  mcpConfig?: McpRuntimeConfig;
 }
 
 export interface ChatApiResponse {
@@ -713,13 +720,48 @@ STRICT CITATION & ACCURACY RULES:
               .join("\n")}`
           : "";
 
+      let mcpMeta: { servers: McpServerStatus[]; executedTools: McpExecutedToolObservation[] } | null = null;
+      let mcpContextBlock = "";
+      if (hasEnabledMcpConfig(body.mcpConfig)) {
+        try {
+          const mcpResolution = await runBoundedMcpToolResolution({
+            messages: rawMessages as Array<{ role: "user" | "assistant" | "system"; content: string }>,
+            mcpConfig: body.mcpConfig,
+            model: body.model || body.modelOverride,
+            maxRounds: 3,
+            toolTimeoutMs: 12_000,
+          });
+          mcpMeta = {
+            servers: mcpResolution.servers,
+            executedTools: mcpResolution.executedTools,
+          };
+          if (mcpResolution.executedTools.length > 0) {
+            const formattedObs = mcpResolution.executedTools
+              .map(
+                (t, idx) =>
+                  `[${idx + 1}] Server: ${t.serverName} | Tool: ${t.originalName} | Status: ${t.ok ? "ok" : "error"}\nArgs: ${JSON.stringify(t.arguments)}\nOutput:\n${t.output}`
+              )
+              .join("\n\n---\n\n");
+            mcpContextBlock = `\n\n[REMOTE MCP TOOL RESULTS (GROUNDED)]:\n${formattedObs}\n\nUse these verified MCP outputs to answer accurately. Do not fabricate MCP outputs not shown above.`;
+          } else if (mcpResolution.openAiTools.length > 0) {
+            mcpContextBlock = `\n\n[CONNECTED REMOTE MCP SERVERS]: ${mcpResolution.servers
+              .filter((s) => s.ok)
+              .map((s) => `${s.name} (${s.toolCount} tools)`)
+              .join(", ")}.`;
+          }
+        } catch (mcpErr) {
+          console.warn("[LOT CHAT] Bounded MCP resolution skipped:", mcpErr);
+        }
+      }
+
       const fullSystemPrompt =
         baseSystemPrompt +
         domainDirective +
         groundingSystemContent +
         attachmentContextBlock +
         learnedSkillBlock +
-        semanticMemoryBlock;
+        semanticMemoryBlock +
+        mcpContextBlock;
 
       const { optimizedMessages, updatedSummary } = await buildInfiniteContext(
         openaiClient,
@@ -751,6 +793,7 @@ STRICT CITATION & ACCURACY RULES:
         rewrittenQueries,
         updatedSummary,
         modelMessages: optimizedMessages,
+        mcpMeta,
       };
     };
 
@@ -817,7 +860,7 @@ STRICT CITATION & ACCURACY RULES:
               emitStatus("thinking");
             }
 
-            const { liveSources, searchResults, rewrittenQueries, updatedSummary, modelMessages } =
+            const { liveSources, searchResults, rewrittenQueries, updatedSummary, modelMessages, mcpMeta } =
               await resolveSearchAndContext(emitStatus);
 
             const uiSources = (liveSources || []).map((s) => ({
@@ -841,6 +884,7 @@ STRICT CITATION & ACCURACY RULES:
                   sources: uiSources,
                   queries: rewrittenQueries || [],
                   summary: updatedSummary,
+                  ...(mcpMeta ? { mcpTools: mcpMeta } : {}),
                 })}\n\n`
               )
             );
@@ -1146,7 +1190,7 @@ STRICT CITATION & ACCURACY RULES:
     }
 
     // Non-Streaming Path (Used for direct API calls, tests, & webhooks)
-    const { liveSources, searchResults, rewrittenQueries, updatedSummary, modelMessages } =
+    const { liveSources, searchResults, rewrittenQueries, updatedSummary, modelMessages, mcpMeta } =
       await resolveSearchAndContext();
 
     let modelResponse: ModelResponse;
@@ -1242,6 +1286,7 @@ STRICT CITATION & ACCURACY RULES:
       queries: rewrittenQueries || [],
       summary: updatedSummary,
       artifacts,
+      ...(mcpMeta ? { mcpTools: mcpMeta } : {}),
     };
 
     return NextResponse.json(responsePayload, {
