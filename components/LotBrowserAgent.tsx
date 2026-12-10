@@ -2,7 +2,8 @@
 "use client";
 
 import React, { useState } from "react";
-import { Globe, Lock, X, Play, RotateCw, ExternalLink, Sparkles, CheckCircle2, ArrowLeft, ArrowRight } from "lucide-react";
+import { Globe, Lock, X, Play, RotateCw, ExternalLink, Sparkles, CheckCircle2, ArrowLeft, ArrowRight, ShieldCheck, AlertTriangle } from "lucide-react";
+import { getAuthHeaders } from "@/lib/authClient";
 
 interface BrowserStep {
   step: number;
@@ -33,6 +34,16 @@ export function LotBrowserAgent({
   const [historyIndex, setHistoryIndex] = useState<number>(0);
   const [isRunning, setIsRunning] = useState(false);
   const [finalResult, setFinalResult] = useState<string | null>(null);
+  const [pendingHitl, setPendingHitl] = useState<{
+    id: string;
+    title: string;
+    merchant?: string;
+    amount_usd?: number;
+    amount_inr?: number;
+    details?: string;
+    status?: string;
+  } | null>(null);
+  const [hitlBusy, setHitlBusy] = useState(false);
 
   const navigateToUrl = (newUrl: string) => {
     let target = newUrl.trim();
@@ -44,7 +55,11 @@ export function LotBrowserAgent({
     setUrlInput(target);
     setHistory((prev) => [...prev.slice(0, historyIndex + 1), target]);
     setHistoryIndex((prev) => prev + 1);
-    setTaskInput(`Navigate to ${target} and inspect the page content.`);
+    const nextTask = `Navigate to ${target} and inspect the page content.`;
+    setTaskInput(nextTask);
+    if (target !== "about:blank") {
+      void startBrowserTask(undefined, nextTask);
+    }
   };
 
   const handleBack = () => {
@@ -67,36 +82,72 @@ export function LotBrowserAgent({
 
   const handleReload = () => {
     if (currentUrl && currentUrl !== "about:blank") {
-      setTaskInput(`Refresh and inspect ${currentUrl}`);
+      const nextTask = `Refresh and inspect ${currentUrl}`;
+      setTaskInput(nextTask);
+      void startBrowserTask(undefined, nextTask);
     }
   };
 
-  const startBrowserTask = async (e?: React.FormEvent) => {
+  const handleHitlDecision = async (decision: "authorize" | "reject") => {
+    if (!pendingHitl?.id || hitlBusy) return;
+    setHitlBusy(true);
+    try {
+      const authHeaders = await getAuthHeaders();
+      const res = await fetch("/api/browser", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...authHeaders },
+        body: JSON.stringify({
+          action: decision,
+          cardId: pendingHitl.id,
+        }),
+      });
+      const data = await res.json().catch(() => null);
+      if (res.ok && data?.success) {
+        setFinalResult(data.result?.step_description || `Action ${decision}d cleanly.`);
+        setPendingHitl(null);
+      } else {
+        setFinalResult(`⚠️ ${data?.error || `Failed to ${decision} browser action.`}`);
+      }
+    } catch (err: any) {
+      setFinalResult(`⚠️ ${err?.message || "Failed to send browser authorization."}`);
+    } finally {
+      setHitlBusy(false);
+    }
+  };
+
+  const startBrowserTask = async (e?: React.FormEvent, overrideTask?: string) => {
     if (e) e.preventDefault();
-    if (!taskInput.trim() || isRunning) return;
+    const activeTask = (overrideTask ?? taskInput).trim();
+    if (!activeTask || isRunning) return;
 
     setIsRunning(true);
     setSteps([]);
     setFinalResult(null);
+    setPendingHitl(null);
 
-    // Prevent Mixed Content / CSP errors: on HTTPS production, only use relative /api/browser
     const isHttps = typeof window !== "undefined" && window.location.protocol === "https:";
     const endpointsToTry = isHttps
       ? ["/api/browser"]
       : [`${backendUrl}/api/browser-agent`, "/api/browser"];
 
     let success = false;
+    let lastError = "";
+    const authHeaders = await getAuthHeaders();
 
     for (const endpoint of endpointsToTry) {
       if (success) break;
       try {
         const res = await fetch(endpoint, {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ task: taskInput }),
+          headers: { "Content-Type": "application/json", ...authHeaders },
+          body: JSON.stringify({ task: activeTask }),
         });
 
-        if (!res.ok) continue;
+        if (!res.ok) {
+          const errBody = await res.json().catch(() => null);
+          lastError = errBody?.error || `HTTP ${res.status} from ${endpoint}`;
+          continue;
+        }
 
         // 1. Handle Server-Sent Events stream from agent_server.py
         if (res.headers.get("content-type")?.includes("text/event-stream") && res.body) {
@@ -115,7 +166,12 @@ export function LotBrowserAgent({
 
             for (const evt of events) {
               if (!evt.startsWith("data: ")) continue;
-              const data = JSON.parse(evt.replace(/^data:\s*/, ""));
+              let data: any;
+              try {
+                data = JSON.parse(evt.replace(/^data:\s*/, ""));
+              } catch {
+                continue;
+              }
 
               if (data.type === "step") {
                 const targetUrl = data.url || "https://...";
@@ -144,12 +200,12 @@ export function LotBrowserAgent({
           break;
         }
 
-        // 2. Handle JSON response from internal /api/browser fallback
+        // 2. Handle JSON response from internal /api/browser route
         const jsonData = await res.json().catch(() => null);
         if (jsonData?.session) {
           success = true;
           const sess = jsonData.session;
-          const targetUrl = sess.currentUrl || "https://...";
+          const targetUrl = sess.currentUrl || currentUrl || "about:blank";
           setCurrentUrl(targetUrl);
           setUrlInput(targetUrl);
           const mappedSteps: BrowserStep[] = (sess.steps || []).map((s: any) => ({
@@ -159,18 +215,28 @@ export function LotBrowserAgent({
             screenshot: s.screenshotUrl || null,
           }));
           setSteps(mappedSteps);
-          const resultText = `Task executed: ${sess.task}. Navigation and visual inspection complete at ${sess.currentUrl}.`;
+          if (sess.checkoutCard) {
+            setPendingHitl(sess.checkoutCard);
+          }
+          const resultText =
+            sess.summary ||
+            jsonData.warning ||
+            `Task executed: ${sess.task}. Inspection complete at ${targetUrl}.`;
           setFinalResult(resultText);
           onFinalResult?.(resultText);
           break;
         }
       } catch (err: any) {
-        // Continue to fallback endpoint
+        lastError = err?.message || "Connection error";
       }
     }
 
     if (!success) {
-      setFinalResult("⚠️ Note: Live Python Playwright server is offline. Running sovereign fallback.");
+      setFinalResult(
+        lastError
+          ? `⚠️ Browser Agent unavailable: ${lastError}`
+          : "⚠️ Unable to reach LOT Browser Agent (sign in or verify network connectivity)."
+      );
     }
 
     setIsRunning(false);
@@ -335,6 +401,37 @@ export function LotBrowserAgent({
               </div>
             </div>
           ))}
+
+          {pendingHitl && (
+            <div className="rounded-lg bg-amber-950/40 border border-amber-800/80 p-2.5 text-amber-100 font-sans text-xs space-y-2">
+              <div className="flex items-center gap-1.5 font-semibold text-amber-300">
+                <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                <span>Approval Required: {pendingHitl.title}</span>
+              </div>
+              {pendingHitl.details && (
+                <p className="text-[11px] text-amber-200/90 leading-relaxed">{pendingHitl.details}</p>
+              )}
+              <div className="flex items-center gap-2 pt-1">
+                <button
+                  type="button"
+                  disabled={hitlBusy}
+                  onClick={() => handleHitlDecision("authorize")}
+                  className="inline-flex items-center gap-1 rounded-md bg-emerald-600 hover:bg-emerald-500 px-2.5 py-1 text-[11px] font-semibold text-white disabled:opacity-50"
+                >
+                  <ShieldCheck className="w-3 h-3" />
+                  <span>{hitlBusy ? "Processing..." : "Authorize"}</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={hitlBusy}
+                  onClick={() => handleHitlDecision("reject")}
+                  className="inline-flex items-center gap-1 rounded-md border border-zinc-700 bg-zinc-900 hover:bg-zinc-800 px-2.5 py-1 text-[11px] font-medium text-zinc-200 disabled:opacity-50"
+                >
+                  <span>Reject</span>
+                </button>
+              </div>
+            </div>
+          )}
 
           {finalResult && (
             <div className="rounded-lg bg-emerald-950/40 border border-emerald-800/80 p-2.5 text-emerald-200 font-sans text-xs">

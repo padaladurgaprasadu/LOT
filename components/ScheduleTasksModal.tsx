@@ -42,6 +42,22 @@ export const ScheduleTasksModal: React.FC<ScheduleTasksModalProps> = ({
 
   if (!isOpen) return null;
 
+  const computeNextRunLabel = (freq: "once" | "daily" | "weekly" | "hourly", timeLabel: string): string => {
+    const now = new Date();
+    if (freq === "hourly") {
+      const next = new Date(now.getTime() + 60 * 60 * 1000);
+      return `Hourly (next ${next.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })})`;
+    }
+    if (freq === "weekly") {
+      const next = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
+      return `Weekly (${next.toLocaleDateString()} at ${timeLabel})`;
+    }
+    if (freq === "once") {
+      return `Once (${timeLabel})`;
+    }
+    return `Daily at ${timeLabel}`;
+  };
+
   const handleCreate = (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim() || !prompt.trim()) return;
@@ -55,7 +71,7 @@ export const ScheduleTasksModal: React.FC<ScheduleTasksModalProps> = ({
       enabled: true,
       modelId,
       createdAt: Date.now(),
-      nextRun: `Tomorrow at ${cronOrTime}`,
+      nextRun: computeNextRunLabel(repeat, cronOrTime),
     };
 
     onSaveTask(newTask);
@@ -165,6 +181,21 @@ export const ScheduleTasksModal: React.FC<ScheduleTasksModalProps> = ({
                     className="w-full bg-[#0e0e10] text-white text-xs px-3.5 py-2.5 rounded-xl border border-zinc-800 focus:border-zinc-500 focus:outline-none transition-colors"
                   />
                 </div>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-medium text-zinc-400 mb-1">Execution Model</label>
+                <select
+                  value={modelId}
+                  onChange={(e) => setModelId(e.target.value)}
+                  className="w-full bg-[#0e0e10] text-white text-xs px-3.5 py-2.5 rounded-xl border border-zinc-800 focus:border-zinc-500 focus:outline-none transition-colors"
+                >
+                  {LOT_MODELS.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.name} ({m.provider})
+                    </option>
+                  ))}
+                </select>
               </div>
 
               <button

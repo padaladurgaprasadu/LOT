@@ -2,6 +2,7 @@
 
 import React, { useState, useRef } from 'react';
 import { diarizeMeetingTranscript, formatDiarizedMinutesMarkdown } from '@/lib/meeting/speakerDiarizer';
+import { getAuthHeaders } from '@/lib/authClient';
 
 interface MeetilyProps {
   onVoicePrompt: (transcribedText: string) => void;
@@ -136,27 +137,28 @@ export function LotMeetilyAndVoice({
       setMeetingMinutes(diarizedDoc);
       onMeetingDocGenerated?.(diarizedDoc);
 
-      // 2. Also query remote model if available for additional executive insights
+      // 2. Also query authenticated /api/meeting structured intelligence endpoint
       try {
-        const res = await fetch('/api/chat', {
+        const authHeaders = await getAuthHeaders();
+        const res = await fetch('/api/meeting', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', ...authHeaders },
           body: JSON.stringify({
-            messages: [
-              {
-                role: 'user',
-                content: `You are Meetily AI Meeting Intelligence. Refine this diarized meeting record with key executive takeaways:\n\n${diarizedDoc}`,
-              },
-            ],
+            transcript: meetingTranscript,
+            title: 'LOT Meetily Executive Session',
           }),
-          signal: AbortSignal.timeout(4000),
+          signal: AbortSignal.timeout(12000),
         });
 
         if (res.ok) {
-          const docText = await res.text();
-          if (docText && !docText.includes('LOT-OS Sovereign') && docText.length > 50) {
-            setMeetingMinutes(docText);
-            onMeetingDocGenerated?.(docText);
+          const report = await res.json().catch(() => null);
+          if (report?.executiveSummary) {
+            const actionMd = Array.isArray(report.actionItems) && report.actionItems.length > 0
+              ? `\n\n### Action Items\n${report.actionItems.map((a: any) => `- [ ] **${a.owner || 'Unassigned'}**: ${a.task}`).join('\n')}`
+              : '';
+            const fullDoc = `# ${report.title || 'Meeting Intelligence Report'}\n\n${report.executiveSummary}${actionMd}\n\n---\n\n${diarizedDoc}`;
+            setMeetingMinutes(fullDoc);
+            onMeetingDocGenerated?.(fullDoc);
           }
         }
       } catch {

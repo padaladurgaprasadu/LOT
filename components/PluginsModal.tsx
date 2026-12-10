@@ -38,6 +38,11 @@ interface PluginsModalProps {
   onStartMeetily: () => void;
   onVoiceTranscriptReady: (text: string) => void;
   onOpenSkillsCatalog?: () => void;
+  onOpenCinemaStudio?: () => void;
+  hfMcpEnabled?: boolean;
+  onToggleHfMcp?: () => void;
+  customMcpUrl?: string;
+  onChangeCustomMcpUrl?: (url: string) => void;
 }
 
 const FOCUS_OPTIONS: Array<{ id: IndustryFocus; label: string; icon: React.ReactNode }> = [
@@ -65,8 +70,14 @@ export const PluginsModal: React.FC<PluginsModalProps> = ({
   onStartMeetily,
   onVoiceTranscriptReady,
   onOpenSkillsCatalog,
+  onOpenCinemaStudio,
+  hfMcpEnabled = false,
+  onToggleHfMcp,
+  customMcpUrl = "",
+  onChangeCustomMcpUrl,
 }) => {
   const [isTranscribing, setIsTranscribing] = useState(false);
+  const [voiceError, setVoiceError] = useState<string | null>(null);
 
   if (!isOpen) return null;
 
@@ -74,6 +85,7 @@ export const PluginsModal: React.FC<PluginsModalProps> = ({
     const file = e.target.files?.[0];
     if (!file) return;
     setIsTranscribing(true);
+    setVoiceError(null);
     try {
       const formData = new FormData();
       formData.append("audio", file, file.name);
@@ -83,16 +95,20 @@ export const PluginsModal: React.FC<PluginsModalProps> = ({
         headers: authHeaders,
         body: formData,
       });
+      const data = await res.json().catch(() => null);
       if (res.ok) {
-        const data = await res.json();
         const transcript = typeof data?.text === "string" ? data.text.trim() : "";
         if (transcript) {
           onVoiceTranscriptReady(`[Transcribed from ${file.name} via LOT Voice]:\n"${transcript}"\n`);
           onClose();
+        } else {
+          setVoiceError("No speech detected in audio file.");
         }
+      } else {
+        setVoiceError(data?.error || `Audio transcription failed (HTTP ${res.status}).`);
       }
-    } catch (err) {
-      console.error("Audio transcription failed:", err);
+    } catch (err: any) {
+      setVoiceError(err?.message || "Network error during audio transcription.");
     } finally {
       setIsTranscribing(false);
     }
@@ -168,7 +184,7 @@ export const PluginsModal: React.FC<PluginsModalProps> = ({
                 <button
                   type="button"
                   onClick={onToggleEditorialDiagram}
-                  className={`sm:col-span-2 flex items-center justify-between px-3.5 py-2.5 rounded-xl border text-left text-xs transition-colors ${
+                  className={`flex items-center justify-between px-3.5 py-2.5 rounded-xl border text-left text-xs transition-colors ${
                     editorialDiagram
                       ? "border-zinc-500 bg-zinc-900 text-white"
                       : "border-zinc-800/90 bg-[#121215] text-zinc-300 hover:border-zinc-700 hover:text-white"
@@ -177,13 +193,51 @@ export const PluginsModal: React.FC<PluginsModalProps> = ({
                   <div className="flex items-center gap-2.5 min-w-0">
                     <Shapes className="w-3.5 h-3.5 text-zinc-300 shrink-0" />
                     <span className="truncate font-medium">
-                      Editorial SVG Diagrams (4px Grid &amp; Orthogonal Connectors)
+                      Editorial SVG Diagrams (4px Grid)
                     </span>
                   </div>
                   {editorialDiagram && <Check className="w-3.5 h-3.5 text-white shrink-0" />}
                 </button>
               )}
+
+              {onToggleHfMcp && (
+                <button
+                  type="button"
+                  onClick={onToggleHfMcp}
+                  className={`flex items-center justify-between px-3.5 py-2.5 rounded-xl border text-left text-xs transition-colors ${
+                    hfMcpEnabled
+                      ? "border-zinc-500 bg-zinc-900 text-white"
+                      : "border-zinc-800/90 bg-[#121215] text-zinc-300 hover:border-zinc-700 hover:text-white"
+                  }`}
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <Sparkles className="w-3.5 h-3.5 text-zinc-300 shrink-0" />
+                    <span className="truncate font-medium">
+                      Hugging Face MCP (Hub &amp; Spaces)
+                    </span>
+                  </div>
+                  {hfMcpEnabled && <Check className="w-3.5 h-3.5 text-white shrink-0" />}
+                </button>
+              )}
+
+              {onChangeCustomMcpUrl && (
+                <div className="sm:col-span-2 flex items-center gap-2 rounded-xl border border-zinc-800/90 bg-[#121215] px-3 py-2">
+                  <span className="text-[11px] font-mono text-zinc-400 shrink-0">Custom MCP URL</span>
+                  <input
+                    type="url"
+                    value={customMcpUrl}
+                    onChange={(e) => onChangeCustomMcpUrl(e.target.value)}
+                    placeholder="https://your-mcp-server.example/mcp"
+                    className="flex-1 bg-transparent text-xs text-zinc-200 placeholder-zinc-600 outline-none"
+                  />
+                </div>
+              )}
             </div>
+            {voiceError && (
+              <p className="text-[11px] text-red-300 bg-red-950/40 border border-red-800/60 rounded-lg px-3 py-1.5">
+                {voiceError}
+              </p>
+            )}
           </section>
 
           {/* 2. Search Grounding Focus */}
@@ -214,6 +268,11 @@ export const PluginsModal: React.FC<PluginsModalProps> = ({
                 );
               })}
             </div>
+            {voiceError && (
+              <p className="text-[11px] text-red-300 bg-red-950/40 border border-red-800/60 rounded-lg px-3 py-1.5">
+                {voiceError}
+              </p>
+            )}
           </section>
 
           {/* 3. Agents, Coding & Automation */}
@@ -236,6 +295,23 @@ export const PluginsModal: React.FC<PluginsModalProps> = ({
                 </div>
                 <span className="text-[10px] font-mono text-zinc-500 shrink-0">IDE</span>
               </button>
+
+              {onOpenCinemaStudio && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onOpenCinemaStudio();
+                    onClose();
+                  }}
+                  className="flex items-center justify-between gap-2.5 px-3.5 py-2.5 rounded-xl border border-zinc-800/90 bg-[#121215] hover:border-zinc-700 text-xs text-zinc-300 hover:text-white text-left transition-colors"
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <Video className="w-3.5 h-3.5 text-zinc-300 shrink-0" />
+                    <span className="font-medium truncate">Cinema Studio</span>
+                  </div>
+                  <span className="text-[10px] font-mono text-zinc-500 shrink-0">Higgsfield</span>
+                </button>
+              )}
 
               <button
                 type="button"
@@ -277,6 +353,11 @@ export const PluginsModal: React.FC<PluginsModalProps> = ({
                 <span className="font-medium">Debug &amp; Self-Heal</span>
               </button>
             </div>
+            {voiceError && (
+              <p className="text-[11px] text-red-300 bg-red-950/40 border border-red-800/60 rounded-lg px-3 py-1.5">
+                {voiceError}
+              </p>
+            )}
           </section>
 
           {/* 4. Schedule, Voice & Skills */}
@@ -337,6 +418,11 @@ export const PluginsModal: React.FC<PluginsModalProps> = ({
                 </button>
               )}
             </div>
+            {voiceError && (
+              <p className="text-[11px] text-red-300 bg-red-950/40 border border-red-800/60 rounded-lg px-3 py-1.5">
+                {voiceError}
+              </p>
+            )}
           </section>
         </div>
       </div>

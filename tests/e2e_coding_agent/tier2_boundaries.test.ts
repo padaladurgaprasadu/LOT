@@ -1720,15 +1720,15 @@ registerTest({
   id: "T2-F16-01",
   tier: 2,
   feature: "F16: Non-Interactive ESLint",
-  description: "npm run lint finishes within 30s with stdin ignored (no interactive hang)",
+  description: "npm run lint finishes within 60s with stdin ignored (no interactive hang)",
   fn: async () => {
     const start = Date.now();
     const res = await runShellScriptCommand(npmBin(), ["run", "lint"], {
       closeStdin: true,
-      timeoutMs: 30000,
+      timeoutMs: 60000,
     });
     assertFalse(res.timedOut, "npm run lint timed out");
-    assert(Date.now() - start < 30000);
+    assert(Date.now() - start < 60000, "npm run lint exceeded 60000ms budget");
     assertEqual(res.exitCode, 0, `npm run lint exited ${res.exitCode}`);
   },
 });

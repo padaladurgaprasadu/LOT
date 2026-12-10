@@ -15,6 +15,7 @@ import { SkillsMarketplaceModal } from "../components/SkillsMarketplaceModal";
 import { PluginsModal } from "../components/PluginsModal";
 import { LotAgentIDE, VerificationReport } from "../components/LotAgentIDE";
 import { LotBrowserAgent } from "../components/LotBrowserAgent";
+import CinemaStudioModal from "../components/CinemaStudioModal";
 import { AgentFile } from "@/lib/lotSuperAgent";
 import { validateCodeSyntax } from "@/lib/agent/selfHealingLoop";
 import type { CodingStreamEvent } from "@/lib/agent/codingStreamProtocol";
@@ -99,6 +100,9 @@ export default function Home() {
   const [deepResearch, setDeepResearch] = useState(false);
   const [forceWebSearch, setForceWebSearch] = useState(false);
   const [editorialDiagram, setEditorialDiagram] = useState(false);
+  const [hfMcpEnabled, setHfMcpEnabled] = useState(false);
+  const [customMcpUrl, setCustomMcpUrl] = useState("");
+  const [cinemaStudioOpen, setCinemaStudioOpen] = useState(false);
   const [meetilyTriggerNonce, setMeetilyTriggerNonce] = useState(0);
   const [customPrompt, setCustomPrompt] = useState("");
   const [theme, setTheme] = useState<"dark" | "light">("dark");
@@ -303,7 +307,48 @@ export default function Home() {
     setProjects(storedProjects);
     if (storedDraft) setInputDraft(storedDraft);
 
-    if (storedConvId && storedConvs.some((c) => c.id === storedConvId)) {
+    if (typeof window !== "undefined") {
+      const savedPrompt = localStorage.getItem("lot_custom_prompt_v1");
+      if (savedPrompt) setCustomPrompt(savedPrompt);
+      const savedCustomMcp = localStorage.getItem("lot_custom_mcp_url");
+      if (savedCustomMcp) setCustomMcpUrl(savedCustomMcp);
+
+      const shareParam = new URLSearchParams(window.location.search).get("share");
+      if (shareParam) {
+        try {
+          const b64 = shareParam.replace(/-/g, "+").replace(/_/g, "/");
+          const decoded = JSON.parse(decodeURIComponent(escape(atob(b64))));
+          if (decoded?.id) {
+            const existingMatch = storedConvs.find((c) => c.id === decoded.id);
+            if (existingMatch) {
+              setActiveConvId(existingMatch.id);
+            } else if (Array.isArray(decoded.messages) && decoded.messages.length > 0) {
+              const importedConv: Conversation = {
+                id: `shared_${decoded.id}`,
+                title: decoded.title || "Shared LOT Session",
+                modelId: DEFAULT_MODEL_ID,
+                createdAt: decoded.ts || Date.now(),
+                updatedAt: Date.now(),
+                messages: decoded.messages.map((m: any, i: number) => ({
+                  id: `shared_msg_${i}_${Date.now()}`,
+                  role: m.role === "assistant" ? "assistant" : "user",
+                  content: String(m.content || ""),
+                  timestamp: Date.now(),
+                })),
+              };
+              const merged = [importedConv, ...storedConvs];
+              setConversations(merged);
+              setStoredConversations(merged);
+              setActiveConvId(importedConv.id);
+            }
+          }
+        } catch {}
+      } else if (storedConvId && storedConvs.some((c) => c.id === storedConvId)) {
+        setActiveConvId(storedConvId);
+      } else if (storedConvs.length > 0) {
+        setActiveConvId(storedConvs[0].id);
+      }
+    } else if (storedConvId && storedConvs.some((c) => c.id === storedConvId)) {
       setActiveConvId(storedConvId);
     } else if (storedConvs.length > 0) {
       setActiveConvId(storedConvs[0].id);
@@ -595,6 +640,37 @@ export default function Home() {
     setStoredTasks(updated);
   };
 
+  useEffect(() => {
+    if (tasks.length === 0) return;
+    const timer = setInterval(() => {
+      if (isLoadingRef.current) return;
+      const now = Date.now();
+      const due = tasks.find((t) => {
+        if (!t.enabled) return false;
+        const intervalMs =
+          t.repeat === "hourly"
+            ? 60 * 60 * 1000
+            : t.repeat === "weekly"
+            ? 7 * 24 * 60 * 60 * 1000
+            : t.repeat === "once"
+            ? Infinity
+            : 24 * 60 * 60 * 1000;
+        if (t.repeat === "once" && t.lastRun) return false;
+        if (t.lastRun && now - t.lastRun < intervalMs) return false;
+        return t.lastRun !== undefined || now - t.createdAt >= intervalMs;
+      });
+      if (due) {
+        const nextTasks = tasks.map((t) =>
+          t.id === due.id ? { ...t, lastRun: now, enabled: t.repeat === "once" ? false : t.enabled } : t
+        );
+        setTasks(nextTasks);
+        setStoredTasks(nextTasks);
+        void handleSendMessage(`[Scheduled Task: ${due.title}] ${due.prompt}`);
+      }
+    }, 60000);
+    return () => clearInterval(timer);
+  }, [tasks]);
+
   const handleSaveProject = (projectData: Omit<Project, "id" | "createdAt"> & { id?: string }) => {
     if (projectData.id) {
       const updated = projects.map((p) =>
@@ -651,9 +727,10 @@ export default function Home() {
     signal: "UserThumbsUp" | "UserCorrection" | "TestsPassed" | "QuoteHashVerified";
   }) => {
     try {
+      const authHeaders = await getAuthHeaders();
       const res = await fetch("/api/learn", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...authHeaders },
         body: JSON.stringify({
           userId: user?.id || userProfile.email || "guest",
           ...payload,
@@ -1052,6 +1129,17 @@ export default function Home() {
 
       const portableMemories = getStoredMemories();
 
+      const hfToken =
+        typeof window !== "undefined" ? localStorage.getItem("lot_hf_mcp_token") || undefined : undefined;
+      const customServers =
+        customMcpUrl && /^https:\/\//i.test(customMcpUrl.trim())
+          ? [{ name: "Custom Remote MCP", url: customMcpUrl.trim(), enabled: true }]
+          : undefined;
+      const mcpConfig =
+        hfMcpEnabled || (customServers && customServers.length > 0)
+          ? { hfMcpEnabled, hfToken, customServers }
+          : undefined;
+
       const requestBody = isGoldfishReview
         ? {
             targetContent: goldfishTargetContent,
@@ -1082,6 +1170,7 @@ export default function Home() {
             files: currentAgentFiles,
             mode: "act",
             streamEvents: true,
+            mcpConfig,
           }
         : {
             messages: [...baseMessages, userMessage].map((m) => ({
@@ -1098,6 +1187,7 @@ export default function Home() {
             searchFocus: activeFocus,
             forceWebSearch: options?.forceWebSearch,
             editorialDiagram: options?.editorialDiagram,
+            mcpConfig,
             stream: true,
           };
 
@@ -1876,11 +1966,13 @@ export default function Home() {
           (deepResearch ? 1 : 0) +
           (forceWebSearch ? 1 : 0) +
           (editorialDiagram ? 1 : 0) +
+          (hfMcpEnabled ? 1 : 0) +
           (searchFocus !== "all" ? 1 : 0)
         }
         onOpenMeetingAssistant={() => setMeetingAssistantOpen(true)}
         onOpenSkillsMarketplace={() => setSkillsMarketplaceOpen(true)}
         onOpenLotCode={() => setIsAgentWorkspaceOpen(true)}
+        onOpenCinemaStudio={() => setCinemaStudioOpen(true)}
         onOpenAuth={() => setAuthOpen(true)}
         onLogout={() => {
           supabase?.auth.signOut().catch(() => {});
@@ -1980,6 +2072,9 @@ export default function Home() {
                 onOpenScheduleTasks={() => setScheduleTasksOpen(true)}
                 onOpenLotCode={() => setIsAgentWorkspaceOpen(true)}
                 onOpenBrowserAgent={() => setIsBrowserAgentOpen(true)}
+                onOpenCinemaStudio={() => setCinemaStudioOpen(true)}
+                hfMcpEnabled={hfMcpEnabled}
+                onHfMcpEnabledChange={setHfMcpEnabled}
                 inputDraft={inputDraft}
                 editNonce={editNonce}
                 isEditing={Boolean(editingMessageId)}
@@ -2090,6 +2185,25 @@ export default function Home() {
           setEditNonce((n) => n + 1);
         }}
         onOpenSkillsCatalog={() => setSkillsMarketplaceOpen(true)}
+        onOpenCinemaStudio={() => setCinemaStudioOpen(true)}
+        hfMcpEnabled={hfMcpEnabled}
+        onToggleHfMcp={() => setHfMcpEnabled((prev) => !prev)}
+        customMcpUrl={customMcpUrl}
+        onChangeCustomMcpUrl={(url) => {
+          setCustomMcpUrl(url);
+          if (typeof window !== "undefined") {
+            if (url.trim()) localStorage.setItem("lot_custom_mcp_url", url.trim());
+            else localStorage.removeItem("lot_custom_mcp_url");
+          }
+        }}
+      />
+      <CinemaStudioModal
+        isOpen={cinemaStudioOpen}
+        onClose={() => setCinemaStudioOpen(false)}
+        onSendStoryboardToChat={(prompt) => {
+          setCinemaStudioOpen(false);
+          void handleSendMessage(prompt);
+        }}
       />
       <SkillsMarketplaceModal
         isOpen={skillsMarketplaceOpen}
@@ -2142,7 +2256,12 @@ export default function Home() {
         selectedModel={selectedModel}
         onSelectModel={handleUpdateModel}
         customPrompt={customPrompt}
-        onSaveCustomPrompt={setCustomPrompt}
+        onSaveCustomPrompt={(nextPrompt) => {
+          setCustomPrompt(nextPrompt);
+          if (typeof window !== "undefined") {
+            localStorage.setItem("lot_custom_prompt_v1", nextPrompt);
+          }
+        }}
         theme={theme}
         onToggleTheme={handleToggleTheme}
       />

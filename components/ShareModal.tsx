@@ -24,10 +24,14 @@ export const ShareModal: React.FC<ShareModalProps> = ({
 
   const handleCopyLink = () => {
     if (!conversation) return;
-    // Generate secure base64-encoded encrypted token payload
+    const compactMsgs = (conversation.messages || []).slice(-12).map((m) => ({
+      role: m.role,
+      content: (m.content || "").slice(0, 1200),
+    }));
     const tokenPayload = btoa(unescape(encodeURIComponent(JSON.stringify({
       id: conversation.id,
       title: conversation.title,
+      messages: compactMsgs,
       ts: Date.now(),
     })))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
     
@@ -59,6 +63,7 @@ export const ShareModal: React.FC<ShareModalProps> = ({
     a.href = url;
     a.download = `lot-chat-${conversation.id}.json`;
     a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   return (

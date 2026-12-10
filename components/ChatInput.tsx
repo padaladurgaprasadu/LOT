@@ -51,6 +51,9 @@ export interface ChatInputProps {
   onOpenScheduleTasks?: () => void;
   onOpenLotCode?: () => void;
   onOpenBrowserAgent?: () => void;
+  onOpenCinemaStudio?: () => void;
+  hfMcpEnabled?: boolean;
+  onHfMcpEnabledChange?: (enabled: boolean) => void;
   externalInput?: string;
   editNonce?: number;
   isEditing?: boolean;
@@ -77,6 +80,9 @@ export const ChatInput: React.FC<ChatInputProps> = ({
   onOpenScheduleTasks,
   onOpenLotCode,
   onOpenBrowserAgent,
+  onOpenCinemaStudio,
+  hfMcpEnabled: controlledHfMcp,
+  onHfMcpEnabledChange,
   externalInput,
   editNonce = 0,
   isEditing = false,
@@ -129,6 +135,8 @@ export const ChatInput: React.FC<ChatInputProps> = ({
 
   const SLASH_COMMANDS = [
     { cmd: "/editorial", label: "Editorial SVG", hint: "4px-grid accessible SVG diagram" },
+    { cmd: "/cinema", label: "Cinema Studio", hint: "Open-Higgsfield storyboard & camera studio" },
+    { cmd: "/mcp", label: "Hugging Face MCP", hint: "Search Hub models, Spaces & papers via MCP" },
     { cmd: "/review", label: "Goldfish Review", hint: "Stateless fresh-eyes critique" },
     { cmd: "/deep", label: "Deep Research", hint: "Multi-round web + citation audit" },
     { cmd: "/web", label: "Web Grounding", hint: "Force live web search" },
@@ -313,8 +321,10 @@ export const ChatInput: React.FC<ChatInputProps> = ({
           const formData = new FormData();
           formData.append("audio", audioBlob, `recording.${ext}`);
           try {
+            const authHeaders = await getAuthHeaders();
             const res = await fetch("/api/voice", {
               method: "POST",
+              headers: authHeaders,
               body: formData,
             });
             if (res.ok) {
@@ -375,7 +385,22 @@ export const ChatInput: React.FC<ChatInputProps> = ({
         editorialDiagram: editorialDiagram || undefined,
       };
 
-      if (/^\/editorial\s+/i.test(raw)) {
+      if (/^\/cinema(?:\s+[\s\S]*)?$/i.test(raw)) {
+        const scenePrompt = raw.replace(/^\/cinema\s*/i, "").trim();
+        if (!scenePrompt && onOpenCinemaStudio) {
+          onOpenCinemaStudio();
+          setInput("");
+          return;
+        }
+        outgoing = scenePrompt
+          ? `[Cinema Studio Storyboard]: Plan a multi-shot cinematography sequence with camera rig, lens, aperture, and motion presets for: ${scenePrompt}`
+          : raw;
+      } else if (/^\/mcp\s+/i.test(raw)) {
+        outgoing = raw.replace(/^\/mcp\s+/i, "").trim();
+        if (onHfMcpEnabledChange && !controlledHfMcp) {
+          onHfMcpEnabledChange(true);
+        }
+      } else if (/^\/editorial\s+/i.test(raw)) {
         const topic = raw.replace(/^\/editorial\s+/i, "").trim();
         outgoing = `Design a crisp editorial SVG architecture diagram for: ${topic}`;
         opts = { ...opts, editorialDiagram: true };
@@ -612,8 +637,18 @@ export const ChatInput: React.FC<ChatInputProps> = ({
       )}
 
       {/* Armed Mode / Focus Chips (Only visible when non-default mode active) */}
-      {(deepResearch || forceWebSearch || editorialDiagram || internalFocus !== "all") && (
+      {(deepResearch || forceWebSearch || editorialDiagram || controlledHfMcp || internalFocus !== "all") && (
         <div className="mb-1.5 flex flex-wrap items-center gap-1.5 px-1">
+          {controlledHfMcp && (
+            <button
+              type="button"
+              onClick={() => onHfMcpEnabledChange?.(false)}
+              className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.05] hover:bg-white/[0.09] px-2.5 py-0.5 text-[11px] font-medium text-zinc-200 transition-colors"
+            >
+              <span>HF MCP</span>
+              <X className="w-3 h-3 text-zinc-400" />
+            </button>
+          )}
           {editorialDiagram && (
             <button
               type="button"

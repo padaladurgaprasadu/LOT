@@ -7,6 +7,8 @@ import {
   addStoredMemory,
   removeStoredMemory,
 } from "@/lib/storage";
+import { LOT_MODELS } from "@/lib/nvidia";
+import { getAuthHeaders } from "@/lib/authClient";
 
 const CLEAN_DEFAULT_PERSONA =
   "You are LOT, a high-performance AI assistant and autonomous coding agent developed by LOT AI. Respond clearly in English, cite verified sources for current facts, and output complete runnable code.";
@@ -25,6 +27,8 @@ interface SettingsModalProps {
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   isOpen,
   onClose,
+  selectedModel,
+  onSelectModel,
   customPrompt,
   onSaveCustomPrompt,
   theme = "dark",
@@ -33,23 +37,48 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [localPrompt, setLocalPrompt] = useState(customPrompt || CLEAN_DEFAULT_PERSONA);
   const [memories, setMemories] = useState<string[]>([]);
   const [newMemory, setNewMemory] = useState("");
+  const [hfToken, setHfToken] = useState("");
+  const [customMcpUrl, setCustomMcpUrl] = useState("");
   const [savedSuccess, setSavedSuccess] = useState(false);
 
   useEffect(() => {
     if (!isOpen) return;
+    setLocalPrompt(customPrompt || CLEAN_DEFAULT_PERSONA);
     setMemories(getStoredMemories());
+    if (typeof window !== "undefined") {
+      setHfToken(localStorage.getItem("lot_hf_mcp_token") || "");
+      setCustomMcpUrl(localStorage.getItem("lot_custom_mcp_url") || "");
+    }
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
     };
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
-  }, [isOpen, onClose]);
+  }, [isOpen, onClose, customPrompt]);
 
   if (!isOpen) return null;
+
+  const syncMemoryToCloud = async (content: string) => {
+    try {
+      const authHeaders = await getAuthHeaders();
+      await fetch("/api/memory", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...authHeaders },
+        body: JSON.stringify({ content }),
+      });
+    } catch {}
+  };
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
     onSaveCustomPrompt(localPrompt);
+    if (typeof window !== "undefined") {
+      localStorage.setItem("lot_custom_prompt_v1", localPrompt);
+      if (hfToken.trim()) localStorage.setItem("lot_hf_mcp_token", hfToken.trim());
+      else localStorage.removeItem("lot_hf_mcp_token");
+      if (customMcpUrl.trim()) localStorage.setItem("lot_custom_mcp_url", customMcpUrl.trim());
+      else localStorage.removeItem("lot_custom_mcp_url");
+    }
     setSavedSuccess(true);
     setTimeout(() => {
       setSavedSuccess(false);
@@ -100,6 +129,38 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             <p className="text-[11px] text-zinc-400 leading-relaxed">
               LOT routes your queries across LOT-1 Flash (Everyday), LOT-1 Pro (Deep Analysis), LOT-1 Code (Coding), and LOT-1 Vision with automatic failover and zero-broken-link web verification.
             </p>
+            {onSelectModel && (
+              <select
+                value={selectedModel || LOT_MODELS[0]?.id}
+                onChange={(e) => onSelectModel(e.target.value)}
+                className="w-full mt-2 bg-[#0e0e10] text-zinc-200 text-xs px-3 py-2 rounded-xl border border-zinc-800 focus:border-zinc-500 focus:outline-none"
+              >
+                {LOT_MODELS.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.name} ({m.provider})
+                  </option>
+                ))}
+              </select>
+            )}
+          </div>
+
+          {/* MCP & Hugging Face BYOK Credentials */}
+          <div className="p-3.5 rounded-2xl bg-[#141417] border border-zinc-800 space-y-2.5">
+            <div className="text-xs font-semibold text-white">Hugging Face MCP &amp; Remote MCP (Optional BYOK)</div>
+            <input
+              type="password"
+              value={hfToken}
+              onChange={(e) => setHfToken(e.target.value)}
+              placeholder="Hugging Face Token (hf_... — optional for private Spaces/Inference)"
+              className="w-full bg-[#0e0e10] text-zinc-200 text-xs px-3 py-2 rounded-xl border border-zinc-800 focus:border-zinc-500 focus:outline-none font-mono"
+            />
+            <input
+              type="url"
+              value={customMcpUrl}
+              onChange={(e) => setCustomMcpUrl(e.target.value)}
+              placeholder="Custom Remote MCP Endpoint (https://...)"
+              className="w-full bg-[#0e0e10] text-zinc-200 text-xs px-3 py-2 rounded-xl border border-zinc-800 focus:border-zinc-500 focus:outline-none font-mono"
+            />
           </div>
 
           {/* Appearance: Dark / Light Theme Switch */}
@@ -183,7 +244,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   if (e.key === "Enter") {
                     e.preventDefault();
                     if (newMemory.trim()) {
-                      setMemories(addStoredMemory(newMemory.trim()));
+                      const val = newMemory.trim();
+                      setMemories(addStoredMemory(val));
+                      void syncMemoryToCloud(val);
                       setNewMemory("");
                     }
                   }
@@ -195,7 +258,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 type="button"
                 onClick={() => {
                   if (newMemory.trim()) {
-                    setMemories(addStoredMemory(newMemory.trim()));
+                    const val = newMemory.trim();
+                    setMemories(addStoredMemory(val));
+                    void syncMemoryToCloud(val);
                     setNewMemory("");
                   }
                 }}

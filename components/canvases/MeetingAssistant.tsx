@@ -26,6 +26,7 @@ import {
   MeetingActionItem,
 } from "@/lib/lot-os/types";
 import { WorkspaceErrorBoundary } from "./WorkspaceErrorBoundary";
+import { getAuthHeaders } from "@/lib/authClient";
 
 export interface AgendaTopic {
   id: string;
@@ -99,6 +100,10 @@ export const MeetingAssistant: React.FC<WorkspaceCanvasProps<MeetingCopilotPaylo
   const [agenda, setAgenda] = useState<AgendaTopic[]>(INITIAL_AGENDA);
   const [newTopicTitle, setNewTopicTitle] = useState("");
   const [copied, setCopied] = useState(false);
+  const [meetingBusy, setMeetingBusy] = useState(false);
+  const [meetingStatusMsg, setMeetingStatusMsg] = useState<string | null>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const audioChunksRef = useRef<Blob[]>([]);
 
   const audioVisualizerCanvasRef = useRef<HTMLCanvasElement>(null);
 
@@ -166,8 +171,105 @@ export const MeetingAssistant: React.FC<WorkspaceCanvasProps<MeetingCopilotPaylo
     return () => cancelAnimationFrame(animId);
   }, [isRecording]);
 
-  const toggleRecording = () => {
-    setIsRecording(!isRecording);
+  const summarizeTranscriptLive = async (entries: MeetingTranscriptEntry[]) => {
+    const rawText = entries.map((e) => `${e.speaker}: ${e.text}`).join("\n");
+    if (!rawText.trim()) return;
+    setMeetingBusy(true);
+    setMeetingStatusMsg("Synthesizing summary & action items via /api/meeting...");
+    try {
+      const authHeaders = await getAuthHeaders();
+      const res = await fetch("/api/meeting", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...authHeaders },
+        body: JSON.stringify({ transcript: rawText, title: "LOT Meeting Session" }),
+      });
+      const data = await res.json().catch(() => null);
+      if (res.ok && data) {
+        if (data.executiveSummary) setSummary(data.executiveSummary);
+        if (Array.isArray(data.actionItems)) setActions(data.actionItems);
+        setMeetingStatusMsg(data.degraded ? "Analyzed with local fallback parser." : "Meeting analysis updated via NIM.");
+      } else {
+        setMeetingStatusMsg(data?.error || `Meeting analysis error (HTTP ${res.status}).`);
+      }
+    } catch (err: any) {
+      setMeetingStatusMsg(err?.message || "Unable to reach /api/meeting.");
+    } finally {
+      setMeetingBusy(false);
+    }
+  };
+
+  const toggleRecording = async () => {
+    if (isRecording) {
+      setIsRecording(false);
+      if (mediaRecorderRef.current && mediaRecorderRef.current.state === "recording") {
+        try {
+          mediaRecorderRef.current.stop();
+        } catch {}
+      }
+      return;
+    }
+
+    setMeetingStatusMsg(null);
+    if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
+      setMeetingStatusMsg("Microphone recording requires a secure browser context.");
+      return;
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const recorder = new MediaRecorder(stream);
+      mediaRecorderRef.current = recorder;
+      audioChunksRef.current = [];
+
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) audioChunksRef.current.push(ev.data);
+      };
+
+      recorder.onstop = async () => {
+        stream.getTracks().forEach((t) => t.stop());
+        const audioBlob = new Blob(audioChunksRef.current, { type: recorder.mimeType || "audio/webm" });
+        if (audioBlob.size < 500) {
+          setMeetingStatusMsg("Recording too short to transcribe.");
+          return;
+        }
+        setMeetingBusy(true);
+        setMeetingStatusMsg("Transcribing audio via /api/voice...");
+        try {
+          const authHeaders = await getAuthHeaders();
+          const formData = new FormData();
+          formData.append("audio", audioBlob, "meeting.webm");
+          const res = await fetch("/api/voice", {
+            method: "POST",
+            headers: authHeaders,
+            body: formData,
+          });
+          const data = await res.json().catch(() => null);
+          const spoken = typeof data?.text === "string" ? data.text.trim() : "";
+          if (res.ok && spoken) {
+            const newEntry: MeetingTranscriptEntry = {
+              id: `tx_${Date.now()}`,
+              speaker: "Speaker",
+              timestamp: Date.now(),
+              text: spoken,
+            };
+            const nextList = [...transcript, newEntry];
+            setTranscript(nextList);
+            await summarizeTranscriptLive(nextList);
+          } else {
+            setMeetingStatusMsg(data?.error || "Voice transcription returned no speech.");
+          }
+        } catch (err: any) {
+          setMeetingStatusMsg(err?.message || "Transcription failed.");
+        } finally {
+          setMeetingBusy(false);
+        }
+      };
+
+      recorder.start();
+      setIsRecording(true);
+    } catch {
+      setMeetingStatusMsg("Microphone permission denied or unavailable.");
+    }
   };
 
   const toggleActionStatus = (id: string) => {
@@ -285,15 +387,31 @@ ${transcript.map((t) => `**${t.speaker}**: ${t.text}`).join("\n\n")}
             </button>
           </div>
 
-          {/* Export Minutes Button */}
-          <button
-            type="button"
-            onClick={handleExportMinutes}
-            className="flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-medium text-zinc-300 hover:text-white bg-zinc-900 border border-zinc-800 hover:border-zinc-700 transition-colors"
-          >
-            {copied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
-            <span className="hidden sm:inline">Export Minutes</span>
-          </button>
+          {/* Export Minutes & Refresh Summary Buttons */}
+          <div className="flex items-center gap-1.5">
+            {meetingStatusMsg && (
+              <span className="hidden md:inline text-[10px] font-mono text-zinc-400 truncate max-w-[200px]">
+                {meetingStatusMsg}
+              </span>
+            )}
+            <button
+              type="button"
+              disabled={meetingBusy || transcript.length === 0}
+              onClick={() => void summarizeTranscriptLive(transcript)}
+              className="flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-medium text-zinc-300 hover:text-white bg-zinc-900 border border-zinc-800 hover:border-zinc-700 disabled:opacity-40 transition-colors"
+            >
+              <Sparkles className="w-3.5 h-3.5 text-zinc-400" />
+              <span className="hidden sm:inline">{meetingBusy ? "Analyzing..." : "Summarize"}</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleExportMinutes}
+              className="flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-medium text-zinc-300 hover:text-white bg-zinc-900 border border-zinc-800 hover:border-zinc-700 transition-colors"
+            >
+              {copied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+              <span className="hidden sm:inline">Export Minutes</span>
+            </button>
+          </div>
         </div>
 
         {/* Audio Visualizer & Recording Bar */}

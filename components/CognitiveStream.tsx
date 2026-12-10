@@ -76,6 +76,9 @@ export interface CognitiveStreamProps {
   onOpenScheduleTasks?: () => void;
   onOpenLotCode?: () => void;
   onOpenBrowserAgent?: () => void;
+  onOpenCinemaStudio?: () => void;
+  hfMcpEnabled?: boolean;
+  onHfMcpEnabledChange?: (enabled: boolean) => void;
   inputDraft?: string;
   editNonce?: number;
   isEditing?: boolean;
@@ -193,6 +196,9 @@ export const CognitiveStream: React.FC<CognitiveStreamProps> = ({
   onOpenScheduleTasks,
   onOpenLotCode,
   onOpenBrowserAgent,
+  onOpenCinemaStudio,
+  hfMcpEnabled = false,
+  onHfMcpEnabledChange,
   inputDraft = "",
   editNonce = 0,
   isEditing = false,
@@ -381,7 +387,11 @@ export const CognitiveStream: React.FC<CognitiveStreamProps> = ({
             handleSendPrompt(voiceText);
           }}
           onMeetingDocGenerated={(doc) => {
-            console.log("Meeting minutes generated successfully:", doc.length);
+            if (doc && doc.trim()) {
+              handleSendPrompt(
+                `Summarize key decisions and next owners from these generated meeting minutes:\n\n${doc.slice(0, 6000)}`
+              );
+            }
           }}
         />
 
@@ -392,6 +402,9 @@ export const CognitiveStream: React.FC<CognitiveStreamProps> = ({
           onOpenScheduleTasks={onOpenScheduleTasks}
           onOpenLotCode={onOpenLotCode}
           onOpenBrowserAgent={onOpenBrowserAgent}
+          onOpenCinemaStudio={onOpenCinemaStudio}
+          hfMcpEnabled={hfMcpEnabled}
+          onHfMcpEnabledChange={onHfMcpEnabledChange}
           externalInput={inputDraft}
           editNonce={editNonce}
           isEditing={isEditing}

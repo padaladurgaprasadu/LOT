@@ -39,6 +39,7 @@ interface SidebarProps {
   onOpenMeetingAssistant?: () => void;
   onOpenSkillsMarketplace?: () => void;
   onOpenLotCode?: () => void;
+  onOpenCinemaStudio?: () => void;
   onOpenAuth: () => void;
   onLogout?: () => void;
   onOpenSettings: () => void;
@@ -132,9 +133,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onDeleteConversation,
   onRenameConversation,
   onOpenScheduleTasks,
+  onOpenProjects,
+  onOpenMeetingAssistant,
   onOpenPlugins,
   activePluginsCount = 0,
   onOpenLotCode,
+  onOpenCinemaStudio,
   onOpenAuth,
   onLogout,
   onOpenSettings,
@@ -382,6 +386,59 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 <span>LOT CODE Workspace</span>
               </div>
               <span className="text-[10px] text-zinc-500 font-mono">IDE</span>
+            </button>
+          )}
+
+          {/* Open-Higgsfield Cinema Studio Row */}
+          {onOpenCinemaStudio && (
+            <button
+              type="button"
+              onClick={() => {
+                onOpenCinemaStudio();
+                onClose();
+              }}
+              className="w-full flex items-center justify-between px-3 py-2 text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900/80 rounded-lg text-xs font-medium transition-colors"
+            >
+              <div className="flex items-center space-x-2.5">
+                <Sparkles className="w-4 h-4 text-zinc-500" />
+                <span>Cinema Studio</span>
+              </div>
+              <span className="text-[10px] text-zinc-500 font-mono">Studio</span>
+            </button>
+          )}
+
+          {/* Projects & Meeting Intelligence Rows */}
+          {onOpenProjects && (
+            <button
+              type="button"
+              onClick={() => {
+                onOpenProjects();
+                onClose();
+              }}
+              className="w-full flex items-center justify-between px-3 py-2 text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900/80 rounded-lg text-xs font-medium transition-colors"
+            >
+              <div className="flex items-center space-x-2.5">
+                <MessageSquare className="w-4 h-4 text-zinc-500" />
+                <span>Projects</span>
+              </div>
+              <span className="text-[10px] text-zinc-500 font-mono">Spaces</span>
+            </button>
+          )}
+
+          {onOpenMeetingAssistant && (
+            <button
+              type="button"
+              onClick={() => {
+                onOpenMeetingAssistant();
+                onClose();
+              }}
+              className="w-full flex items-center justify-between px-3 py-2 text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900/80 rounded-lg text-xs font-medium transition-colors"
+            >
+              <div className="flex items-center space-x-2.5">
+                <RefreshCw className="w-4 h-4 text-zinc-500" />
+                <span>Meeting Assistant</span>
+              </div>
+              <span className="text-[10px] text-zinc-500 font-mono">Meetily</span>
             </button>
           )}
 

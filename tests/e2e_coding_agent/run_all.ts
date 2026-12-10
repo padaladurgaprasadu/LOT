@@ -1,8 +1,8 @@
 /**
- * LOT AI Coding Agent — 5-Tier Opaque-Box E2E Suite Entrypoint
+ * LOT AI Coding Agent — 6-Tier Opaque-Box E2E Suite Entrypoint
  *
  * Usage:
- *   npx tsx tests/e2e_coding_agent/run_all.ts [--tier 1|2|3|4|5|all] [--json] [--feature F1] [--live-url http://localhost:3000] [--autostart] [--require-live] [--verbose] [--bail]
+ *   npx tsx tests/e2e_coding_agent/run_all.ts [--tier 1|2|3|4|5|6|all] [--json] [--feature F1] [--live-url http://localhost:3000] [--autostart] [--require-live] [--verbose] [--bail]
  */
 
 import * as fs from "fs";
@@ -171,19 +171,20 @@ async function main(): Promise<void> {
   }
 
   try {
-    // Load all 5 tiers dynamically after runtime server state is ready
+    // Load all 6 tiers dynamically after runtime server state is ready
     await import("./tier1_features.test");
     await import("./tier2_boundaries.test");
     await import("./tier3_interactions.test");
     await import("./tier4_scenarios.test");
     await import("./tier5_closed_loop.test");
+    await import("./tier6_full_platform.test");
 
     const registry = TestRegistry.getInstance();
     const allRegistered = registry.getTests();
 
     if (!options.json) {
       console.log(`\n${BOLD}${CYAN}========================================================================${RESET}`);
-      console.log(`${BOLD}${CYAN}   LOT AI CODING AGENT — 5-TIER OPAQUE-BOX E2E SUITE${RESET}`);
+      console.log(`${BOLD}${CYAN}   LOT AI CODING AGENT — 6-TIER OPAQUE-BOX E2E SUITE${RESET}`);
       console.log(`${CYAN}========================================================================${RESET}`);
       console.log(`${GRAY}Registered Tests: ${allRegistered.length} | Base URL: ${serverState.baseUrl} | Live Server: ${serverState.serverReachable ? "ONLINE" : "OFFLINE"}${RESET}`);
       if (options.tier) console.log(`${GRAY}Filter Tier: ${options.tier}${RESET}`);
@@ -221,12 +222,13 @@ async function main(): Promise<void> {
     const pending = results.filter((r) => r.status === "PENDING").length;
     const skipped = results.filter((r) => r.status === "SKIPPED").length;
 
-    const tierBreakdown: Record<1 | 2 | 3 | 4 | 5, TierSummary> = {
+    const tierBreakdown: Record<1 | 2 | 3 | 4 | 5 | 6, TierSummary> = {
       1: emptyTierSummary(),
       2: emptyTierSummary(),
       3: emptyTierSummary(),
       4: emptyTierSummary(),
       5: emptyTierSummary(),
+      6: emptyTierSummary(),
     };
 
     for (const r of results) {
@@ -270,7 +272,7 @@ async function main(): Promise<void> {
 
     console.log(`\n${CYAN}------------------------------------------------------------------------${RESET}`);
     console.log(`${BOLD}  SUMMARY${RESET}: ${passed} passed | ${failed} failed | ${skipped} skipped | ${pending} pending | ${results.length} total (${(totalDurationMs / 1000).toFixed(2)}s)`);
-    for (const t of [1, 2, 3, 4, 5] as const) {
+    for (const t of [1, 2, 3, 4, 5, 6] as const) {
       const s = tierBreakdown[t];
       console.log(
         `    Tier ${t}: ${String(s.total).padStart(3, " ")} total | ${GREEN}${s.passed} passed${RESET} | ${RED}${s.failed} failed${RESET} | ${YELLOW}${s.skipped} skipped${RESET}`

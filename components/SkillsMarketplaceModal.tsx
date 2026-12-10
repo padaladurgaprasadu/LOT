@@ -24,6 +24,33 @@ export function SkillsMarketplaceModal({ isOpen, onClose }: SkillsMarketplaceMod
   const [skills, setSkills] = useState<SkillManifest[]>(DEFAULT_SKILLS);
   const [selectedCategory, setSelectedCategory] = useState<string>("all");
   const [filterQuery, setFilterQuery] = useState("");
+  const [skillError, setSkillError] = useState<string | null>(null);
+  const [mcpTools, setMcpTools] = useState<Array<{ name: string; description?: string }>>([]);
+  const [mcpDiscovering, setMcpDiscovering] = useState(false);
+
+  const discoverHfMcpTools = async () => {
+    setMcpDiscovering(true);
+    setSkillError(null);
+    try {
+      const authHeaders = await getAuthHeaders();
+      const res = await fetch("/api/mcp", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...authHeaders },
+        body: JSON.stringify({ action: "listTools", serverUrl: "https://huggingface.co/mcp" }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        setSkillError(data?.error || `Hugging Face MCP check failed (HTTP ${res.status})`);
+      } else {
+        const list = Array.isArray(data?.tools) ? data.tools : Array.isArray(data?.data?.tools) ? data.data.tools : [];
+        setMcpTools(list);
+      }
+    } catch (err: any) {
+      setSkillError(err?.message || "Failed to discover Hugging Face MCP tools.");
+    } finally {
+      setMcpDiscovering(false);
+    }
+  };
 
   useEffect(() => {
     if (isOpen) {
@@ -41,16 +68,29 @@ export function SkillsMarketplaceModal({ isOpen, onClose }: SkillsMarketplaceMod
 
   const handleToggle = async (id: string, current: boolean) => {
     const updated = !current;
+    setSkillError(null);
     setSkills((prev) => prev.map((s) => (s.id === id ? { ...s, enabled: updated } : s)));
 
     try {
       const authHeaders = await getAuthHeaders();
-      await fetch("/api/skills", {
+      const res = await fetch("/api/skills", {
         method: "POST",
         headers: { "Content-Type": "application/json", ...authHeaders },
         body: JSON.stringify({ skillId: id, enabled: updated }),
       });
-    } catch {}
+      if (!res.ok) {
+        const data = await res.json().catch(() => null);
+        setSkills((prev) => prev.map((s) => (s.id === id ? { ...s, enabled: current } : s)));
+        setSkillError(
+          res.status === 401
+            ? "Sign in to persist skill toggles across sessions."
+            : data?.error || `Failed to save skill setting (HTTP ${res.status}).`
+        );
+      }
+    } catch (err: any) {
+      setSkills((prev) => prev.map((s) => (s.id === id ? { ...s, enabled: current } : s)));
+      setSkillError(err?.message || "Network error saving skill state.");
+    }
   };
 
   const categories = ["all", "coding", "security", "productivity", "design", "finance", "legal", "healthcare"];
@@ -151,6 +191,43 @@ export function SkillsMarketplaceModal({ isOpen, onClose }: SkillsMarketplaceMod
               </button>
             </div>
           ))}
+        </div>
+
+        {skillError && (
+          <div className="mb-3 rounded-lg border border-red-800/70 bg-red-950/40 px-3 py-2 text-xs text-red-200">
+            {skillError}
+          </div>
+        )}
+
+        {/* Hugging Face MCP Discovery Strip */}
+        <div className="mb-4 rounded-xl border border-zinc-800 bg-[#121216] p-3 flex flex-col gap-2">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <p className="text-xs font-semibold text-white">Hugging Face Official MCP (huggingface.co/mcp)</p>
+              <p className="text-[11px] text-zinc-400">Discover live Hub models, datasets, papers &amp; Gradio Space MCP tools</p>
+            </div>
+            <button
+              type="button"
+              onClick={discoverHfMcpTools}
+              disabled={mcpDiscovering}
+              className="px-3 py-1.5 rounded-lg bg-zinc-900 border border-zinc-700 hover:border-zinc-500 text-xs text-zinc-200 hover:text-white transition-colors shrink-0 disabled:opacity-50"
+            >
+              {mcpDiscovering ? "Scanning..." : "Discover HF MCP Tools"}
+            </button>
+          </div>
+          {mcpTools.length > 0 && (
+            <div className="flex flex-wrap gap-1.5 pt-1">
+              {mcpTools.slice(0, 12).map((t) => (
+                <span
+                  key={t.name}
+                  title={t.description || t.name}
+                  className="text-[10px] font-mono px-2 py-0.5 rounded bg-zinc-900 border border-zinc-800 text-zinc-300"
+                >
+                  {t.name}
+                </span>
+              ))}
+            </div>
+          )}
         </div>
 
         {/* Footer */}
