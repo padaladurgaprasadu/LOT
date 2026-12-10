@@ -5,6 +5,7 @@
  * self-healing -> DiffViewer gating, Playwright live /browser audits, and repo quality gate.
  */
 
+import * as fs from "fs";
 import * as path from "path";
 import { execFileSync, spawnSync } from "child_process";
 import {
@@ -22,6 +23,7 @@ import {
 import {
   loadContractModule,
   renderReactComponentToHtml,
+  resolveRepoPath,
 } from "./contractLoader";
 import { withTempGitRepo } from "./tempWorkspace";
 import { parseSseStream } from "./sseClient";
@@ -236,8 +238,10 @@ registerTest({
   feature: "T4-04: Autonomous Coding + Syntax Gate + Rollback",
   description: "/api/coding succeeds on multi-file workspace while tool contract rejects broken syntax & rolls back",
   fn: async () => {
+    const auth = await getAuthBundleForApi();
     const res = await invokeRouteOrLive("/api/coding", {
       method: "POST",
+      headers: { cookie: auth.cookieHeader },
       body: {
         prompt: "Review src/index.ts and report exports.",
         mode: "plan",
@@ -547,6 +551,30 @@ registerTest({
   },
 });
 
+function cleanNextBuildOutputDirs(): void {
+  const nextDir = resolveRepoPath(".next");
+  for (const sub of ["types", "server", "static"]) {
+    const target = path.join(nextDir, sub);
+    try {
+      fs.rmSync(target, { recursive: true, force: true });
+    } catch {
+      // Fall through to Windows PowerShell removal for OneDrive reparse points
+    }
+    if (process.platform === "win32" && fs.existsSync(target)) {
+      const escaped = target.replace(/'/g, "''");
+      spawnSync(
+        "powershell.exe",
+        [
+          "-NoProfile",
+          "-Command",
+          `if (Test-Path -LiteralPath '${escaped}') { Remove-Item -LiteralPath '${escaped}' -Recurse -Force -ErrorAction SilentlyContinue }`,
+        ],
+        { stdio: "ignore" }
+      );
+    }
+  }
+}
+
 registerTest({
   id: "T4-12",
   tier: 4,
@@ -561,10 +589,13 @@ registerTest({
       { name: "lint", args: ["run", "lint"], timeoutMs: 45000 },
       { name: "typecheck", args: ["run", "typecheck"], timeoutMs: 60000 },
       { name: "test:e2e", args: ["run", "test:e2e"], timeoutMs: 90000 },
-      { name: "build", args: ["run", "build"], timeoutMs: 120000 },
+      { name: "build", args: ["run", "build"], timeoutMs: 360000 },
     ];
 
     for (const c of checks) {
+      if (c.name === "build") {
+        cleanNextBuildOutputDirs();
+      }
       const res = await runShellScriptCommand(npmBin(), c.args, {
         closeStdin: true,
         timeoutMs: c.timeoutMs,

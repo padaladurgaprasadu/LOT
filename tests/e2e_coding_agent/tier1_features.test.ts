@@ -125,9 +125,11 @@ registerTest({
   feature: "F1: Dual Workspace",
   description: "POST /api/coding handles 10 files totaling 6.0 MB (>5 MB cap) without truncation",
   fn: async () => {
+    const auth = await getAuthBundleForApi();
     const files = generateSyntheticTsFiles(10, 620 * 1024);
     const res = await invokeRouteOrLive("/api/coding", {
       method: "POST",
+      headers: { cookie: auth.cookieHeader },
       body: {
         prompt: "Inspect src/mod_000.ts and summarize its exports.",
         mode: "plan",
@@ -267,8 +269,10 @@ registerTest({
   feature: "F2: Cloud Mode (E2B)",
   description: "POST /api/sandbox/execute runs JS code and returns stdout '42' and valid mode",
   fn: async () => {
+    const auth = await getAuthBundleForApi();
     const res = await invokeRouteOrLive("/api/sandbox/execute", {
       method: "POST",
+      headers: { cookie: auth.cookieHeader },
       body: { code: "console.log(6 * 7);", language: "javascript" },
     });
     assertEqual(res.status, 200, "Expected HTTP 200 from /api/sandbox/execute");

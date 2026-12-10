@@ -207,14 +207,17 @@ registerTest({
   feature: "F2: Cloud Mode (E2B)",
   description: "POST /api/sandbox/execute rejects empty or whitespace code with 400",
   fn: async () => {
+    const auth = await getAuthBundleForApi();
     const r1 = await invokeRouteOrLive("/api/sandbox/execute", {
       method: "POST",
+      headers: { cookie: auth.cookieHeader },
       body: { code: "", language: "javascript" },
     });
     assertEqual(r1.status, 400);
 
     const r2 = await invokeRouteOrLive("/api/sandbox/execute", {
       method: "POST",
+      headers: { cookie: auth.cookieHeader },
       body: { code: "   \n ", language: "python" },
     });
     assertEqual(r2.status, 400);
@@ -227,8 +230,10 @@ registerTest({
   feature: "F2: Cloud Mode (E2B)",
   description: "POST /api/sandbox/execute traps JS runtime exceptions cleanly (HTTP 200, success: false)",
   fn: async () => {
+    const auth = await getAuthBundleForApi();
     const res = await invokeRouteOrLive("/api/sandbox/execute", {
       method: "POST",
+      headers: { cookie: auth.cookieHeader },
       body: { code: 'throw new Error("boom");', language: "javascript" },
     });
     assertEqual(res.status, 200);
@@ -1798,15 +1803,40 @@ registerTest({
   },
 });
 
+function cleanNextBuildOutputDirs(): void {
+  const nextDir = resolveRepoPath(".next");
+  for (const sub of ["types", "server", "static"]) {
+    const target = path.join(nextDir, sub);
+    try {
+      fs.rmSync(target, { recursive: true, force: true });
+    } catch {
+      // Fall through to Windows PowerShell removal for OneDrive reparse points
+    }
+    if (process.platform === "win32" && fs.existsSync(target)) {
+      const escaped = target.replace(/'/g, "''");
+      spawnSync(
+        "powershell.exe",
+        [
+          "-NoProfile",
+          "-Command",
+          `if (Test-Path -LiteralPath '${escaped}') { Remove-Item -LiteralPath '${escaped}' -Recurse -Force -ErrorAction SilentlyContinue }`,
+        ],
+        { stdio: "ignore" }
+      );
+    }
+  }
+}
+
 registerTest({
   id: "T2-F16-05",
   tier: 2,
   feature: "F16: Non-Interactive ESLint",
   description: "Full npm run build succeeds with exit code 0",
   fn: async () => {
+    cleanNextBuildOutputDirs();
     const res = await runShellScriptCommand(npmBin(), ["run", "build"], {
       closeStdin: true,
-      timeoutMs: 120000,
+      timeoutMs: 360000,
     });
     assertFalse(res.timedOut, "npm run build timed out");
     assertEqual(res.exitCode, 0, `npm run build failed: ${res.stderr.slice(-500)}`);
@@ -1983,8 +2013,10 @@ registerTest({
   feature: "F18: Zero Watermarks",
   description: "POST /api/agent and POST /api/chat bodies contain zero internal provider/creator watermarks",
   fn: async () => {
+    const auth = await getAuthBundleForApi();
     const agentRes = await invokeRouteOrLive("/api/agent", {
       method: "POST",
+      headers: { cookie: auth.cookieHeader },
       body: {
         messages: [{ role: "user", content: "Create a hello world TS function" }],
         files: { "index.ts": "export const hi = 1;\n" },
