@@ -7,6 +7,8 @@
  * Next.js production webpack bundling succeeds cleanly.
  */
 
+import vm from "node:vm";
+
 export interface SandboxExecutionRequest {
   code: string;
   language: "python" | "javascript" | "typescript" | "bash" | "verilog";
@@ -522,7 +524,7 @@ export async function executeInSandbox(
       const cmd =
         req.language === "python"
           ? `python3 -c ${JSON.stringify(req.code)}`
-          : req.language === "javascript"
+          : req.language === "javascript" || req.language === "typescript"
             ? `node -e ${JSON.stringify(req.code)}`
             : req.code;
 
@@ -539,7 +541,17 @@ export async function executeInSandbox(
         mode: "e2b_microvm",
       };
     } catch (err: any) {
-      console.warn("E2B MicroVM execution failed or timed out, falling back to local JS/TS eval:", err?.message);
+      if (req.language !== "javascript") {
+        return {
+          success: false,
+          stdout: "",
+          stderr: err?.message || `E2B microVM execution failed for ${req.language}.`,
+          executionTimeMs: Date.now() - startTime,
+          mode: "e2b_microvm",
+          error: err?.message || "E2B microVM execution failed.",
+        };
+      }
+      console.warn("E2B MicroVM execution failed, falling back to isolated Node vm:", err?.message);
     } finally {
       if (client) {
         await client.destroy().catch(() => {});
@@ -547,23 +559,73 @@ export async function executeInSandbox(
     }
   }
 
-  // Local JS/TS evaluation fallback for sandbox execute route when E2B_API_KEY is absent
+  // Isolated Node vm.createContext fallback for pure JavaScript when E2B_API_KEY is absent
   try {
-    if (req.language === "javascript" || req.language === "typescript") {
+    if (req.language === "javascript") {
       const logs: string[] = [];
-      const customConsole = {
-        log: (...args: any[]) =>
-          logs.push(args.map((a) => (typeof a === "object" ? JSON.stringify(a, null, 2) : String(a))).join(" ")),
-        error: (...args: any[]) => logs.push("[ERROR] " + args.join(" ")),
-        warn: (...args: any[]) => logs.push("[WARN] " + args.join(" ")),
+      const formatArg = (a: unknown) => {
+        if (typeof a === "string") return a;
+        try {
+          return typeof a === "object" ? JSON.stringify(a, null, 2) : String(a);
+        } catch {
+          return String(a);
+        }
       };
 
-      const wrappedFn = new Function("console", "require", `"use strict";\n${req.code}`);
-      const evalResult = wrappedFn(customConsole, () => ({}));
+      const sandboxConsole = Object.freeze({
+        log: (...args: unknown[]) => {
+          logs.push(args.map(formatArg).join(" "));
+        },
+        info: (...args: unknown[]) => {
+          logs.push(args.map(formatArg).join(" "));
+        },
+        error: (...args: unknown[]) => {
+          logs.push("[ERROR] " + args.map(formatArg).join(" "));
+        },
+        warn: (...args: unknown[]) => {
+          logs.push("[WARN] " + args.map(formatArg).join(" "));
+        },
+      });
+
+      // Null-prototype sandbox context with codeGeneration disabled blocks process/require/eval escapes
+      const sandboxScope = Object.create(null);
+      sandboxScope.console = sandboxConsole;
+      sandboxScope.JSON = JSON;
+      sandboxScope.Math = Math;
+      sandboxScope.Date = Date;
+      sandboxScope.Array = Array;
+      sandboxScope.Object = Object;
+      sandboxScope.String = String;
+      sandboxScope.Number = Number;
+      sandboxScope.Boolean = Boolean;
+      sandboxScope.RegExp = RegExp;
+      sandboxScope.Map = Map;
+      sandboxScope.Set = Set;
+      sandboxScope.Error = Error;
+      sandboxScope.TypeError = TypeError;
+      sandboxScope.RangeError = RangeError;
+      sandboxScope.URL = URL;
+      sandboxScope.URLSearchParams = URLSearchParams;
+      sandboxScope.TextEncoder = TextEncoder;
+      sandboxScope.TextDecoder = TextDecoder;
+
+      const context = vm.createContext(sandboxScope, {
+        name: "lot-sovereign-vm",
+        codeGeneration: { strings: false, wasm: false },
+      });
+
+      const boundedTimeoutMs = Math.min(Math.max(timeoutMs, 100), 5000);
+      const script = new vm.Script(`"use strict";\n${req.code}`, {
+        filename: "sandbox-user-script.js",
+      });
+      const evalResult = script.runInContext(context, {
+        timeout: boundedTimeoutMs,
+        displayErrors: true,
+      });
 
       let stdout = logs.join("\n");
       if (evalResult !== undefined && !logs.includes(String(evalResult))) {
-        stdout += (stdout ? "\n" : "") + `=> ${typeof evalResult === "object" ? JSON.stringify(evalResult, null, 2) : String(evalResult)}`;
+        stdout += (stdout ? "\n" : "") + `=> ${formatArg(evalResult)}`;
       }
 
       return {
@@ -575,22 +637,27 @@ export async function executeInSandbox(
       };
     }
 
+    const reason =
+      req.language === "typescript"
+        ? "TypeScript execution requires E2B_API_KEY (remote microVM) or client-side transpilation; raw TypeScript cannot run directly in the isolated local JS VM."
+        : `E2B_API_KEY is not configured; remote ${req.language} microVM execution is unavailable locally.`;
+
     return {
       success: false,
       stdout: "",
-      stderr: `E2B_API_KEY is not configured; remote ${req.language} microVM execution is unavailable.`,
+      stderr: reason,
       executionTimeMs: Date.now() - startTime,
       mode: "sovereign_sandbox",
-      error: "E2B_API_KEY is not configured.",
+      error: reason,
     };
   } catch (err: any) {
     return {
       success: false,
       stdout: "",
-      stderr: err?.message || "Execution exception",
+      stderr: err?.message || "Isolated sandbox execution exception",
       executionTimeMs: Date.now() - startTime,
       mode: "sovereign_sandbox",
-      error: err?.message,
+      error: err?.message || "Isolated sandbox execution exception",
     };
   }
 }

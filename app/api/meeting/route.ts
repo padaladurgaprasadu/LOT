@@ -1,34 +1,40 @@
 import { NextRequest, NextResponse } from "next/server";
-import { parseMeetingTranscript } from "@/lib/meeting/meetilyEngine";
-import { resolveAuthenticatedRequest } from "@/lib/auth";
+import { analyzeMeetingTranscriptWithNim } from "@/lib/meeting/meetilyEngine";
+import { enforceStrictApiSecurity } from "@/lib/platform/security";
 
 export const runtime = "nodejs";
 
 export async function POST(req: NextRequest) {
   try {
-    const session = await resolveAuthenticatedRequest(req);
-    if (!session) {
-      return NextResponse.json(
-        { error: "Authentication required for Meeting Assistant." },
-        { status: 401 }
-      );
+    const security = await enforceStrictApiSecurity(req, {
+      routeTag: "meeting",
+      requireAuth: true,
+      authRpm: 20,
+    });
+    if (!security.ok) {
+      return security.response;
     }
 
-    const { transcript, title } = await req.json();
+    const body = await req.json().catch(() => null);
+    const transcript = body?.transcript;
+    const title = body?.title;
 
-    if (!transcript || typeof transcript !== "string") {
+    if (!transcript || typeof transcript !== "string" || !transcript.trim()) {
       return NextResponse.json(
         { error: "Valid transcript text is required." },
-        { status: 400 }
+        { status: 400, headers: security.rateHeaders }
       );
     }
 
-    const report = parseMeetingTranscript(transcript, title || "Executive Meeting Sync");
+    const report = await analyzeMeetingTranscriptWithNim(
+      transcript,
+      typeof title === "string" && title.trim() ? title.trim() : "Executive Meeting Sync"
+    );
 
-    return NextResponse.json(report);
+    return NextResponse.json(report, { headers: security.rateHeaders });
   } catch (error: any) {
     return NextResponse.json(
-      { error: error.message || "Failed to process meeting intelligence report." },
+      { error: error?.message || "Failed to process meeting intelligence report." },
       { status: 500 }
     );
   }

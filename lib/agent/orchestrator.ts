@@ -12,6 +12,11 @@ import { lotBioAgent } from "./domains/bioAgent";
 import { lotDocsAgent } from "./domains/docsAgent";
 import { lotWebAgent } from "./domains/webAgent";
 import { lotHumanBrowserAgent } from "./domains/browserAgent";
+import {
+  NIM_BASE_URL,
+  VERIFIED_NIM_MODELS,
+  getNimApiKeyPool,
+} from "@/lib/intelligence/nimCatalog";
 
 export type AgentDomain =
   | "CODE"
@@ -416,35 +421,38 @@ export class DAGTaskOrchestrator {
       ", "
     )}\n\nUSER TASK:\n${task.prompt}`;
 
+    const nimChatUrl = `${NIM_BASE_URL}/chat/completions`;
+    const nimApiKey = getNimApiKeyPool()[0];
+    const groqApiKey = process.env.GROQ_API_KEY;
+    const openRouterApiKey = process.env.OPENROUTER_API_KEY;
+
     // Dispatch all 3 Speculative Swarm Nodes in Parallel (Promise.all)
     const [primaryNim, speculativeGroq, speculativeOpenRouter] = await Promise.all([
-      // 1. Primary: NVIDIA NIM (Llama-3.3-70B / Nemotron) -> Candidate Diff A
+      // 1. Primary: NVIDIA NIM (Verified 2026 Deep Ultra) -> Candidate Diff A
       this.callProvider(
-        "https://integrate.api.nvidia.com/v1/chat/completions",
-        process.env.NVIDIA_API_KEY,
-        "meta/llama-3.3-70b-instruct",
+        nimChatUrl,
+        nimApiKey,
+        VERIFIED_NIM_MODELS.DEEP_ULTRA,
         coderSystemPrompt,
         contextualPrompt,
         "NVIDIA_NIM_PRIMARY",
         "candidate_diff_A"
       ),
-      // 2. Speculative 1: Groq (Qwen-2.5-Coder-32B / Llama-3.3) -> Candidate Diff B
+      // 2. Speculative 1: Groq (Llama-3.3-70B) or NIM Qwen3-Coder-480B -> Candidate Diff B
       this.callProvider(
-        "https://api.groq.com/openai/v1/chat/completions",
-        process.env.GROQ_API_KEY || process.env.NVIDIA_API_KEY,
-        process.env.GROQ_API_KEY ? "qwen-2.5-coder-32b" : "meta/llama-3.3-70b-instruct",
+        groqApiKey ? "https://api.groq.com/openai/v1/chat/completions" : nimChatUrl,
+        groqApiKey || nimApiKey,
+        groqApiKey ? "llama-3.3-70b-versatile" : "qwen/qwen3-coder-480b-a35b-instruct",
         coderSystemPrompt,
         contextualPrompt,
         "GROQ_SPECULATIVE_1",
         "candidate_diff_B"
       ),
-      // 3. Speculative 2: OpenRouter / NIM (DeepSeek-R1 Reasoning) -> Reasoning Critique
+      // 3. Speculative 2: OpenRouter / NIM (DeepSeek V3 / R1 Reasoning) -> Reasoning Critique
       this.callProvider(
-        process.env.OPENROUTER_API_KEY
-          ? "https://openrouter.ai/api/v1/chat/completions"
-          : "https://integrate.api.nvidia.com/v1/chat/completions",
-        process.env.OPENROUTER_API_KEY || process.env.NVIDIA_API_KEY,
-        process.env.OPENROUTER_API_KEY ? "deepseek/deepseek-r1:free" : "deepseek-ai/deepseek-r1",
+        openRouterApiKey ? "https://openrouter.ai/api/v1/chat/completions" : nimChatUrl,
+        openRouterApiKey || nimApiKey,
+        openRouterApiKey ? "deepseek/deepseek-r1:free" : "deepseek-ai/deepseek-v3",
         "Provide a concise 3-bullet architectural and edge-case critique for this implementation.",
         contextualPrompt,
         "OPENROUTER_SPECULATIVE_2",

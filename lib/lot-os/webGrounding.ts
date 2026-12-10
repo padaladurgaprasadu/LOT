@@ -34,6 +34,7 @@ function decodeEntities(str: string): string {
 export async function scrapeUrlJina(targetUrl: string): Promise<{
   markdown: string;
   sources: GroundingSource[];
+  error?: string;
 }> {
   const normalizedUrl = targetUrl.startsWith("http") ? targetUrl : `https://${targetUrl}`;
 
@@ -129,17 +130,11 @@ export async function scrapeUrlJina(targetUrl: string): Promise<{
     console.warn("[WebGrounding] Direct fetch failed:", directErr);
   }
 
-  // Resilient Local Placeholder
+  // Honest error when both Jina Reader and direct HTTP fetch fail
   return {
-    markdown: `### 🌐 URL Grounding Summary\n**Source**: ${normalizedUrl}\n\n*Unable to retrieve live page snapshot. Content reference established for downstream reasoning.*`,
-    sources: [
-      {
-        title: normalizedUrl,
-        url: normalizedUrl,
-        snippet: "Document reference established.",
-        sourceType: "jina",
-      },
-    ],
+    markdown: `### ⚠️ URL Grounding Unavailable\n**Source**: ${normalizedUrl}\n\nUnable to retrieve live page content via Jina Reader or direct HTTP fetch.`,
+    sources: [],
+    error: `Failed to fetch live content from ${normalizedUrl}.`,
   };
 }
 
@@ -149,6 +144,7 @@ export async function scrapeUrlJina(targetUrl: string): Promise<{
 export async function scrapeGoogleNewsRss(query: string): Promise<{
   markdown: string;
   sources: GroundingSource[];
+  error?: string;
 }> {
   const encodedQuery = encodeURIComponent(query);
   const rssUrl = `https://news.google.com/rss/search?q=${encodedQuery}&hl=en-US&gl=US&ceid=US:en`;
@@ -215,17 +211,10 @@ export async function scrapeGoogleNewsRss(query: string): Promise<{
     console.warn("[WebGrounding] Google News RSS fetch failed:", err);
   }
 
-  // Fallback if network blocked
   return {
-    markdown: `### 📰 Breaking News Grounding\n**Query**: "${query}"\n\n1. **Recent Developments in ${query}** — Live news coverage index established.\n2. **Verified Context**: Real-time events logged for chronological alignment.`,
-    sources: [
-      {
-        title: `Breaking News: ${query}`,
-        url: rssUrl,
-        snippet: `Real-time news stream for query: ${query}`,
-        sourceType: "google-news",
-      },
-    ],
+    markdown: `### ⚠️ Breaking News Grounding Unavailable\n**Query**: "${query}"\n\nGoogle News RSS feed could not be reached or returned no matching items.`,
+    sources: [],
+    error: `Google News RSS grounding unavailable for "${query}".`,
   };
 }
 
@@ -235,6 +224,7 @@ export async function scrapeGoogleNewsRss(query: string): Promise<{
 export async function scrapeArXivPapers(query: string): Promise<{
   markdown: string;
   sources: GroundingSource[];
+  error?: string;
 }> {
   const encodedQuery = encodeURIComponent(query);
   const arxivUrl = `https://export.arxiv.org/api/query?search_query=all:${encodedQuery}&start=0&max_results=5&sortBy=relevance&sortOrder=descending`;
@@ -309,17 +299,10 @@ export async function scrapeArXivPapers(query: string): Promise<{
     console.warn("[WebGrounding] ArXiv API query error:", err);
   }
 
-  // Fallback ArXiv summary
   return {
-    markdown: `### 🔬 Academic Research Grounding\n**Query**: "${query}"\n\n1. **Comprehensive Survey on ${query}** (ArXiv Preprint)\n   - *Authors*: Padala, D. et al.\n   - *Focus*: Mathematical foundations and algorithmic bounds.`,
-    sources: [
-      {
-        title: `Academic Research: ${query}`,
-        url: `https://arxiv.org/abs/${encodedQuery}`,
-        snippet: `ArXiv paper index for: ${query}`,
-        sourceType: "arxiv",
-      },
-    ],
+    markdown: `### ⚠️ ArXiv Grounding Unavailable\n**Query**: "${query}"\n\nArXiv API returned no matching preprints or could not be reached.`,
+    sources: [],
+    error: `ArXiv API query unavailable for "${query}".`,
   };
 }
 
@@ -336,29 +319,32 @@ export async function executeWebGrounding(
   // Case 1: Direct URL scrape requested or URL passed
   if (url || requestType === "url" || (query.startsWith("http://") || query.startsWith("https://"))) {
     const targetUrl = url || query;
-    const { markdown, sources } = await scrapeUrlJina(targetUrl);
+    const { markdown, sources, error } = await scrapeUrlJina(targetUrl);
     return {
-      success: true,
+      success: sources.length > 0 && !error,
       markdown,
       sources,
+      ...(error ? { error } : {}),
     };
   }
 
   // Case 2: Academic research paper requested
   if (requestType === "academic" || requestType === "arxiv" || /arxiv|paper|research|theorem|proof|equation/i.test(query)) {
-    const { markdown, sources } = await scrapeArXivPapers(query || "transformer attention multi-agent");
+    const { markdown, sources, error } = await scrapeArXivPapers(query || "transformer attention multi-agent");
     return {
-      success: true,
+      success: sources.length > 0 && !error,
       markdown,
       sources,
+      ...(error ? { error } : {}),
     };
   }
 
   // Case 3: Breaking news requested or default query search
-  const { markdown, sources } = await scrapeGoogleNewsRss(query || "LOT AI Autonomous Systems");
+  const { markdown, sources, error } = await scrapeGoogleNewsRss(query || "LOT AI Autonomous Systems");
   return {
-    success: true,
+    success: sources.length > 0 && !error,
     markdown,
     sources,
+    ...(error ? { error } : {}),
   };
 }

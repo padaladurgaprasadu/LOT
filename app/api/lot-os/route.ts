@@ -20,6 +20,7 @@ import {
   generateBiryaniActionCard,
   synthesizeSovereignFallback,
 } from "@/lib/lot-os/sovereignFallback";
+import { enforceStrictApiSecurity } from "@/lib/platform/security";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -28,8 +29,25 @@ export async function POST(req: NextRequest) {
   const t0 = Date.now();
 
   try {
-    const body = await req.json().catch(() => ({}));
-    const rawMessages = Array.isArray(body.messages) ? body.messages : [];
+    const security = await enforceStrictApiSecurity(req, {
+      routeTag: "lot-os",
+      requireAuth: false,
+      authRpm: 30,
+      guestRpm: 12,
+      guestHourlyLimit: 15,
+    });
+    if (!security.ok) {
+      return security.response;
+    }
+
+    const body = await req.json().catch(() => null);
+    const rawMessages = Array.isArray(body?.messages) ? body.messages : [];
+    if (rawMessages.length === 0) {
+      return NextResponse.json(
+        { error: "messages array is required and must not be empty." },
+        { status: 400, headers: security.rateHeaders }
+      );
+    }
 
     // Normalize messages
     const messages = rawMessages.map((m: any, idx: number) => ({
@@ -58,6 +76,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json<LotOsChatResponse>(response, {
         status: 200,
         headers: {
+          ...security.rateHeaders,
           "X-LOT-Provider": response.provider,
           "X-LOT-Model": response.model,
           "X-LOT-Latency-Ms": String(Date.now() - t0),
@@ -154,6 +173,7 @@ export async function POST(req: NextRequest) {
     return new Response(stream, {
       status: 200,
       headers: {
+        ...security.rateHeaders,
         "Content-Type": "text/event-stream; charset=utf-8",
         "Cache-Control": "no-cache, no-transform",
         Connection: "keep-alive",

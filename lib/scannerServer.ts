@@ -7,6 +7,10 @@ import path from "node:path";
 import zlib from "node:zlib";
 import { LearnedSkill, ScannedChunk } from "@/lib/scannerEngine";
 import { generateDeterministicEmbedding } from "@/lib/vectorMemory";
+import {
+  listCloudMemoriesWithToken,
+  saveCloudMemoryWithToken,
+} from "@/lib/intelligence/cloudMemoryServer";
 
 const SKILLS_FILE_PATH = path.join(process.cwd(), "data", "learned_skills.json");
 const inMemorySkillStore = new Map<string, LearnedSkill[]>();
@@ -228,8 +232,49 @@ export function saveLearnedSkillServer(skill: LearnedSkill): void {
     disk[skill.userId] = next;
     fs.writeFileSync(SKILLS_FILE_PATH, JSON.stringify(disk, null, 2), "utf8");
   } catch {
-    // Serverless read-only filesystem: in-memory + client localStorage remain active
+    // Serverless read-only filesystem: Supabase/in-memory remain active
   }
+}
+
+export async function saveLearnedSkillServerAsync(
+  skill: LearnedSkill,
+  bearerToken?: string
+): Promise<{ persistedTo: Array<"memory" | "disk" | "supabase"> }> {
+  const persistedTo: Array<"memory" | "disk" | "supabase"> = ["memory"];
+  const list = inMemorySkillStore.get(skill.userId) || [];
+  const next = [skill, ...list.filter((s) => s.rule !== skill.rule)].slice(0, 100);
+  inMemorySkillStore.set(skill.userId, next);
+
+  try {
+    const dir = path.dirname(SKILLS_FILE_PATH);
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+    let disk: Record<string, LearnedSkill[]> = {};
+    if (fs.existsSync(SKILLS_FILE_PATH)) {
+      disk = JSON.parse(fs.readFileSync(SKILLS_FILE_PATH, "utf8") || "{}");
+    }
+    disk[skill.userId] = next;
+    fs.writeFileSync(SKILLS_FILE_PATH, JSON.stringify(disk, null, 2), "utf8");
+    persistedTo.push("disk");
+  } catch {
+    // Serverless read-only filesystem: continue to Supabase cloud persistence
+  }
+
+  if (bearerToken) {
+    const saved = await saveCloudMemoryWithToken(bearerToken, skill.userId, skill.rule, {
+      type: "learned_skill",
+      title: skill.triggerPattern,
+      skillId: skill.id,
+      namespace: skill.namespace,
+      triggerPattern: skill.triggerPattern,
+      verifiedBy: skill.verifiedBy,
+      createdAt: skill.createdAt,
+    });
+    if (saved) {
+      persistedTo.push("supabase");
+    }
+  }
+
+  return { persistedTo };
 }
 
 export function loadLearnedSkillsServer(userId: string): LearnedSkill[] {
@@ -246,4 +291,47 @@ export function loadLearnedSkillsServer(userId: string): LearnedSkill[] {
     // Ignore disk read failures gracefully
   }
   return [];
+}
+
+export async function loadLearnedSkillsServerAsync(
+  userId: string,
+  bearerToken?: string
+): Promise<LearnedSkill[]> {
+  const localSkills = loadLearnedSkillsServer(userId);
+  if (!bearerToken) return localSkills;
+
+  const cloudRows = await listCloudMemoriesWithToken(bearerToken, userId, 50);
+  const cloudSkills: LearnedSkill[] = [];
+  for (const row of cloudRows) {
+    if (row.metadata?.type !== "learned_skill") continue;
+    cloudSkills.push({
+      id: String(row.metadata?.skillId || row.id),
+      userId,
+      namespace:
+        row.metadata?.namespace === "visual_episodes" ? "visual_episodes" : "learned_skills",
+      triggerPattern: String(row.metadata?.triggerPattern || row.title || "learned"),
+      rule: row.content,
+      verifiedBy: row.metadata?.verifiedBy || "TestsPassed",
+      createdAt:
+        typeof row.metadata?.createdAt === "number"
+          ? row.metadata.createdAt
+          : row.createdAt
+            ? Date.parse(row.createdAt) || Date.now()
+            : Date.now(),
+    });
+  }
+
+  if (cloudSkills.length === 0) return localSkills;
+
+  const seenRules = new Set<string>();
+  const merged: LearnedSkill[] = [];
+  for (const s of [...cloudSkills, ...localSkills]) {
+    if (!seenRules.has(s.rule)) {
+      seenRules.add(s.rule);
+      merged.push(s);
+    }
+  }
+  const bounded = merged.slice(0, 100);
+  inMemorySkillStore.set(userId, bounded);
+  return bounded;
 }

@@ -14,6 +14,12 @@
  * and chunked SSE streaming with TCP line buffer splitting.
  */
 
+import {
+  NIM_BASE_URL,
+  VERIFIED_NIM_MODELS,
+  getNimApiKeyPool,
+} from "@/lib/intelligence/nimCatalog";
+
 export type ProviderName = "deepseek" | "nvidia" | "groq" | "openrouter" | "sovereign";
 export type CircuitState = "CLOSED" | "OPEN" | "HALF_OPEN";
 
@@ -83,7 +89,7 @@ export const DEFAULT_PROVIDER_CONFIGS: Record<
   },
   nvidia: {
     envKey: "NVIDIA_API_KEY",
-    baseUrl: "https://integrate.api.nvidia.com/v1/chat/completions",
+    baseUrl: `${NIM_BASE_URL}/chat/completions`,
     defaultHeaderKey: "Authorization",
   },
   groq: {
@@ -110,41 +116,49 @@ export const DEFAULT_ARCHITECT_CASCADE: ModelCandidate[] = [
   },
   {
     provider: "nvidia",
-    model: "deepseek-ai/deepseek-r1",
+    model: VERIFIED_NIM_MODELS.DEEP_ULTRA,
     role: "architect",
     priority: 2,
-    baseUrl: "https://integrate.api.nvidia.com/v1/chat/completions",
+    baseUrl: `${NIM_BASE_URL}/chat/completions`,
     envKey: "NVIDIA_API_KEY",
   },
   {
     provider: "nvidia",
-    model: "nvidia/nemotron-3-ultra-550b-a55b",
+    model: "deepseek-ai/deepseek-v3",
     role: "architect",
     priority: 3,
-    baseUrl: "https://integrate.api.nvidia.com/v1/chat/completions",
+    baseUrl: `${NIM_BASE_URL}/chat/completions`,
+    envKey: "NVIDIA_API_KEY",
+  },
+  {
+    provider: "nvidia",
+    model: VERIFIED_NIM_MODELS.TOOLS_MULTIMODAL,
+    role: "architect",
+    priority: 4,
+    baseUrl: `${NIM_BASE_URL}/chat/completions`,
     envKey: "NVIDIA_API_KEY",
   },
   {
     provider: "openrouter",
     model: "deepseek/deepseek-r1",
     role: "architect",
-    priority: 4,
-    baseUrl: "https://openrouter.ai/api/v1/chat/completions",
-    envKey: "OPENROUTER_API_KEY",
-  },
-  {
-    provider: "openrouter",
-    model: "anthropic/claude-3.7-sonnet",
-    role: "architect",
     priority: 5,
     baseUrl: "https://openrouter.ai/api/v1/chat/completions",
     envKey: "OPENROUTER_API_KEY",
   },
   {
-    provider: "groq",
-    model: "deepseek-r1-distill-llama-70b",
+    provider: "openrouter",
+    model: "anthropic/claude-sonnet-4",
     role: "architect",
     priority: 6,
+    baseUrl: "https://openrouter.ai/api/v1/chat/completions",
+    envKey: "OPENROUTER_API_KEY",
+  },
+  {
+    provider: "groq",
+    model: "llama-3.3-70b-versatile",
+    role: "architect",
+    priority: 7,
     baseUrl: "https://api.groq.com/openai/v1/chat/completions",
     envKey: "GROQ_API_KEY",
   },
@@ -152,7 +166,7 @@ export const DEFAULT_ARCHITECT_CASCADE: ModelCandidate[] = [
     provider: "sovereign",
     model: "lot-architect-sovereign-planner",
     role: "architect",
-    priority: 7,
+    priority: 8,
   },
 ];
 
@@ -176,25 +190,33 @@ export const DEFAULT_EDITOR_CASCADE: ModelCandidate[] = [
   },
   {
     provider: "nvidia",
-    model: "qwen/qwen-2.5-coder-32b-instruct",
+    model: "qwen/qwen3-coder-480b-a35b-instruct",
     role: "editor",
     priority: 3,
-    baseUrl: "https://integrate.api.nvidia.com/v1/chat/completions",
+    baseUrl: `${NIM_BASE_URL}/chat/completions`,
     envKey: "NVIDIA_API_KEY",
   },
   {
     provider: "nvidia",
-    model: "meta/llama-3.3-70b-instruct",
+    model: VERIFIED_NIM_MODELS.CODING_FLASH,
     role: "editor",
     priority: 4,
-    baseUrl: "https://integrate.api.nvidia.com/v1/chat/completions",
+    baseUrl: `${NIM_BASE_URL}/chat/completions`,
+    envKey: "NVIDIA_API_KEY",
+  },
+  {
+    provider: "nvidia",
+    model: VERIFIED_NIM_MODELS.CODING_TERMINAL,
+    role: "editor",
+    priority: 5,
+    baseUrl: `${NIM_BASE_URL}/chat/completions`,
     envKey: "NVIDIA_API_KEY",
   },
   {
     provider: "openrouter",
     model: "meta-llama/llama-3.3-70b-instruct",
     role: "editor",
-    priority: 5,
+    priority: 6,
     baseUrl: "https://openrouter.ai/api/v1/chat/completions",
     envKey: "OPENROUTER_API_KEY",
   },
@@ -202,7 +224,7 @@ export const DEFAULT_EDITOR_CASCADE: ModelCandidate[] = [
     provider: "sovereign",
     model: "lot-editor-sovereign-patcher",
     role: "editor",
-    priority: 6,
+    priority: 7,
   },
 ];
 
@@ -337,7 +359,7 @@ export class DualModelProviderPool {
       return process.env.DEEPSEEK_API_KEY || "";
     }
     if (provider === "nvidia") {
-      return process.env.NVIDIA_API_KEY || process.env.LOT_BACKEND_KEY || process.env.NVIDIA_NIM_API_KEY || "";
+      return getNimApiKeyPool()[0] || "";
     }
     if (provider === "groq") {
       return process.env.GROQ_API_KEY || "";

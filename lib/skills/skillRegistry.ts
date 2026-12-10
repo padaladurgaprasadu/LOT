@@ -104,10 +104,33 @@ export class SkillRegistryManager {
     DEFAULT_SKILLS.forEach((s) => this.defaults.set(s.id, { ...s }));
   }
 
-  public listSkills(userId?: string): SkillManifest[] {
+  public hydrateUserOverrides(userId: string, overrides: Record<string, boolean>): void {
+    if (!userId || !overrides || typeof overrides !== "object") return;
+    let map = this.userOverrides.get(userId);
+    if (!map) {
+      map = new Map();
+      this.userOverrides.set(userId, map);
+    }
+    for (const [id, val] of Object.entries(overrides)) {
+      if (this.defaults.has(id) && typeof val === "boolean") {
+        map.set(id, val);
+      }
+    }
+  }
+
+  public getUserOverrides(userId: string): Record<string, boolean> {
+    const map = this.userOverrides.get(userId);
+    if (!map) return {};
+    return Object.fromEntries(map.entries());
+  }
+
+  public listSkills(userId?: string, extraOverrides?: Record<string, boolean>): SkillManifest[] {
     const overrides = userId ? this.userOverrides.get(userId) : undefined;
     return Array.from(this.defaults.values()).map((skill) => {
-      const override = overrides?.get(skill.id);
+      const override =
+        extraOverrides && typeof extraOverrides[skill.id] === "boolean"
+          ? extraOverrides[skill.id]
+          : overrides?.get(skill.id);
       return override === undefined ? { ...skill } : { ...skill, enabled: override };
     });
   }
@@ -133,3 +156,68 @@ export class SkillRegistryManager {
 }
 
 export const globalSkillRegistry = new SkillRegistryManager();
+
+function getSupabaseAuthConfig(): { url: string; anonKey: string } | null {
+  if (typeof process === "undefined") return null;
+  const url = (process.env.NEXT_PUBLIC_SUPABASE_URL || "").trim().replace(/\/+$/, "");
+  const anonKey = (process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "").trim();
+  if (!url || !anonKey || url.includes("hvthwecmcifvjewwlpqk")) return null;
+  return { url, anonKey };
+}
+
+export async function loadSkillOverridesFromSupabase(
+  bearerToken?: string
+): Promise<Record<string, boolean> | null> {
+  const cfg = getSupabaseAuthConfig();
+  if (!cfg || !bearerToken || bearerToken.split(".").length !== 3) return null;
+
+  try {
+    const res = await fetch(`${cfg.url}/auth/v1/user`, {
+      method: "GET",
+      headers: {
+        apikey: cfg.anonKey,
+        Authorization: `Bearer ${bearerToken}`,
+      },
+      signal: AbortSignal.timeout(4000),
+    });
+    if (!res.ok) return null;
+    const user = await res.json();
+    const raw = user?.user_metadata?.lot_skill_overrides;
+    if (!raw || typeof raw !== "object") return {};
+    const clean: Record<string, boolean> = {};
+    for (const [k, v] of Object.entries(raw)) {
+      if (typeof v === "boolean") clean[k] = v;
+    }
+    return clean;
+  } catch {
+    return null;
+  }
+}
+
+export async function saveSkillOverridesToSupabase(
+  bearerToken: string | undefined,
+  overrides: Record<string, boolean>
+): Promise<boolean> {
+  const cfg = getSupabaseAuthConfig();
+  if (!cfg || !bearerToken || bearerToken.split(".").length !== 3) return false;
+
+  try {
+    const res = await fetch(`${cfg.url}/auth/v1/user`, {
+      method: "PUT",
+      headers: {
+        "Content-Type": "application/json",
+        apikey: cfg.anonKey,
+        Authorization: `Bearer ${bearerToken}`,
+      },
+      body: JSON.stringify({
+        data: {
+          lot_skill_overrides: overrides,
+        },
+      }),
+      signal: AbortSignal.timeout(4000),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}

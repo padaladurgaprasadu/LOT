@@ -18,7 +18,8 @@ export interface WhisperTranscriptionResult {
 export async function transcribeAudioWithWhisper(
   audioBuffer: Buffer,
   fileName = "audio.webm",
-  mimeType = "audio/webm"
+  mimeType = "audio/webm",
+  language?: string
 ): Promise<WhisperTranscriptionResult> {
   const groqKey = process.env.GROQ_API_KEY;
   const openAiKey = process.env.OPENAI_API_KEY || process.env.WHISPER_API_KEY;
@@ -41,7 +42,9 @@ export async function transcribeAudioWithWhisper(
     formData.append("file", blob, fileName);
     formData.append("model", modelName);
     formData.append("response_format", "verbose_json");
-    formData.append("language", "en");
+    if (language && language.trim().length > 0) {
+      formData.append("language", language.trim());
+    }
 
     const res = await fetch(endpoint, {
       method: "POST",
@@ -58,7 +61,7 @@ export async function transcribeAudioWithWhisper(
     const data = await res.json();
     return {
       text: data.text || "",
-      language: data.language || "en",
+      language: data.language || language || "auto",
       duration: data.duration || 0,
       segments: data.segments || [],
     };

@@ -1,4 +1,5 @@
 // app/api/swarm/route.ts
+import { NextResponse } from 'next/server';
 import OpenAI from 'openai';
 import {
   LOT_DOMAIN_AGENTS,
@@ -7,38 +8,89 @@ import {
 } from '@/lib/lotSwarmOrchestrator';
 import { generateAiderRepoMap, WorkspaceFile } from '@/lib/repoMap';
 import { enforceStrictApiSecurity } from '@/lib/platform/security';
+import {
+  NIM_BASE_URL,
+  NIM_CODING_CANDIDATES,
+  VERIFIED_NIM_MODELS,
+  getNimApiKeyPool,
+} from '@/lib/intelligence/nimCatalog';
 
 export const runtime = 'nodejs';
 
-function getOpenAIClient(): OpenAI {
+type SwarmProvider = 'local' | 'nvidia' | 'openrouter' | 'groq';
+
+function resolveSwarmClient(): { client: OpenAI; provider: SwarmProvider } | null {
   const localUrl =
     process.env.LOCAL_LLM_URL ||
     process.env.OLLAMA_BASE_URL ||
-    (process.env.OFFLINE_MODE === "true" ? "http://127.0.0.1:11434/v1" : null);
+    (process.env.OFFLINE_MODE === 'true' ? 'http://127.0.0.1:11434/v1' : null);
 
   if (localUrl) {
-    return new OpenAI({
-      baseURL: localUrl,
-      apiKey: "ollama",
-    });
+    return {
+      provider: 'local',
+      client: new OpenAI({
+        baseURL: localUrl,
+        apiKey: 'ollama',
+      }),
+    };
   }
 
-  const apiKey =
-    process.env.NVIDIA_API_KEY ||
-    process.env.OPENROUTER_API_KEY ||
-    process.env.GROQ_API_KEY ||
-    'dummy_key';
+  const nimKey = getNimApiKeyPool()[0];
+  if (nimKey) {
+    return {
+      provider: 'nvidia',
+      client: new OpenAI({
+        baseURL: NIM_BASE_URL,
+        apiKey: nimKey,
+      }),
+    };
+  }
 
-  const baseURL = process.env.NVIDIA_API_KEY
-    ? 'https://integrate.api.nvidia.com/v1'
-    : process.env.OPENROUTER_API_KEY
-    ? 'https://openrouter.ai/api/v1'
-    : 'https://api.groq.com/openai/v1';
+  if (process.env.OPENROUTER_API_KEY) {
+    return {
+      provider: 'openrouter',
+      client: new OpenAI({
+        baseURL: 'https://openrouter.ai/api/v1',
+        apiKey: process.env.OPENROUTER_API_KEY,
+      }),
+    };
+  }
 
-  return new OpenAI({
-    baseURL,
-    apiKey,
-  });
+  if (process.env.GROQ_API_KEY) {
+    return {
+      provider: 'groq',
+      client: new OpenAI({
+        baseURL: 'https://api.groq.com/openai/v1',
+        apiKey: process.env.GROQ_API_KEY,
+      }),
+    };
+  }
+
+  return null;
+}
+
+function getCandidateModelsForProvider(
+  provider: SwarmProvider,
+  preferredModel: string
+): string[] {
+  if (provider === 'local') {
+    return [process.env.LOCAL_LLM_MODEL || 'qwen2.5-coder:7b'];
+  }
+  if (provider === 'nvidia') {
+    return Array.from(
+      new Set([
+        preferredModel,
+        ...NIM_CODING_CANDIDATES,
+        'qwen/qwen3-coder-480b-a35b-instruct',
+        'deepseek-ai/deepseek-v3',
+        VERIFIED_NIM_MODELS.EVERYDAY_FAST,
+      ])
+    );
+  }
+  if (provider === 'openrouter') {
+    return ['meta-llama/llama-3.3-70b-instruct', 'deepseek/deepseek-chat-v3-0324:free'];
+  }
+  return ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant'];
 }
 
 const INTER_AGENT_PROTOCOL = `
@@ -60,106 +112,167 @@ export async function POST(req: Request) {
       return security.response;
     }
 
-    const {
-      prompt = '',
-      files = {} as Record<string, WorkspaceFile>,
-      selectedAgents = [] as AgentId[],
-    } = await req.json();
+    const body = await req.json().catch(() => null);
+    const prompt = typeof body?.prompt === 'string' ? body.prompt.trim() : '';
+    const files = (body?.files || {}) as Record<string, WorkspaceFile>;
+    const selectedAgents = Array.isArray(body?.selectedAgents)
+      ? (body.selectedAgents as AgentId[])
+      : ([] as AgentId[]);
+
+    if (!prompt) {
+      return NextResponse.json(
+        { error: 'Prompt is required for swarm orchestration.' },
+        { status: 400, headers: security.rateHeaders }
+      );
+    }
+
+    const resolved = resolveSwarmClient();
+    if (!resolved) {
+      return NextResponse.json(
+        {
+          error:
+            'No AI provider configured for Swarm execution. Set NVIDIA_API_KEY, GROQ_API_KEY, OPENROUTER_API_KEY, or LOCAL_LLM_URL.',
+        },
+        { status: 503, headers: security.rateHeaders }
+      );
+    }
 
     const pipeline = planAgentSwarmPipeline(prompt, selectedAgents);
     const { repoMapString } = generateAiderRepoMap(files, prompt);
 
-    const client = getOpenAIClient();
+    const { client, provider } = resolved;
     const encoder = new TextEncoder();
+
+    const sendSse = (
+      controller: ReadableStreamDefaultController<Uint8Array>,
+      payload: Record<string, unknown>
+    ) => {
+      controller.enqueue(encoder.encode(`data: ${JSON.stringify(payload)}\n\n`));
+    };
 
     const stream = new ReadableStream({
       async start(controller) {
         let sharedSwarmBus = '';
 
-        for (let i = 0; i < pipeline.length; i++) {
-          const agentId = pipeline[i];
-          const agent = LOT_DOMAIN_AGENTS[agentId] || LOT_DOMAIN_AGENTS.lot_code_lead;
-          const nextAgent = pipeline[i + 1]
-            ? LOT_DOMAIN_AGENTS[pipeline[i + 1]].name
-            : 'User Workspace';
+        try {
+          for (let i = 0; i < pipeline.length; i++) {
+            const agentId = pipeline[i];
+            const agent = LOT_DOMAIN_AGENTS[agentId] || LOT_DOMAIN_AGENTS.lot_code_lead;
+            const nextAgent = pipeline[i + 1]
+              ? LOT_DOMAIN_AGENTS[pipeline[i + 1]].name
+              : 'User Workspace';
 
-          // Emit visual agent header in stream so UI shows which agent is speaking
-          const headerBanner = `\n\n### ${agent.badge} — ${agent.name} *(Handoff target: ${nextAgent})*\n\n`;
-          controller.enqueue(encoder.encode(headerBanner));
+            sendSse(controller, {
+              type: 'agent_start',
+              agentId,
+              agentName: agent.name,
+              badge: agent.badge,
+              nextAgent,
+              provider,
+            });
 
-          let currentAgentOutput = '';
-          const candidateModels = [
-            agent.preferredModel,
-            'meta/llama-3.3-70b-instruct',
-            'meta-llama/llama-3.3-70b-instruct',
-            'qwen/qwen-2.5-coder-32b-instruct',
-            'llama-3.3-70b-versatile',
-          ];
+            let currentAgentOutput = '';
+            const candidateModels = getCandidateModelsForProvider(provider, agent.preferredModel);
 
-          let agentSucceeded = false;
-          for (const modelCandidate of candidateModels) {
-            try {
-              const res = await client.chat.completions.create({
-                model: modelCandidate,
-                temperature: agent.temperature,
-                max_tokens: 2200,
-                stream: true,
-                messages: [
-                  {
-                    role: 'system',
-                    content: `${agent.systemInstruction}\n${INTER_AGENT_PROTOCOL}`,
-                  },
-                  {
-                    role: 'user',
-                    content: `${repoMapString}\n\n[SHARED SWARM BUS FROM PREVIOUS AGENTS]:\n${
-                      sharedSwarmBus || 'You are the first agent in the chain.'
-                    }\n\n[USER TASK]:\n${prompt}`,
-                  },
-                ],
-              });
+            let agentSucceeded = false;
+            let succeededModel = '';
+            let lastError = 'All candidate models failed.';
 
-              for await (const chunk of res) {
-                const delta = chunk.choices?.[0]?.delta?.content || '';
-                if (delta) {
-                  currentAgentOutput += delta;
-                  controller.enqueue(encoder.encode(delta));
+            for (const modelCandidate of candidateModels) {
+              try {
+                const res = await client.chat.completions.create({
+                  model: modelCandidate,
+                  temperature: agent.temperature,
+                  max_tokens: 2200,
+                  stream: true,
+                  messages: [
+                    {
+                      role: 'system',
+                      content: `${agent.systemInstruction}\n${INTER_AGENT_PROTOCOL}`,
+                    },
+                    {
+                      role: 'user',
+                      content: `${repoMapString}\n\n[SHARED SWARM BUS FROM PREVIOUS AGENTS]:\n${
+                        sharedSwarmBus || 'You are the first agent in the chain.'
+                      }\n\n[USER TASK]:\n${prompt}`,
+                    },
+                  ],
+                });
+
+                for await (const chunk of res) {
+                  const delta = chunk.choices?.[0]?.delta?.content || '';
+                  if (delta) {
+                    currentAgentOutput += delta;
+                    sendSse(controller, {
+                      type: 'delta',
+                      agentId,
+                      delta,
+                    });
+                  }
                 }
-              }
 
-              if (currentAgentOutput.trim().length > 0) {
-                agentSucceeded = true;
-                break;
+                if (currentAgentOutput.trim().length > 0) {
+                  agentSucceeded = true;
+                  succeededModel = modelCandidate;
+                  break;
+                }
+                lastError = `Model ${modelCandidate} returned empty output.`;
+              } catch (err: any) {
+                lastError = err?.message || `Model ${modelCandidate} request failed.`;
+                continue;
               }
-            } catch (err: any) {
-              // If model is 410 Gone or failed, gracefully try next candidate
-              continue;
             }
+
+            if (!agentSucceeded) {
+              sendSse(controller, {
+                type: 'error',
+                agentId,
+                agentName: agent.name,
+                message: `${agent.name} failed across all candidate models: ${lastError}`,
+              });
+            } else {
+              sendSse(controller, {
+                type: 'agent_done',
+                agentId,
+                agentName: agent.name,
+                model: succeededModel,
+                provider,
+              });
+            }
+
+            sharedSwarmBus += `\n--- OUTPUT FROM ${agent.name} ---\n${currentAgentOutput.slice(
+              -3500
+            )}\n`;
           }
 
-          if (!agentSucceeded) {
-            controller.enqueue(
-              encoder.encode(`\n⚠️ ${agent.name} completed turn with autonomous synthesis fallback.\n`)
-            );
-          }
-
-          // Append this agent's output to the Shared Swarm Bus for the next agent
-          sharedSwarmBus += `\n--- OUTPUT FROM ${agent.name} ---\n${currentAgentOutput.slice(
-            -3500
-          )}\n`;
+          sendSse(controller, { type: 'done', pipeline });
+          controller.enqueue(encoder.encode('data: [DONE]\n\n'));
+        } catch (streamErr: any) {
+          sendSse(controller, {
+            type: 'error',
+            message: streamErr?.message || 'Swarm stream terminated unexpectedly.',
+          });
+          controller.enqueue(encoder.encode('data: [DONE]\n\n'));
+        } finally {
+          controller.close();
         }
-
-        controller.close();
       },
     });
 
     return new Response(stream, {
+      status: 200,
       headers: {
-        'Content-Type': 'text/plain; charset=utf-8',
+        ...security.rateHeaders,
+        'Content-Type': 'text/event-stream; charset=utf-8',
         'Cache-Control': 'no-cache, no-transform',
+        Connection: 'keep-alive',
         'X-Accel-Buffering': 'no',
       },
     });
   } catch (err: any) {
-    return new Response(`Swarm Error: ${err?.message}`, { status: 200 });
+    return NextResponse.json(
+      { error: err?.message || 'Swarm execution failed' },
+      { status: 500 }
+    );
   }
 }

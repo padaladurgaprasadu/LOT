@@ -22,6 +22,11 @@ import {
   buildChronologicalContextWindow,
   TemporalMemoryNode,
 } from "@/lib/lotNvidiaEngine";
+import {
+  NIM_BASE_URL,
+  VERIFIED_NIM_MODELS,
+  getNimApiKeyPool,
+} from "@/lib/intelligence/nimCatalog";
 
 // Optimize DNS resolution order to eliminate NAT64/IPv6 handshake delays
 try {
@@ -98,7 +103,7 @@ export const PROVIDER_CONFIGS: Record<ProviderName, ProviderConfig> = {
   gemini: {
     name: "gemini",
     envKey: "GEMINI_API_KEY",
-    defaultModel: "gemini-1.5-flash",
+    defaultModel: "gemini-2.5-flash",
     hostname: "generativelanguage.googleapis.com",
     path: "/v1beta/openai/chat/completions",
     port: 443,
@@ -108,7 +113,7 @@ export const PROVIDER_CONFIGS: Record<ProviderName, ProviderConfig> = {
       Connection: "keep-alive",
     }),
     buildBody: (model, messages, stream) => ({
-      model: model || "gemini-1.5-flash",
+      model: model || "gemini-2.5-flash",
       messages,
       temperature: 0.6,
       max_tokens: 3072,
@@ -118,8 +123,8 @@ export const PROVIDER_CONFIGS: Record<ProviderName, ProviderConfig> = {
   nvidia: {
     name: "nvidia",
     envKey: "NVIDIA_API_KEY",
-    defaultModel: "nvidia/nemotron-3.5-lightning-30b-a3b",
-    hostname: "integrate.api.nvidia.com",
+    defaultModel: VERIFIED_NIM_MODELS.EVERYDAY_FAST,
+    hostname: new URL(NIM_BASE_URL).hostname,
     path: "/v1/chat/completions",
     port: 443,
     buildHeaders: (apiKey) => ({
@@ -128,7 +133,7 @@ export const PROVIDER_CONFIGS: Record<ProviderName, ProviderConfig> = {
       Connection: "keep-alive",
     }),
     buildBody: (model, messages, stream) => ({
-      model: model || "nvidia/nemotron-3.5-lightning-30b-a3b",
+      model: model || VERIFIED_NIM_MODELS.EVERYDAY_FAST,
       messages,
       temperature: 0.3,
       max_tokens: 4096,
@@ -220,9 +225,8 @@ export class ProviderHealthRegistry {
     const providers: ProviderName[] = ["groq", "openrouter", "gemini", "nvidia"];
     return providers.filter((name) => {
       if (configuredProvidersOnly) {
-        const envKey = PROVIDER_CONFIGS[name].envKey;
-        const keyVal = process.env[envKey];
-        if (!keyVal || keyVal.trim().length === 0) {
+        const keyVal = resolveProviderApiKey(name);
+        if (!keyVal) {
           return false;
         }
       }
@@ -458,6 +462,45 @@ function streamSingleProvider(
   });
 }
 
+function resolveProviderApiKey(provider: ProviderName): string {
+  if (provider === "nvidia") {
+    return getNimApiKeyPool()[0] || "";
+  }
+  return (process.env[PROVIDER_CONFIGS[provider].envKey] || "").trim();
+}
+
+function resolveModelForProvider(provider: ProviderName, modelOverride?: string): string {
+  const defaultModel = PROVIDER_CONFIGS[provider].defaultModel;
+  const override = modelOverride?.trim();
+  if (!override) return defaultModel;
+
+  if (provider === "nvidia") {
+    const isNimCompatible =
+      /^(nvidia|deepseek-ai|qwen|minimaxai|poolside|mistralai|meta)\//i.test(override) &&
+      !override.endsWith(":free");
+    return isNimCompatible ? override : defaultModel;
+  }
+
+  if (provider === "gemini") {
+    return /^gemini-/i.test(override) ? override : defaultModel;
+  }
+
+  if (provider === "groq") {
+    const isGroqCompatible =
+      !override.includes("/") && !/^gemini-/i.test(override);
+    return isGroqCompatible ? override : defaultModel;
+  }
+
+  if (provider === "openrouter") {
+    const isOpenRouterCompatible =
+      override.includes("/") &&
+      !/^(nvidia|minimaxai|poolside)\//i.test(override);
+    return isOpenRouterCompatible ? override : defaultModel;
+  }
+
+  return defaultModel;
+}
+
 /**
  * Execute multi-provider rotated chat request with sub-10ms auto-failover.
  */
@@ -484,7 +527,7 @@ export async function executeRotatedChat(req: LotOsChatRequest): Promise<LotOsCh
   // 2. High-precision Verified Brain query (if NVIDIA NIM requested and configured)
   if (
     (req.modelOverride?.toLowerCase().includes("nvidia") || mode === "academic") &&
-    process.env.NVIDIA_API_KEY &&
+    getNimApiKeyPool().length > 0 &&
     globalHealthRegistry.isHealthy("nvidia")
   ) {
     try {
@@ -502,7 +545,7 @@ export async function executeRotatedChat(req: LotOsChatRequest): Promise<LotOsCh
       globalHealthRegistry.recordSuccess("nvidia");
       return {
         provider: "nvidia",
-        model: "nvidia/llama-3.3-nemotron-super-49b-v1.5",
+        model: VERIFIED_NIM_MODELS.DEEP_ULTRA,
         reasoning,
         content: cleanedContent,
         mode,
@@ -547,12 +590,11 @@ export async function executeRotatedChat(req: LotOsChatRequest): Promise<LotOsCh
   }
 
   for (const provider of orderedCandidates) {
-    const config = PROVIDER_CONFIGS[provider];
-    const apiKey = process.env[config.envKey] || "";
+    const apiKey = resolveProviderApiKey(provider);
     if (!apiKey) continue;
 
     try {
-      const targetModel = req.modelOverride || config.defaultModel;
+      const targetModel = resolveModelForProvider(provider, req.modelOverride);
       const res = await requestSingleProvider(provider, targetModel, req.messages, apiKey);
       const { reasoning, cleanedContent, actionCard } = extractStructuredArtifacts(res.content);
 
@@ -643,12 +685,11 @@ export async function streamRotatedChat(
   }
 
   for (const provider of orderedCandidates) {
-    const config = PROVIDER_CONFIGS[provider];
-    const apiKey = process.env[config.envKey] || "";
+    const apiKey = resolveProviderApiKey(provider);
     if (!apiKey) continue;
 
     try {
-      const targetModel = req.modelOverride || config.defaultModel;
+      const targetModel = resolveModelForProvider(provider, req.modelOverride);
       let hasStreamed = false;
 
       const fullContent = await streamSingleProvider(

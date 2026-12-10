@@ -21,6 +21,9 @@ node_modules/
 # Local user database (contains password hashes and salts)
 /data/
 
+# Untracked sub-projects
+baorganicindia-site/
+
 # Local env files
 .env*.local
 .env

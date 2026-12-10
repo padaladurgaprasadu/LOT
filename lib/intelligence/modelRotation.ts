@@ -1,9 +1,9 @@
 /**
  * LOT Sovereign Multi-Provider API Rotation & Circuit Breaker Engine
  * Zero-Downtime multi-provider model failover rotation across:
- * 1. NVIDIA NIM (deepseek-ai/deepseek-r1, meta/llama-3.3-70b-instruct)
- * 2. Groq (llama-3.3-70b-versatile, mixtral-8x7b-32768)
- * 3. OpenRouter (meta-llama/llama-3.3-70b-instruct, anthropic/claude-3.5-sonnet)
+ * 1. NVIDIA NIM (VERIFIED_NIM_MODELS + qwen/qwen3-coder-480b-a35b-instruct + deepseek-ai/deepseek-v3)
+ * 2. Groq (llama-3.3-70b-versatile, llama-3.1-8b-instant)
+ * 3. OpenRouter (meta-llama/llama-3.3-70b-instruct, deepseek/deepseek-chat-v3-0324:free)
  * 4. Sovereign Fallback: Zero-key engine (Pollinations AI + local diagnostic generator)
  *
  * Guarantee: Responses NEVER fail and NEVER return HTTP 500 even when third-party
@@ -11,6 +11,11 @@
  */
 
 import dns from "node:dns";
+import {
+  NIM_BASE_URL,
+  VERIFIED_NIM_MODELS,
+  getNimApiKeyPool,
+} from "@/lib/intelligence/nimCatalog";
 
 // Enforce IPv4-first to eliminate NAT64/IPv6 socket timeouts on Windows
 try {
@@ -475,19 +480,20 @@ async function callNvidiaNim(
   messages: Array<{ role: string; content: string }>,
   options?: ModelExecutionOptions
 ): Promise<ModelResponse | null> {
-  const apiKey = process.env.NVIDIA_API_KEY || process.env.LOT_BACKEND_KEY;
-  if (!apiKey || apiKey.trim().length === 0) return null;
+  const keyPool = getNimApiKeyPool();
+  if (keyPool.length === 0) return null;
   if (!globalModelHealthRegistry.isHealthy("nvidia")) return null;
 
   const rawCandidates = [
     options?.preferredModel,
-    "nvidia/nemotron-3-ultra-550b-a55b",
-    "meta/muse-glimmer-30b",
-    "poolside/laguna-xs-2.1",
-    "minimaxai/minimax-m3.1-flash",
-    "google/gemma-4-31b-it",
-    "nvidia/nemotron-3.5-super-vl-120b-a12b",
-    "moonshotai/kimi-k3.1-pro",
+    VERIFIED_NIM_MODELS.DEEP_ULTRA,
+    VERIFIED_NIM_MODELS.TOOLS_MULTIMODAL,
+    VERIFIED_NIM_MODELS.EVERYDAY_FAST,
+    VERIFIED_NIM_MODELS.CODING_FLASH,
+    VERIFIED_NIM_MODELS.CODING_TERMINAL,
+    "qwen/qwen3-coder-480b-a35b-instruct",
+    "deepseek-ai/deepseek-v3",
+    VERIFIED_NIM_MODELS.FLAGSHIP_BACKUP,
   ].filter(Boolean) as string[];
 
   // Deduplicate while preserving priority
@@ -495,17 +501,18 @@ async function callNvidiaNim(
 
   for (let i = 0; i < candidateModels.length; i++) {
     const model = candidateModels[i];
+    const apiKey = keyPool[i % keyPool.length];
     const controller = new AbortController();
     // Allow preferred model up to 15s; subsequent fallbacks 8s for swift rotation
     const timeoutDuration = i === 0 ? 15000 : 8000;
     const timeoutId = setTimeout(() => controller.abort(), timeoutDuration);
 
     try {
-      const res = await fetch("https://integrate.api.nvidia.com/v1/chat/completions", {
+      const res = await fetch(`${NIM_BASE_URL}/chat/completions`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${apiKey.trim()}`,
+          Authorization: `Bearer ${apiKey}`,
         },
         body: JSON.stringify({
           model,
@@ -552,11 +559,20 @@ async function callGroq(
   if (!apiKey || apiKey.trim().length === 0) return null;
   if (!globalModelHealthRegistry.isHealthy("groq")) return null;
 
-  const candidateModels = [
-    options?.preferredModel,
-    "llama-3.3-70b-versatile",
-    "mixtral-8x7b-32768",
-  ].filter(Boolean) as string[];
+  const preferredForGroq =
+    options?.preferredModel && !options.preferredModel.includes("/")
+      ? options.preferredModel
+      : undefined;
+
+  const candidateModels = Array.from(
+    new Set(
+      [
+        preferredForGroq,
+        "llama-3.3-70b-versatile",
+        "llama-3.1-8b-instant",
+      ].filter(Boolean) as string[]
+    )
+  );
 
   for (const model of candidateModels) {
     const controller = new AbortController();
@@ -614,12 +630,25 @@ async function callOpenRouter(
   if (!apiKey || apiKey.trim().length === 0) return null;
   if (!globalModelHealthRegistry.isHealthy("openrouter")) return null;
 
-  const candidateModels = [
-    options?.preferredModel,
-    "meta-llama/llama-3.3-70b-instruct",
-    "anthropic/claude-3.5-sonnet",
-    "meta-llama/llama-3.3-70b-instruct:free",
-  ].filter(Boolean) as string[];
+  const preferredForOpenRouter =
+    options?.preferredModel &&
+    options.preferredModel.includes("/") &&
+    !options.preferredModel.startsWith("nvidia/") &&
+    !options.preferredModel.startsWith("minimaxai/") &&
+    !options.preferredModel.startsWith("poolside/")
+      ? options.preferredModel
+      : undefined;
+
+  const candidateModels = Array.from(
+    new Set(
+      [
+        preferredForOpenRouter,
+        "meta-llama/llama-3.3-70b-instruct",
+        "deepseek/deepseek-chat-v3-0324:free",
+        "meta-llama/llama-3.3-70b-instruct:free",
+      ].filter(Boolean) as string[]
+    )
+  );
 
   for (const model of candidateModels) {
     const controller = new AbortController();
@@ -713,9 +742,9 @@ async function callLocalLlm(
  * Execute chat completion with cascading multi-provider failover rotation.
  * Priority order:
  * 0. Local Offline LLM (Ollama / vLLM / LM Studio)
- * 1. NVIDIA NIM (deepseek-ai/deepseek-r1, meta/llama-3.3-70b-instruct)
- * 2. Groq (llama-3.3-70b-versatile, mixtral-8x7b-32768)
- * 3. OpenRouter (meta-llama/llama-3.3-70b-instruct, anthropic/claude-3.5-sonnet)
+ * 1. NVIDIA NIM (VERIFIED_NIM_MODELS + qwen/qwen3-coder-480b-a35b-instruct + deepseek-ai/deepseek-v3)
+ * 2. Groq (llama-3.3-70b-versatile, llama-3.1-8b-instant)
+ * 3. OpenRouter (meta-llama/llama-3.3-70b-instruct, deepseek/deepseek-chat-v3-0324:free)
  * 4. Sovereign Fallback (Pollinations AI + local diagnostic generator)
  *
  * Guarantees zero HTTP 500 errors and seamless recovery.
