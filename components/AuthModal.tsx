@@ -33,7 +33,9 @@ export function AuthModal({
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [resetLoading, setResetLoading] = useState(false);
   const [error, setError] = useState<string | null>(initialError || null);
   const [notice, setNotice] = useState<string | null>(null);
   const emailInputRef = useRef<HTMLInputElement>(null);
@@ -42,6 +44,7 @@ export function AuthModal({
     if (isOpen) {
       setError(initialError || null);
       setNotice(null);
+      setShowPassword(false);
     }
   }, [isOpen, initialError]);
 
@@ -73,26 +76,27 @@ export function AuthModal({
     setError(null);
     setNotice(null);
     setLoading(true);
+    const trimmedEmail = email.trim();
 
     try {
       if (isSupabaseConfigured && supabase) {
         const originUrl =
           typeof window !== "undefined" ? window.location.origin : "https://lot-ai.vercel.app";
         if (mode === "signup") {
-          const cleanName = name.trim() || extractFirstName(null, email) || "John";
+          const cleanName = name.trim() || extractFirstName(null, trimmedEmail) || "John";
           const { data, error: signUpErr } = await supabase.auth.signUp({
-            email,
+            email: trimmedEmail,
             password,
             options: {
               data: { full_name: cleanName },
-              emailRedirectTo: originUrl,
+              emailRedirectTo: `${originUrl}/auth/callback`,
             },
           });
           if (signUpErr) throw signUpErr;
 
           if (data.user && !data.session) {
             setNotice(
-              `Account created! Check your inbox (${email}) to confirm, then click the link to return to ${originUrl}.`
+              `Account created! Check your inbox (${trimmedEmail}) to confirm, then click the link to return to ${originUrl}.`
             );
             setMode("login");
             return;
@@ -101,7 +105,7 @@ export function AuthModal({
           if (data.user) {
             const loggedUser: LotUser = {
               id: data.user.id,
-              email: data.user.email || email,
+              email: data.user.email || trimmedEmail,
               name: cleanName,
               plan: "free",
             };
@@ -118,7 +122,7 @@ export function AuthModal({
         } else {
           const { data, error: signInErr } =
             await supabase.auth.signInWithPassword({
-              email,
+              email: trimmedEmail,
               password,
             });
           if (signInErr) throw signInErr;
@@ -126,11 +130,11 @@ export function AuthModal({
           if (data.user) {
             const cleanName =
               data.user.user_metadata?.full_name ||
-              extractFirstName(null, email) ||
+              extractFirstName(null, trimmedEmail) ||
               "John";
             const loggedUser: LotUser = {
               id: data.user.id,
-              email: data.user.email || email,
+              email: data.user.email || trimmedEmail,
               name: cleanName,
               plan: "free",
             };
@@ -192,6 +196,41 @@ export function AuthModal({
       );
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleForgotPassword = async () => {
+    setError(null);
+    setNotice(null);
+    const trimmedEmail = email.trim();
+    if (!trimmedEmail) {
+      setError("Enter your email address first, then click Forgot password.");
+      emailInputRef.current?.focus();
+      return;
+    }
+    if (!isSupabaseConfigured || !supabase) {
+      setError("Password recovery email requires Supabase Auth configuration.");
+      return;
+    }
+    setResetLoading(true);
+    try {
+      const originUrl =
+        typeof window !== "undefined" ? window.location.origin : "https://lot-ai.vercel.app";
+      const { error: resetErr } = await supabase.auth.resetPasswordForEmail(trimmedEmail, {
+        redirectTo: `${originUrl}/auth/callback`,
+      });
+      if (resetErr) throw resetErr;
+      setNotice(
+        `Password reset email sent to ${trimmedEmail}. Check your inbox (and spam folder).`
+      );
+    } catch (err: any) {
+      setError(
+        isNetworkFailure(err)
+          ? "Network error while sending reset email. Please try again."
+          : err?.message || "Could not send password reset email."
+      );
+    } finally {
+      setResetLoading(false);
     }
   };
 
@@ -267,6 +306,7 @@ export function AuthModal({
               <input
                 type="text"
                 required
+                autoComplete="username"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder="John"
@@ -283,6 +323,7 @@ export function AuthModal({
               ref={emailInputRef}
               type="email"
               required
+              autoComplete="email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               placeholder="you@example.com"
@@ -291,18 +332,72 @@ export function AuthModal({
           </div>
 
           <div>
-            <label className="block text-xs text-neutral-400 mb-1">
-              Password
-            </label>
-            <input
-              type="password"
-              required
-              minLength={6}
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder="••••••••"
-              className="w-full rounded-xl border border-neutral-800 bg-neutral-900 px-3.5 py-2.5 text-sm text-white placeholder-neutral-500 outline-none focus:border-neutral-600"
-            />
+            <div className="mb-1 flex items-center justify-between">
+              <label className="block text-xs text-neutral-400">
+                Password
+              </label>
+              {mode === "login" && (
+                <button
+                  type="button"
+                  disabled={resetLoading}
+                  onClick={handleForgotPassword}
+                  className="text-[11px] text-neutral-400 hover:text-white transition disabled:opacity-50"
+                >
+                  {resetLoading ? "Sending reset..." : "Forgot password?"}
+                </button>
+              )}
+            </div>
+            <div className="relative">
+              <input
+                type={showPassword ? "text" : "password"}
+                required
+                minLength={6}
+                autoComplete={mode === "login" ? "current-password" : "new-password"}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="••••••••"
+                className="w-full rounded-xl border border-neutral-800 bg-neutral-900 px-3.5 py-2.5 pr-10 text-sm text-white placeholder-neutral-500 outline-none focus:border-neutral-600"
+              />
+              <button
+                type="button"
+                onClick={() => setShowPassword((prev) => !prev)}
+                aria-label={showPassword ? "Hide password" : "Show password"}
+                title={showPassword ? "Hide password" : "Show password"}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-neutral-400 hover:text-white transition"
+              >
+                {showPassword ? (
+                  <svg
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    className="h-4 w-4"
+                    aria-hidden="true"
+                  >
+                    <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94" />
+                    <path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19" />
+                    <path d="m1 1 22 22" />
+                    <path d="M14.12 14.12a3 3 0 1 1-4.24-4.24" />
+                  </svg>
+                ) : (
+                  <svg
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    className="h-4 w-4"
+                    aria-hidden="true"
+                  >
+                    <path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z" />
+                    <circle cx="12" cy="12" r="3" />
+                  </svg>
+                )}
+              </button>
+            </div>
           </div>
 
           {notice && (

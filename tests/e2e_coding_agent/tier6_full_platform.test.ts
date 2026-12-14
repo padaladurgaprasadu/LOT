@@ -514,6 +514,8 @@ registerTest({
     assertIncludes(modalSrc, 'placeholder="John"', "AuthModal Username input must default placeholder to John");
     assertFalse(modalSrc.includes('placeholder="Prasad"'), "AuthModal must not show Prasad before entering username");
     assertIncludes(modalSrc, "mandatory", "AuthModal must support mandatory uncloseable lock state");
+    assertIncludes(modalSrc, "showPassword", "AuthModal must include Show/Hide Password toggle");
+    assertIncludes(modalSrc, "Forgot password?", "AuthModal must include Forgot password reset flow");
 
     const pageSrc = readRepoFile("app/page.tsx");
     assertIncludes(pageSrc, "mandatory={!isAuthenticated}", "page.tsx must enforce mandatory auth modal when signed out");
