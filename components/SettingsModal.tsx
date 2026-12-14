@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
-import { X, Cpu, Check, Save, Zap, Sun, Moon, Plus, Trash2 } from "lucide-react";
+import { X, Cpu, Check, Save, Zap, Sun, Moon, Plus, Trash2, LogOut } from "lucide-react";
 import {
   getStoredMemories,
   addStoredMemory,
@@ -22,6 +22,8 @@ interface SettingsModalProps {
   onSaveCustomPrompt: (prompt: string) => void;
   theme?: "dark" | "light";
   onToggleTheme?: () => void;
+  userProfile?: { name?: string; email?: string; isLoggedIn?: boolean };
+  onLogout?: () => void;
 }
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
@@ -33,6 +35,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onSaveCustomPrompt,
   theme = "dark",
   onToggleTheme,
+  userProfile,
+  onLogout,
 }) => {
   const [localPrompt, setLocalPrompt] = useState(customPrompt || CLEAN_DEFAULT_PERSONA);
   const [memories, setMemories] = useState<string[]>([]);
@@ -292,8 +296,24 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             )}
           </div>
 
-          {/* Footer Save Button */}
-          <div className="flex items-center justify-end space-x-3 pt-2">
+          {/* Footer Save Button & Account Sign Out */}
+          <div className="flex items-center justify-between gap-3 pt-2">
+            <div>
+              {userProfile?.isLoggedIn && onLogout && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onLogout();
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-red-300 hover:text-red-200 rounded-xl bg-red-950/40 hover:bg-red-900/50 border border-red-800/60 transition-colors"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  <span>Sign out</span>
+                </button>
+              )}
+            </div>
+            <div className="flex items-center space-x-3">
             <button
               type="button"
               onClick={onClose}
@@ -318,6 +338,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </>
               )}
             </button>
+            </div>
           </div>
         </form>
       </div>

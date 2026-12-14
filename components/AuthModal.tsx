@@ -16,6 +16,7 @@ interface AuthModalProps {
   userProfile?: any;
   reasonMessage?: string;
   initialError?: string | null;
+  mandatory?: boolean;
 }
 
 export function AuthModal({
@@ -23,48 +24,26 @@ export function AuthModal({
   onClose,
   onSuccess,
   onAuthSuccess,
-  userProfile,
+  userProfile: _userProfile,
   reasonMessage,
   initialError,
+  mandatory = false,
 }: AuthModalProps) {
   const [mode, setMode] = useState<"login" | "signup">("login");
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
-  const [magicLinkLoading, setMagicLinkLoading] = useState(false);
   const [error, setError] = useState<string | null>(initialError || null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [googleDisabledNotice, setGoogleDisabledNotice] = useState(false);
-  const [oauthEnabled, setOauthEnabled] = useState<{ google: boolean; github: boolean } | null>(null);
   const emailInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (isOpen) {
       setError(initialError || null);
       setNotice(null);
-      setGoogleDisabledNotice(false);
     }
   }, [isOpen, initialError]);
-
-  useEffect(() => {
-    if (!isOpen || !isSupabaseConfigured) return;
-    const sbUrl = (process.env.NEXT_PUBLIC_SUPABASE_URL || "").replace(/\/+$/, "");
-    const sbKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "";
-    if (!sbUrl || !sbKey) return;
-
-    fetch(`${sbUrl}/auth/v1/settings`, { headers: { apikey: sbKey } })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((cfg) => {
-        if (cfg?.external) {
-          setOauthEnabled({
-            google: Boolean(cfg.external.google),
-            github: Boolean(cfg.external.github),
-          });
-        }
-      })
-      .catch(() => {});
-  }, [isOpen]);
 
   if (!isOpen) return null;
 
@@ -89,34 +68,6 @@ export function AuthModal({
     );
   };
 
-  const loginLocally = () => {
-    const normalizedEmail = (email || "user@lot.local").trim().toLowerCase();
-    const cleanName = name || extractFirstName(null, normalizedEmail) || "Prasad";
-    // Deterministic same-email local ID fallback when Supabase keys are absent
-    let hash = 2166136261;
-    for (let i = 0; i < normalizedEmail.length; i++) {
-      hash ^= normalizedEmail.charCodeAt(i);
-      hash = Math.imul(hash, 16777619);
-    }
-    const stableId = `local_${(hash >>> 0).toString(16)}`;
-    const fallbackUser: LotUser = {
-      id: stableId,
-      email: normalizedEmail,
-      name: cleanName,
-      plan: "free",
-    };
-    setLocalUser(fallbackUser);
-    onSuccess?.(fallbackUser);
-    onAuthSuccess?.({
-      id: fallbackUser.id,
-      name: fallbackUser.name,
-      email: fallbackUser.email,
-      isLoggedIn: true,
-      mode: "local",
-    });
-    onClose();
-  };
-
   const handleEmailAuth = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
@@ -128,7 +79,7 @@ export function AuthModal({
         const originUrl =
           typeof window !== "undefined" ? window.location.origin : "https://lot-ai.vercel.app";
         if (mode === "signup") {
-          const cleanName = name || extractFirstName(null, email) || "Prasad";
+          const cleanName = name.trim() || extractFirstName(null, email) || "John";
           const { data, error: signUpErr } = await supabase.auth.signUp({
             email,
             password,
@@ -176,7 +127,7 @@ export function AuthModal({
             const cleanName =
               data.user.user_metadata?.full_name ||
               extractFirstName(null, email) ||
-              "Prasad";
+              "John";
             const loggedUser: LotUser = {
               id: data.user.id,
               email: data.user.email || email,
@@ -244,120 +195,20 @@ export function AuthModal({
     }
   };
 
-  const handleOAuth = async (provider: "google" | "github") => {
-    setError(null);
-    setNotice(null);
-    setGoogleDisabledNotice(false);
-    if (isSupabaseConfigured && supabase) {
-      try {
-        // Verify provider is actually enabled in Supabase before triggering full-page OAuth redirect
-        let providerActive = oauthEnabled?.[provider];
-        if (providerActive === undefined) {
-          const sbUrl = (process.env.NEXT_PUBLIC_SUPABASE_URL || "").replace(/\/+$/, "");
-          const sbKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "";
-          if (sbUrl && sbKey) {
-            const cfg = await fetch(`${sbUrl}/auth/v1/settings`, { headers: { apikey: sbKey } })
-              .then((r) => (r.ok ? r.json() : null))
-              .catch(() => null);
-            if (cfg?.external) {
-              const nextState = {
-                google: Boolean(cfg.external.google),
-                github: Boolean(cfg.external.github),
-              };
-              setOauthEnabled(nextState);
-              providerActive = nextState[provider];
-            }
-          }
-        }
-        if (providerActive === false) {
-          if (provider === "google") {
-            setGoogleDisabledNotice(true);
-            emailInputRef.current?.focus();
-          } else {
-            const label = provider.charAt(0).toUpperCase() + provider.slice(1);
-            setError(
-              `${label} sign-in is not enabled on Supabase yet. Use Email & Password below with the same email on both devices to sync chats.`
-            );
-          }
-          return;
-        }
-        const redirectTo =
-          typeof window !== "undefined" ? `${window.location.origin}/auth/callback` : "";
-        const { error: oauthErr } = await supabase.auth.signInWithOAuth({
-          provider,
-          options: { redirectTo },
-        });
-        if (oauthErr) throw oauthErr;
-      } catch (err: any) {
-        const rawMsg = String(err?.message || "");
-        if (/unsupported provider|not enabled/i.test(rawMsg)) {
-          if (provider === "google") {
-            setGoogleDisabledNotice(true);
-            emailInputRef.current?.focus();
-          } else {
-            setError(
-              `${provider.charAt(0).toUpperCase() + provider.slice(1)} sign-in is not enabled on Supabase yet. Use Email & Password above with the same email on both devices to sync chats.`
-            );
-          }
-        } else {
-          setError(rawMsg || `OAuth authentication with ${provider} failed.`);
-        }
-      }
-    } else {
-      const label = provider.charAt(0).toUpperCase() + provider.slice(1);
-      setError(`${label} OAuth requires Supabase configuration. Please sign in with Email & Password below.`);
-    }
-  };
-
-  const handleSendMagicLink = async () => {
-    setError(null);
-    setNotice(null);
-    const trimmedEmail = email.trim();
-    if (!trimmedEmail) {
-      setError("Enter your email address below first, then click Send Magic Link.");
-      emailInputRef.current?.focus();
-      return;
-    }
-    if (!isSupabaseConfigured || !supabase) {
-      setError("Magic Link requires Supabase configuration. Please use Email & Password below.");
-      return;
-    }
-    setMagicLinkLoading(true);
-    try {
-      const originUrl =
-        typeof window !== "undefined" ? window.location.origin : "https://lot-ai.vercel.app";
-      const { error: otpErr } = await supabase.auth.signInWithOtp({
-        email: trimmedEmail,
-        options: {
-          emailRedirectTo: `${originUrl}/auth/callback`,
-        },
-      });
-      if (otpErr) throw otpErr;
-      setNotice(
-        `Magic link sent to ${trimmedEmail}! Open the email and click the link to sign in.`
-      );
-    } catch (err: any) {
-      setError(
-        isNetworkFailure(err)
-          ? "Network error while sending magic link. Please check your connection and try again."
-          : err?.message || "Failed to send magic link."
-      );
-    } finally {
-      setMagicLinkLoading(false);
-    }
-  };
-
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 animate-in fade-in duration-200">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/90 backdrop-blur-md p-4 animate-in fade-in duration-200">
       <div className="relative w-full max-w-md rounded-2xl border border-neutral-800 bg-neutral-950 p-6 text-white">
-        {/* Close Button */}
-        <button
-          onClick={onClose}
-          className="absolute right-4 top-4 text-neutral-500 hover:text-white text-sm"
-          title="Close modal"
-        >
-          ✕
-        </button>
+        {/* Close Button (hidden when strict authentication is mandatory) */}
+        {!mandatory && (
+          <button
+            type="button"
+            onClick={onClose}
+            className="absolute right-4 top-4 text-neutral-500 hover:text-white text-sm"
+            title="Close modal"
+          >
+            ✕
+          </button>
+        )}
 
         {/* Brand Header */}
         <div className="mb-5 text-center">
@@ -366,7 +217,9 @@ export function AuthModal({
           </h2>
           <p className="mt-1 text-xs text-neutral-400">
             {reasonMessage ||
-              "Sync your infinite chat history and unlock higher daily limits."}
+              (mandatory
+                ? "Sign in is required to access LOT AI."
+                : "Sign in with your LOT account to sync chats and access coding agents.")}
           </p>
         </div>
 
@@ -404,75 +257,19 @@ export function AuthModal({
           </button>
         </div>
 
-        {/* OAuth Buttons (always render Continue with Google cleanly) */}
-        <div className="space-y-2.5 mb-4">
-          <button
-            type="button"
-            onClick={() => handleOAuth("google")}
-            className="flex w-full items-center justify-center gap-2.5 rounded-xl border border-neutral-800 bg-neutral-900/80 py-2.5 text-xs font-medium text-neutral-200 hover:bg-neutral-800 transition active:scale-[0.99]"
-          >
-            <span className="font-bold text-sm">G</span>
-            <span>Continue with Google</span>
-          </button>
-          {(!isSupabaseConfigured || oauthEnabled === null || oauthEnabled.github) && (
-            <button
-              type="button"
-              onClick={() => handleOAuth("github")}
-              className="flex w-full items-center justify-center gap-2.5 rounded-xl border border-neutral-800 bg-neutral-900/80 py-2.5 text-xs font-medium text-neutral-200 hover:bg-neutral-800 transition active:scale-[0.99]"
-            >
-              <span className="text-sm">⌘</span>
-              <span>Continue with GitHub</span>
-            </button>
-          )}
-        </div>
-
-        {googleDisabledNotice && (
-          <div className="mb-4 space-y-2 rounded-xl border border-amber-800/70 bg-amber-950/40 p-3 text-xs text-amber-200">
-            <p className="leading-relaxed">
-              Google OAuth is currently turned off in Supabase. Enable{" "}
-              <span className="font-mono text-amber-100">
-                Authentication -&gt; Providers -&gt; Google
-              </span>{" "}
-              with your Google Client ID/Secret and callback{" "}
-              <span className="break-all font-mono text-amber-100">
-                https://ewzdrkunkhyhaztawgmb.supabase.co/auth/v1/callback
-              </span>
-              , or sign in instantly below:
-            </p>
-            <button
-              type="button"
-              disabled={magicLinkLoading}
-              onClick={handleSendMagicLink}
-              className="w-full rounded-lg border border-amber-700/80 bg-amber-900/50 py-2 text-xs font-medium text-amber-100 hover:bg-amber-800/60 disabled:opacity-50 transition"
-            >
-              {magicLinkLoading
-                ? "Sending Magic Link..."
-                : "Send Magic Link to Email"}
-            </button>
-          </div>
-        )}
-
-        <div className="relative my-4 flex items-center justify-center">
-          <div className="w-full border-t border-neutral-800" />
-          <span className="bg-neutral-950 px-3 text-[11px] uppercase tracking-wider text-neutral-500">
-            or
-          </span>
-          <div className="w-full border-t border-neutral-800" />
-        </div>
-
-        {/* Email & Password Form */}
+        {/* Strict Email & Password Authentication */}
         <form onSubmit={handleEmailAuth} className="space-y-3">
           {mode === "signup" && (
             <div>
               <label className="block text-xs text-neutral-400 mb-1">
-                Full Name
+                Username
               </label>
               <input
                 type="text"
                 required
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                placeholder="Prasad"
+                placeholder="John"
                 className="w-full rounded-xl border border-neutral-800 bg-neutral-900 px-3.5 py-2.5 text-sm text-white placeholder-neutral-500 outline-none focus:border-neutral-600"
               />
             </div>
@@ -515,18 +312,9 @@ export function AuthModal({
           )}
 
           {error && (
-            <div className="space-y-2">
-              <p className="rounded-lg bg-red-950/60 border border-red-800/70 px-3 py-2 text-xs text-red-300">
-                {error}
-              </p>
-              <button
-                type="button"
-                onClick={loginLocally}
-                className="w-full text-center text-xs text-neutral-400 hover:text-white underline py-1"
-              >
-                Or continue locally on this device only (does not sync across devices) →
-              </button>
-            </div>
+            <p className="rounded-lg bg-red-950/60 border border-red-800/70 px-3 py-2 text-xs text-red-300">
+              {error}
+            </p>
           )}
 
           <button

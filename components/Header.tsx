@@ -1,7 +1,7 @@
 "use client";
 
 import React from "react";
-import { PanelLeft, Code2, Eye } from "lucide-react";
+import { PanelLeft, Code2, Eye, LogOut } from "lucide-react";
 import { LotUser } from "@/lib/authClient";
 
 interface HeaderProps {
@@ -23,6 +23,8 @@ export const Header: React.FC<HeaderProps> = ({
   isPreviewOpen = false,
   onTogglePreview,
   theme = "dark",
+  user,
+  onLogout,
 }) => {
   const isLight = theme === "light";
 
@@ -69,7 +71,7 @@ export const Header: React.FC<HeaderProps> = ({
         </div>
       </div>
 
-      {/* Right: Contextual Code | Preview only when active */}
+      {/* Right: Contextual Code | Preview & Visible Sign Out */}
       <div className="flex items-center gap-2 shrink-0">
         {showPreviewButton && onTogglePreview && (
           <button
@@ -85,6 +87,21 @@ export const Header: React.FC<HeaderProps> = ({
             <Code2 className="w-3.5 h-3.5" />
             <span className="hidden xs:inline sm:inline">Code | Preview</span>
             <Eye className="w-3.5 h-3.5" />
+          </button>
+        )}
+        {user && onLogout && (
+          <button
+            type="button"
+            onClick={onLogout}
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] sm:text-xs font-medium transition-colors ${
+              isLight
+                ? "bg-black/[0.04] border-black/10 text-zinc-700 hover:text-black hover:bg-black/[0.08]"
+                : "bg-white/[0.04] border-white/10 text-zinc-300 hover:text-white hover:border-white/25 hover:bg-white/[0.08]"
+            }`}
+            title="Sign out"
+          >
+            <LogOut className="w-3.5 h-3.5" />
+            <span>Sign out</span>
           </button>
         )}
       </div>

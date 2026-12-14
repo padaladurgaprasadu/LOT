@@ -497,26 +497,34 @@ registerTest({
 registerTest({
   id: "T6-05",
   tier: TIER_6,
-  feature: "Google OAuth PKCE & Callback Contract",
-  description: "lib/authClient, AuthModal, app/auth/callback, and app/page.tsx preserve visible Google login, PKCE flow, and error surfacing",
+  feature: "Strict Mandatory Auth, No Google OAuth, John Placeholder & Sign Out",
+  description: "AuthModal removes Google OAuth & local bypass, sets John Username placeholder, enforces mandatory login, and exposes visible Sign out controls",
   fn: async () => {
     const authClientSrc = readRepoFile("lib/authClient.ts");
     assertIncludes(authClientSrc, 'flowType: "pkce"', "Supabase client must use pkce flow");
     assertIncludes(authClientSrc, "exchangeOAuthCodeFromUrl", "authClient must export exchangeOAuthCodeFromUrl");
-    assertIncludes(authClientSrc, "extractOAuthErrorFromLocation", "authClient must export extractOAuthErrorFromLocation");
 
     const callbackSrc = readRepoFile("app/auth/callback/page.tsx");
-    assertIncludes(callbackSrc, "exchangeOAuthCodeFromUrl", "Callback page must handle PKCE code exchange");
-    assertIncludes(callbackSrc, "auth_error", "Callback page must surface OAuth errors via ?auth_error=");
+    assertIncludes(callbackSrc, "exchangeOAuthCodeFromUrl", "Callback page must handle code exchange");
+    assertIncludes(callbackSrc, "auth_error", "Callback page must surface errors via ?auth_error=");
 
     const modalSrc = readRepoFile("components/AuthModal.tsx");
-    assertIncludes(modalSrc, "Continue with Google", "AuthModal must keep Continue with Google visible");
-    assertIncludes(modalSrc, "/auth/callback", "AuthModal must redirect Google OAuth to /auth/callback");
-    assertIncludes(modalSrc, "signInWithOtp", "AuthModal must include Magic Link OTP fallback");
+    assertFalse(modalSrc.includes("Continue with Google"), "AuthModal must remove Continue with Google button");
+    assertFalse(modalSrc.includes("loginLocally"), "AuthModal must not allow unverified local bypass login");
+    assertIncludes(modalSrc, 'placeholder="John"', "AuthModal Username input must default placeholder to John");
+    assertFalse(modalSrc.includes('placeholder="Prasad"'), "AuthModal must not show Prasad before entering username");
+    assertIncludes(modalSrc, "mandatory", "AuthModal must support mandatory uncloseable lock state");
 
     const pageSrc = readRepoFile("app/page.tsx");
-    assertIncludes(pageSrc, "exchangeCodeForSession", "page.tsx must support PKCE code exchange on mount");
-    assertIncludes(pageSrc, "auth_error", "page.tsx must surface auth_error query parameters into AuthModal");
+    assertIncludes(pageSrc, "mandatory={!isAuthenticated}", "page.tsx must enforce mandatory auth modal when signed out");
+    assertIncludes(pageSrc, "authInitialized", "page.tsx must gate UI until initial auth check settles");
+
+    const headerSrc = readRepoFile("components/Header.tsx");
+    assertIncludes(headerSrc, "Sign out", "Header must expose visible Sign out button");
+    const sidebarSrc = readRepoFile("components/Sidebar.tsx");
+    assertIncludes(sidebarSrc, "Sign out", "Sidebar must expose visible Sign out button");
+    const settingsSrc = readRepoFile("components/SettingsModal.tsx");
+    assertIncludes(settingsSrc, "Sign out", "SettingsModal must expose Sign out button");
   },
 });
 

@@ -84,6 +84,7 @@ export default function Home() {
   const [skillsMarketplaceOpen, setSkillsMarketplaceOpen] = useState(false);
   const [pluginsOpen, setPluginsOpen] = useState(false);
   const [authOpen, setAuthOpen] = useState(false);
+  const [authInitialized, setAuthInitialized] = useState(false);
   const [authReason, setAuthReason] = useState<string | undefined>();
   const [user, setUser] = useState<LotUser | null>(null);
   const [syncStatus, setSyncStatus] = useState<"idle" | "syncing" | "synced" | "error">("idle");
@@ -274,7 +275,7 @@ export default function Home() {
                     const cleanName =
                       u.user_metadata?.full_name ||
                       extractFirstName(null, u.email) ||
-                      "Prasad";
+                      "John";
                     const supaUser: LotUser = {
                       id: u.id,
                       email: u.email || "",
@@ -292,7 +293,7 @@ export default function Home() {
                     return;
                   }
                   setAuthReason(
-                    error.message || "Google sign-in failed. Please try again."
+                    error.message || "Sign-in failed. Please try again."
                   );
                   setAuthOpen(true);
                   return;
@@ -303,7 +304,7 @@ export default function Home() {
                   const cleanName =
                     sessionUser.user_metadata?.full_name ||
                     extractFirstName(null, sessionUser.email) ||
-                    "Prasad";
+                    "John";
                   const supaUser: LotUser = {
                     id: sessionUser.id,
                     email: sessionUser.email || "",
@@ -360,7 +361,7 @@ export default function Home() {
           const cleanName =
             data.user.user_metadata?.full_name ||
             extractFirstName(null, data.user.email) ||
-            "Prasad";
+            "John";
           const supaUser: LotUser = {
             id: data.user.id,
             email: data.user.email || "",
@@ -387,6 +388,7 @@ export default function Home() {
           setUserProfile(DEFAULT_USER);
           setStoredUserProfile(DEFAULT_USER);
         }
+        setAuthInitialized(true);
       });
 
       const { data: authListener } = supabase.auth.onAuthStateChange((_event, session) => {
@@ -395,7 +397,7 @@ export default function Home() {
           const cleanName =
             session.user.user_metadata?.full_name ||
             extractFirstName(null, session.user.email) ||
-            "Prasad";
+            "John";
           const supaUser: LotUser = {
             id: session.user.id,
             email: session.user.email || "",
@@ -436,12 +438,14 @@ export default function Home() {
           setUserProfile(DEFAULT_USER);
           setStoredUserProfile(DEFAULT_USER);
         }
+        if (!supabase) setAuthInitialized(true);
       })
       .catch(() => {
         if (isMounted && !local) {
           const stored = getStoredUserProfile();
           setUserProfile(stored || DEFAULT_USER);
         }
+        if (isMounted && !supabase) setAuthInitialized(true);
       });
 
     const storedConvs = getStoredConversations();
@@ -973,9 +977,13 @@ export default function Home() {
       return;
     }
 
-    // Strict Turn-1 authentication gate: require verified sign-in before executing prompts
-    if (!user && !userProfile.isLoggedIn) {
-      setAuthReason("Sign in or create a free LOT account to continue.");
+    // Strict mandatory authentication gate: require verified sign-in before executing any prompt
+    const hasVerifiedSession = Boolean(
+      (userProfile.isLoggedIn || user) &&
+        (!isSupabaseConfigured || isValidSupabaseUuid(user?.id))
+    );
+    if (!hasVerifiedSession) {
+      setAuthReason("Sign in is required to access LOT AI.");
       setAuthOpen(true);
       return;
     }
@@ -2097,14 +2105,33 @@ export default function Home() {
     });
   };
 
-  return (
-    <div
-      ref={containerRef}
-      className="flex h-[100dvh] w-full overflow-hidden bg-black text-white relative select-none"
-    >
-      {/* Sidebar Drawer */}
-      <Sidebar
-        isOpen={sidebarOpen}
+    const handleSignOut = () => {
+      supabase?.auth.signOut().catch(() => {});
+      fetch("/api/auth/signout", { method: "POST" }).catch(() => {});
+      userIdRef.current = null;
+      setUser(null);
+      setLocalUser(null);
+      setUserProfile(DEFAULT_USER);
+      setStoredUserProfile(DEFAULT_USER);
+      setSyncStatus("idle");
+      setSyncError(null);
+      setAuthReason("You have signed out. Sign in to continue.");
+      setAuthOpen(true);
+    };
+
+    const isAuthenticated = Boolean(
+      userProfile.isLoggedIn &&
+        (!isSupabaseConfigured || isValidSupabaseUuid(user?.id))
+    );
+
+    return (
+      <div
+        ref={containerRef}
+        className="flex h-[100dvh] w-full overflow-hidden bg-black text-white relative select-none"
+      >
+        {/* Sidebar Drawer */}
+        <Sidebar
+          isOpen={sidebarOpen}
         onClose={() => setSidebarOpen(false)}
         activeMode={activeMode}
         onSelectMode={handleSelectMode}
@@ -2128,17 +2155,7 @@ export default function Home() {
         onOpenSkillsMarketplace={() => setSkillsMarketplaceOpen(true)}
         onOpenLotCode={() => setIsAgentWorkspaceOpen(true)}
         onOpenAuth={() => setAuthOpen(true)}
-        onLogout={() => {
-          supabase?.auth.signOut().catch(() => {});
-          fetch("/api/auth/signout", { method: "POST" }).catch(() => {});
-          userIdRef.current = null;
-          setUser(null);
-          setLocalUser(null);
-          setUserProfile(DEFAULT_USER);
-          setStoredUserProfile(DEFAULT_USER);
-          setSyncStatus("idle");
-          setSyncError(null);
-        }}
+        onLogout={handleSignOut}
         onOpenSettings={() => setSettingsOpen(true)}
         userProfile={userProfile}
         isCloudSynced={isValidSupabaseUuid(user?.id)}
@@ -2169,17 +2186,7 @@ export default function Home() {
             setAuthReason(undefined);
             setAuthOpen(true);
           }}
-          onLogout={() => {
-            supabase?.auth.signOut().catch(() => {});
-            fetch("/api/auth/signout", { method: "POST" }).catch(() => {});
-            userIdRef.current = null;
-            setUser(null);
-            setLocalUser(null);
-            setUserProfile(DEFAULT_USER);
-            setStoredUserProfile(DEFAULT_USER);
-            setSyncStatus("idle");
-            setSyncError(null);
-          }}
+          onLogout={handleSignOut}
         />
 
         {/* Main Cognitive & Super-Agent Workspace */}
@@ -2375,7 +2382,8 @@ export default function Home() {
         onSelectProject={handleSelectProject}
       />
       <AuthModal
-        isOpen={authOpen}
+        isOpen={authOpen || (authInitialized && !isAuthenticated)}
+        mandatory={!isAuthenticated}
         onClose={() => setAuthOpen(false)}
         reasonMessage={authReason}
         userProfile={userProfile}
@@ -2388,6 +2396,8 @@ export default function Home() {
             email: loggedUser.email,
             isLoggedIn: true,
           });
+          setAuthReason(undefined);
+          setAuthOpen(false);
           if (typeof window !== "undefined") {
             localStorage.removeItem("lot_guest_count");
           }
@@ -2408,6 +2418,8 @@ export default function Home() {
         }}
         theme={theme}
         onToggleTheme={handleToggleTheme}
+        userProfile={userProfile}
+        onLogout={handleSignOut}
       />
       <ShareModal
         isOpen={shareOpen}
