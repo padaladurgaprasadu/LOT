@@ -1,5 +1,5 @@
 // components/AuthModal.tsx
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import {
   supabase,
   isSupabaseConfigured,
@@ -15,6 +15,7 @@ interface AuthModalProps {
   onAuthSuccess?: (profile: any) => void;
   userProfile?: any;
   reasonMessage?: string;
+  initialError?: string | null;
 }
 
 export function AuthModal({
@@ -24,15 +25,27 @@ export function AuthModal({
   onAuthSuccess,
   userProfile,
   reasonMessage,
+  initialError,
 }: AuthModalProps) {
   const [mode, setMode] = useState<"login" | "signup">("login");
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [magicLinkLoading, setMagicLinkLoading] = useState(false);
+  const [error, setError] = useState<string | null>(initialError || null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [googleDisabledNotice, setGoogleDisabledNotice] = useState(false);
   const [oauthEnabled, setOauthEnabled] = useState<{ google: boolean; github: boolean } | null>(null);
+  const emailInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (isOpen) {
+      setError(initialError || null);
+      setNotice(null);
+      setGoogleDisabledNotice(false);
+    }
+  }, [isOpen, initialError]);
 
   useEffect(() => {
     if (!isOpen || !isSupabaseConfigured) return;
@@ -233,6 +246,8 @@ export function AuthModal({
 
   const handleOAuth = async (provider: "google" | "github") => {
     setError(null);
+    setNotice(null);
+    setGoogleDisabledNotice(false);
     if (isSupabaseConfigured && supabase) {
       try {
         // Verify provider is actually enabled in Supabase before triggering full-page OAuth redirect
@@ -255,23 +270,35 @@ export function AuthModal({
           }
         }
         if (providerActive === false) {
-          const label = provider.charAt(0).toUpperCase() + provider.slice(1);
-          setError(
-            `${label} sign-in is not enabled on Supabase yet. Use Email & Password below with the same email on both devices to sync chats.`
-          );
+          if (provider === "google") {
+            setGoogleDisabledNotice(true);
+            emailInputRef.current?.focus();
+          } else {
+            const label = provider.charAt(0).toUpperCase() + provider.slice(1);
+            setError(
+              `${label} sign-in is not enabled on Supabase yet. Use Email & Password below with the same email on both devices to sync chats.`
+            );
+          }
           return;
         }
+        const redirectTo =
+          typeof window !== "undefined" ? `${window.location.origin}/auth/callback` : "";
         const { error: oauthErr } = await supabase.auth.signInWithOAuth({
           provider,
-          options: { redirectTo: typeof window !== "undefined" ? window.location.origin : "" },
+          options: { redirectTo },
         });
         if (oauthErr) throw oauthErr;
       } catch (err: any) {
         const rawMsg = String(err?.message || "");
         if (/unsupported provider|not enabled/i.test(rawMsg)) {
-          setError(
-            `${provider.charAt(0).toUpperCase() + provider.slice(1)} sign-in is not enabled on Supabase yet. Use Email & Password above with the same email on both devices to sync chats.`
-          );
+          if (provider === "google") {
+            setGoogleDisabledNotice(true);
+            emailInputRef.current?.focus();
+          } else {
+            setError(
+              `${provider.charAt(0).toUpperCase() + provider.slice(1)} sign-in is not enabled on Supabase yet. Use Email & Password above with the same email on both devices to sync chats.`
+            );
+          }
         } else {
           setError(rawMsg || `OAuth authentication with ${provider} failed.`);
         }
@@ -279,6 +306,44 @@ export function AuthModal({
     } else {
       const label = provider.charAt(0).toUpperCase() + provider.slice(1);
       setError(`${label} OAuth requires Supabase configuration. Please sign in with Email & Password below.`);
+    }
+  };
+
+  const handleSendMagicLink = async () => {
+    setError(null);
+    setNotice(null);
+    const trimmedEmail = email.trim();
+    if (!trimmedEmail) {
+      setError("Enter your email address below first, then click Send Magic Link.");
+      emailInputRef.current?.focus();
+      return;
+    }
+    if (!isSupabaseConfigured || !supabase) {
+      setError("Magic Link requires Supabase configuration. Please use Email & Password below.");
+      return;
+    }
+    setMagicLinkLoading(true);
+    try {
+      const originUrl =
+        typeof window !== "undefined" ? window.location.origin : "https://lot-ai.vercel.app";
+      const { error: otpErr } = await supabase.auth.signInWithOtp({
+        email: trimmedEmail,
+        options: {
+          emailRedirectTo: `${originUrl}/auth/callback`,
+        },
+      });
+      if (otpErr) throw otpErr;
+      setNotice(
+        `Magic link sent to ${trimmedEmail}! Open the email and click the link to sign in.`
+      );
+    } catch (err: any) {
+      setError(
+        isNetworkFailure(err)
+          ? "Network error while sending magic link. Please check your connection and try again."
+          : err?.message || "Failed to send magic link."
+      );
+    } finally {
+      setMagicLinkLoading(false);
     }
   };
 
@@ -339,41 +404,61 @@ export function AuthModal({
           </button>
         </div>
 
-        {/* OAuth Buttons (only render enabled providers when Supabase settings are known) */}
-        {(!isSupabaseConfigured || oauthEnabled === null || oauthEnabled.google || oauthEnabled.github) && (
-          <>
-            <div className="space-y-2.5 mb-4">
-              {(!isSupabaseConfigured || oauthEnabled === null || oauthEnabled.google) && (
-                <button
-                  type="button"
-                  onClick={() => handleOAuth("google")}
-                  className="flex w-full items-center justify-center gap-2.5 rounded-xl border border-neutral-800 bg-neutral-900/80 py-2.5 text-xs font-medium text-neutral-200 hover:bg-neutral-800 transition active:scale-[0.99]"
-                >
-                  <span className="font-bold text-sm">G</span>
-                  <span>Continue with Google</span>
-                </button>
-              )}
-              {(!isSupabaseConfigured || oauthEnabled === null || oauthEnabled.github) && (
-                <button
-                  type="button"
-                  onClick={() => handleOAuth("github")}
-                  className="flex w-full items-center justify-center gap-2.5 rounded-xl border border-neutral-800 bg-neutral-900/80 py-2.5 text-xs font-medium text-neutral-200 hover:bg-neutral-800 transition active:scale-[0.99]"
-                >
-                  <span className="text-sm">⌘</span>
-                  <span>Continue with GitHub</span>
-                </button>
-              )}
-            </div>
+        {/* OAuth Buttons (always render Continue with Google cleanly) */}
+        <div className="space-y-2.5 mb-4">
+          <button
+            type="button"
+            onClick={() => handleOAuth("google")}
+            className="flex w-full items-center justify-center gap-2.5 rounded-xl border border-neutral-800 bg-neutral-900/80 py-2.5 text-xs font-medium text-neutral-200 hover:bg-neutral-800 transition active:scale-[0.99]"
+          >
+            <span className="font-bold text-sm">G</span>
+            <span>Continue with Google</span>
+          </button>
+          {(!isSupabaseConfigured || oauthEnabled === null || oauthEnabled.github) && (
+            <button
+              type="button"
+              onClick={() => handleOAuth("github")}
+              className="flex w-full items-center justify-center gap-2.5 rounded-xl border border-neutral-800 bg-neutral-900/80 py-2.5 text-xs font-medium text-neutral-200 hover:bg-neutral-800 transition active:scale-[0.99]"
+            >
+              <span className="text-sm">⌘</span>
+              <span>Continue with GitHub</span>
+            </button>
+          )}
+        </div>
 
-            <div className="relative my-4 flex items-center justify-center">
-              <div className="w-full border-t border-neutral-800" />
-              <span className="bg-neutral-950 px-3 text-[11px] uppercase tracking-wider text-neutral-500">
-                or
+        {googleDisabledNotice && (
+          <div className="mb-4 space-y-2 rounded-xl border border-amber-800/70 bg-amber-950/40 p-3 text-xs text-amber-200">
+            <p className="leading-relaxed">
+              Google OAuth is currently turned off in Supabase. Enable{" "}
+              <span className="font-mono text-amber-100">
+                Authentication -&gt; Providers -&gt; Google
+              </span>{" "}
+              with your Google Client ID/Secret and callback{" "}
+              <span className="break-all font-mono text-amber-100">
+                https://ewzdrkunkhyhaztawgmb.supabase.co/auth/v1/callback
               </span>
-              <div className="w-full border-t border-neutral-800" />
-            </div>
-          </>
+              , or sign in instantly below:
+            </p>
+            <button
+              type="button"
+              disabled={magicLinkLoading}
+              onClick={handleSendMagicLink}
+              className="w-full rounded-lg border border-amber-700/80 bg-amber-900/50 py-2 text-xs font-medium text-amber-100 hover:bg-amber-800/60 disabled:opacity-50 transition"
+            >
+              {magicLinkLoading
+                ? "Sending Magic Link..."
+                : "Send Magic Link to Email"}
+            </button>
+          </div>
         )}
+
+        <div className="relative my-4 flex items-center justify-center">
+          <div className="w-full border-t border-neutral-800" />
+          <span className="bg-neutral-950 px-3 text-[11px] uppercase tracking-wider text-neutral-500">
+            or
+          </span>
+          <div className="w-full border-t border-neutral-800" />
+        </div>
 
         {/* Email & Password Form */}
         <form onSubmit={handleEmailAuth} className="space-y-3">
@@ -398,6 +483,7 @@ export function AuthModal({
               Email Address
             </label>
             <input
+              ref={emailInputRef}
               type="email"
               required
               value={email}

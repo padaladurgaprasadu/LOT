@@ -38,7 +38,6 @@ interface PluginsModalProps {
   onStartMeetily: () => void;
   onVoiceTranscriptReady: (text: string) => void;
   onOpenSkillsCatalog?: () => void;
-  onOpenCinemaStudio?: () => void;
   hfMcpEnabled?: boolean;
   onToggleHfMcp?: () => void;
   customMcpUrl?: string;
@@ -70,7 +69,6 @@ export const PluginsModal: React.FC<PluginsModalProps> = ({
   onStartMeetily,
   onVoiceTranscriptReady,
   onOpenSkillsCatalog,
-  onOpenCinemaStudio,
   hfMcpEnabled = false,
   onToggleHfMcp,
   customMcpUrl = "",
@@ -295,23 +293,6 @@ export const PluginsModal: React.FC<PluginsModalProps> = ({
                 </div>
                 <span className="text-[10px] font-mono text-zinc-500 shrink-0">IDE</span>
               </button>
-
-              {onOpenCinemaStudio && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    onOpenCinemaStudio();
-                    onClose();
-                  }}
-                  className="flex items-center justify-between gap-2.5 px-3.5 py-2.5 rounded-xl border border-zinc-800/90 bg-[#121215] hover:border-zinc-700 text-xs text-zinc-300 hover:text-white text-left transition-colors"
-                >
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <Video className="w-3.5 h-3.5 text-zinc-300 shrink-0" />
-                    <span className="font-medium truncate">Cinema Studio</span>
-                  </div>
-                  <span className="text-[10px] font-mono text-zinc-500 shrink-0">Higgsfield</span>
-                </button>
-              )}
 
               <button
                 type="button"

@@ -51,7 +51,6 @@ export interface ChatInputProps {
   onOpenScheduleTasks?: () => void;
   onOpenLotCode?: () => void;
   onOpenBrowserAgent?: () => void;
-  onOpenCinemaStudio?: () => void;
   hfMcpEnabled?: boolean;
   onHfMcpEnabledChange?: (enabled: boolean) => void;
   externalInput?: string;
@@ -80,7 +79,6 @@ export const ChatInput: React.FC<ChatInputProps> = ({
   onOpenScheduleTasks,
   onOpenLotCode,
   onOpenBrowserAgent,
-  onOpenCinemaStudio,
   hfMcpEnabled: controlledHfMcp,
   onHfMcpEnabledChange,
   externalInput,
@@ -135,7 +133,6 @@ export const ChatInput: React.FC<ChatInputProps> = ({
 
   const SLASH_COMMANDS = [
     { cmd: "/editorial", label: "Editorial SVG", hint: "4px-grid accessible SVG diagram" },
-    { cmd: "/cinema", label: "Cinema Studio", hint: "Open-Higgsfield storyboard & camera studio" },
     { cmd: "/mcp", label: "Hugging Face MCP", hint: "Search Hub models, Spaces & papers via MCP" },
     { cmd: "/review", label: "Goldfish Review", hint: "Stateless fresh-eyes critique" },
     { cmd: "/deep", label: "Deep Research", hint: "Multi-round web + citation audit" },
@@ -385,17 +382,7 @@ export const ChatInput: React.FC<ChatInputProps> = ({
         editorialDiagram: editorialDiagram || undefined,
       };
 
-      if (/^\/cinema(?:\s+[\s\S]*)?$/i.test(raw)) {
-        const scenePrompt = raw.replace(/^\/cinema\s*/i, "").trim();
-        if (!scenePrompt && onOpenCinemaStudio) {
-          onOpenCinemaStudio();
-          setInput("");
-          return;
-        }
-        outgoing = scenePrompt
-          ? `[Cinema Studio Storyboard]: Plan a multi-shot cinematography sequence with camera rig, lens, aperture, and motion presets for: ${scenePrompt}`
-          : raw;
-      } else if (/^\/mcp\s+/i.test(raw)) {
+      if (/^\/mcp\s+/i.test(raw)) {
         outgoing = raw.replace(/^\/mcp\s+/i, "").trim();
         if (onHfMcpEnabledChange && !controlledHfMcp) {
           onHfMcpEnabledChange(true);

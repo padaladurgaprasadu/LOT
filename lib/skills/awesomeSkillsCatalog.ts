@@ -99,7 +99,7 @@ export const AWESOME_SKILLS_CATALOG: SkillManifest[] = [
     description: "Programmatic React video animation studio using Remotion, 152 shot recipe presets, 149 scene SFX, beat-sync audio design, and CapCut/JianYing draft export.",
     author: "Vincentwei1021",
     enabled: true,
-    systemDirective: "Synthesize programmatic Remotion React video compositions, apply cinematic camera shot recipes, sync audio beats, and animate static product screenshots.",
+    systemDirective: "Synthesize programmatic Remotion React video compositions, apply motion camera shot recipes, sync audio beats, and animate static product screenshots.",
     iconName: "Palette",
   },
   // Core catalog skills

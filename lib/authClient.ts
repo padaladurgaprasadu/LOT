@@ -20,6 +20,7 @@ export const supabase = isSupabaseConfigured
         persistSession: true,
         autoRefreshToken: true,
         detectSessionInUrl: true,
+        flowType: "pkce",
       },
     })
   : null;
@@ -135,5 +136,83 @@ export async function getAuthHeaders(): Promise<Record<string, string>> {
     return token ? { Authorization: `Bearer ${token}` } : {};
   } catch {
     return {};
+  }
+}
+
+export function buildLotUserFromSupabase(user: {
+  id: string;
+  email?: string | null;
+  user_metadata?: Record<string, any> | null;
+}): LotUser {
+  const email = String(user.email || "");
+  const rawName =
+    user.user_metadata?.full_name ||
+    user.user_metadata?.name ||
+    user.user_metadata?.user_name ||
+    "";
+  const cleanName = extractFirstName(rawName, email) || "User";
+  return {
+    id: String(user.id),
+    email,
+    name: cleanName,
+    avatarUrl: user.user_metadata?.avatar_url
+      ? String(user.user_metadata.avatar_url)
+      : undefined,
+    plan: "free",
+  };
+}
+
+export function extractOAuthErrorFromLocation(): string | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const searchParams = new URLSearchParams(window.location.search || "");
+    const hashRaw = (window.location.hash || "").replace(/^#/, "");
+    const hashParams = new URLSearchParams(hashRaw);
+
+    const rawError =
+      searchParams.get("auth_error") ||
+      searchParams.get("error_description") ||
+      hashParams.get("error_description") ||
+      searchParams.get("error") ||
+      hashParams.get("error");
+
+    if (!rawError) return null;
+    const cleaned = rawError.replace(/\+/g, " ").trim();
+    return cleaned || null;
+  } catch {
+    return null;
+  }
+}
+
+export async function exchangeOAuthCodeFromUrl(
+  code: string
+): Promise<{ user: LotUser | null; error: string | null }> {
+  const trimmedCode = (code || "").trim();
+  if (!trimmedCode) {
+    return { user: null, error: "Missing OAuth authorization code." };
+  }
+  if (!isSupabaseConfigured || !supabase) {
+    return { user: null, error: "Supabase authentication is not configured." };
+  }
+  try {
+    const { data, error } = await supabase.auth.exchangeCodeForSession(trimmedCode);
+    if (error) {
+      return {
+        user: null,
+        error: error.message || "Failed to exchange OAuth authorization code.",
+      };
+    }
+    const supaUser = data?.session?.user || data?.user;
+    if (!supaUser) {
+      return { user: null, error: "OAuth sign-in did not return a user session." };
+    }
+    const lotUser = buildLotUserFromSupabase(supaUser);
+    setLocalUser(lotUser);
+    return { user: lotUser, error: null };
+  } catch (err: any) {
+    return {
+      user: null,
+      error: err?.message || "Unexpected error completing OAuth sign-in.",
+    };
   }
 }

@@ -15,7 +15,6 @@ import { SkillsMarketplaceModal } from "../components/SkillsMarketplaceModal";
 import { PluginsModal } from "../components/PluginsModal";
 import { LotAgentIDE, VerificationReport } from "../components/LotAgentIDE";
 import { LotBrowserAgent } from "../components/LotBrowserAgent";
-import CinemaStudioModal from "../components/CinemaStudioModal";
 import { AgentFile } from "@/lib/lotSuperAgent";
 import { validateCodeSyntax } from "@/lib/agent/selfHealingLoop";
 import type { CodingStreamEvent } from "@/lib/agent/codingStreamProtocol";
@@ -25,6 +24,7 @@ import {
   beginIdeTransaction,
   applyCodingStreamEvent,
   applyLegacyMarkupToSession,
+  applyExternalPatchToSession,
   setHunkStatus,
   setAllHunksStatus,
   rollbackTransaction,
@@ -102,7 +102,6 @@ export default function Home() {
   const [editorialDiagram, setEditorialDiagram] = useState(false);
   const [hfMcpEnabled, setHfMcpEnabled] = useState(false);
   const [customMcpUrl, setCustomMcpUrl] = useState("");
-  const [cinemaStudioOpen, setCinemaStudioOpen] = useState(false);
   const [meetilyTriggerNonce, setMeetilyTriggerNonce] = useState(0);
   const [customPrompt, setCustomPrompt] = useState("");
   const [theme, setTheme] = useState<"dark" | "light">("dark");
@@ -149,6 +148,31 @@ export default function Home() {
     ideSession.transactions.length > 0 ||
     Object.keys(ideSession.fileDiffs).length > 0;
 
+  const handleApplyChatPatch = useCallback(
+    (filePath: string, content: string) => {
+      updateIdeSession((prev) =>
+        applyExternalPatchToSession(prev, filePath, content)
+      );
+      setIsAgentWorkspaceOpen(true);
+    },
+    [updateIdeSession]
+  );
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onApplyPatchEvent = (ev: Event) => {
+      const detail = (
+        ev as CustomEvent<{ filePath?: string; content?: string }>
+      ).detail;
+      if (!detail || typeof detail.content !== "string") return;
+      handleApplyChatPatch(detail.filePath || "src/App.tsx", detail.content);
+    };
+    window.addEventListener("lot:apply-code-patch", onApplyPatchEvent);
+    return () => {
+      window.removeEventListener("lot:apply-code-patch", onApplyPatchEvent);
+    };
+  }, [handleApplyChatPatch]);
+
   // Streaming generation & mid-run steering queue state
   const [isLoading, setIsLoading] = useState(false);
   const isLoadingRef = useRef<boolean>(false);
@@ -186,6 +210,130 @@ export default function Home() {
       const nextTheme = savedTheme === "light" ? "light" : "dark";
       setTheme(nextTheme);
       document.documentElement.dataset.theme = nextTheme;
+
+      // Inspect OAuth PKCE code and query/hash error parameters on landing
+      try {
+        const currentUrl = new URL(window.location.href);
+        const searchParams = currentUrl.searchParams;
+        const rawHash = window.location.hash.startsWith("#")
+          ? window.location.hash.slice(1)
+          : window.location.hash;
+        const hashParams = new URLSearchParams(rawHash);
+
+        const rawAuthError =
+          searchParams.get("auth_error") ||
+          searchParams.get("error_description") ||
+          hashParams.get("error_description") ||
+          searchParams.get("error") ||
+          hashParams.get("error");
+        const pkceCode = searchParams.get("code");
+
+        if (rawAuthError) {
+          let decodedError = rawAuthError;
+          try {
+            decodedError = decodeURIComponent(rawAuthError.replace(/\+/g, " "));
+          } catch {
+            decodedError = rawAuthError.replace(/\+/g, " ");
+          }
+          setAuthReason(decodedError);
+          setAuthOpen(true);
+
+          searchParams.delete("auth_error");
+          searchParams.delete("error");
+          searchParams.delete("error_description");
+          searchParams.delete("error_code");
+          searchParams.delete("code");
+          hashParams.delete("error");
+          hashParams.delete("error_description");
+          hashParams.delete("error_code");
+          const nextSearch = searchParams.toString();
+          const nextHash = hashParams.toString();
+          const cleanUrl = `${currentUrl.pathname}${
+            nextSearch ? `?${nextSearch}` : ""
+          }${nextHash ? `#${nextHash}` : ""}`;
+          window.history.replaceState({}, document.title, cleanUrl);
+        } else if (pkceCode) {
+          searchParams.delete("code");
+          searchParams.delete("state");
+          const nextSearch = searchParams.toString();
+          const cleanUrl = `${currentUrl.pathname}${
+            nextSearch ? `?${nextSearch}` : ""
+          }${window.location.hash || ""}`;
+          window.history.replaceState({}, document.title, cleanUrl);
+
+          if (supabase) {
+            supabase.auth
+              .exchangeCodeForSession(pkceCode)
+              .then(async ({ data, error }) => {
+                if (!isMounted) return;
+                if (error) {
+                  const sessionCheck = await supabase?.auth.getSession().catch(() => null);
+                  if (!isMounted) return;
+                  if (sessionCheck?.data?.session?.user) {
+                    const u = sessionCheck.data.session.user;
+                    const cleanName =
+                      u.user_metadata?.full_name ||
+                      extractFirstName(null, u.email) ||
+                      "Prasad";
+                    const supaUser: LotUser = {
+                      id: u.id,
+                      email: u.email || "",
+                      name: cleanName,
+                      plan: "free",
+                    };
+                    setUser(supaUser);
+                    setLocalUser(supaUser);
+                    setUserProfile({
+                      id: supaUser.id,
+                      name: supaUser.name,
+                      email: supaUser.email,
+                      isLoggedIn: true,
+                    });
+                    return;
+                  }
+                  setAuthReason(
+                    error.message || "Google sign-in failed. Please try again."
+                  );
+                  setAuthOpen(true);
+                  return;
+                }
+
+                const sessionUser = data?.session?.user;
+                if (sessionUser) {
+                  const cleanName =
+                    sessionUser.user_metadata?.full_name ||
+                    extractFirstName(null, sessionUser.email) ||
+                    "Prasad";
+                  const supaUser: LotUser = {
+                    id: sessionUser.id,
+                    email: sessionUser.email || "",
+                    name: cleanName,
+                    plan: "free",
+                  };
+                  setUser(supaUser);
+                  setLocalUser(supaUser);
+                  setUserProfile({
+                    id: supaUser.id,
+                    name: supaUser.name,
+                    email: supaUser.email,
+                    isLoggedIn: true,
+                  });
+                }
+              })
+              .catch((err) => {
+                if (!isMounted) return;
+                setAuthReason(
+                  err instanceof Error
+                    ? err.message
+                    : "OAuth sign-in failed. Please try again."
+                );
+                setAuthOpen(true);
+              });
+          }
+        }
+      } catch {
+        // Ignore malformed URL edge cases
+      }
     }
 
     // Restore local user ONLY when offline/unconfigured OR when backed by a valid Supabase UUID
@@ -1064,11 +1212,14 @@ export default function Home() {
 
       // Check if this is an autonomous coding agent query or self-healing patch
       const isAutoHealTurn = content.startsWith("[AUTONOMOUS SELF-HEAL]");
+      const hasCoderPrefix = /^\s*(?:\[Coder Mode\]:|\/code(?:\s|$))/i.test(content);
       const isCodingAgentQuery =
         isAutoHealTurn ||
-        /\b(build|create|code|make|develop|implement)\s+(a|an)?\s*(app|web\s*app|game|tool|timer|calculator|dashboard|site|website|ui|component|page|project)\b/i.test(
+        hasCoderPrefix ||
+        /\b(build|create|code|make|develop|implement|write|generate|refactor|debug)\s+(?:a|an|the|my|this|that|some)?\s*(?:[a-z0-9._-]+\s+){0,4}?\b(app|web\s*app|game|tool|timer|calculator|dashboard|site|website|ui|component|page|project|button|helper|hook|function|class|script|module|service|endpoint|form|card|modal|table|chart|widget|unit\s*test)\b/i.test(
           content
         ) ||
+        /^\s*(?:refactor|debug)\b/i.test(content) ||
         content.includes("<lotDiff>") ||
         content.includes("<lotFile>") ||
         Object.keys(currentAgentFiles).length > 0;
@@ -1165,11 +1316,15 @@ export default function Home() {
         ? {
             messages: [...baseMessages, userMessage].map((m) => ({
               role: m.role,
-              content: m.content,
+              content:
+                m.role === "user"
+                  ? m.content.replace(/^\s*(?:\[Coder Mode\]:\s*|\/code\s+)/i, "").trim() || m.content
+                  : m.content,
             })),
             files: currentAgentFiles,
             mode: "act",
             streamEvents: true,
+            useReactEngine: true,
             mcpConfig,
           }
         : {
@@ -1972,7 +2127,6 @@ export default function Home() {
         onOpenMeetingAssistant={() => setMeetingAssistantOpen(true)}
         onOpenSkillsMarketplace={() => setSkillsMarketplaceOpen(true)}
         onOpenLotCode={() => setIsAgentWorkspaceOpen(true)}
-        onOpenCinemaStudio={() => setCinemaStudioOpen(true)}
         onOpenAuth={() => setAuthOpen(true)}
         onLogout={() => {
           supabase?.auth.signOut().catch(() => {});
@@ -2072,7 +2226,6 @@ export default function Home() {
                 onOpenScheduleTasks={() => setScheduleTasksOpen(true)}
                 onOpenLotCode={() => setIsAgentWorkspaceOpen(true)}
                 onOpenBrowserAgent={() => setIsBrowserAgentOpen(true)}
-                onOpenCinemaStudio={() => setCinemaStudioOpen(true)}
                 hfMcpEnabled={hfMcpEnabled}
                 onHfMcpEnabledChange={setHfMcpEnabled}
                 inputDraft={inputDraft}
@@ -2185,7 +2338,6 @@ export default function Home() {
           setEditNonce((n) => n + 1);
         }}
         onOpenSkillsCatalog={() => setSkillsMarketplaceOpen(true)}
-        onOpenCinemaStudio={() => setCinemaStudioOpen(true)}
         hfMcpEnabled={hfMcpEnabled}
         onToggleHfMcp={() => setHfMcpEnabled((prev) => !prev)}
         customMcpUrl={customMcpUrl}
@@ -2195,14 +2347,6 @@ export default function Home() {
             if (url.trim()) localStorage.setItem("lot_custom_mcp_url", url.trim());
             else localStorage.removeItem("lot_custom_mcp_url");
           }
-        }}
-      />
-      <CinemaStudioModal
-        isOpen={cinemaStudioOpen}
-        onClose={() => setCinemaStudioOpen(false)}
-        onSendStoryboardToChat={(prompt) => {
-          setCinemaStudioOpen(false);
-          void handleSendMessage(prompt);
         }}
       />
       <SkillsMarketplaceModal

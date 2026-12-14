@@ -726,6 +726,90 @@ export function toLotAgentIdeDiffs(
 }
 
 /**
+ * Applies an external or chat-originated code patch (e.g. DiffViewer Accept)
+ * into the IDE session so it appears immediately in both Code (N) and Diffs (N)
+ * with hunk tracking and 1-click rollback support.
+ */
+export function applyExternalPatchToSession(
+  state: IdeAgentSessionState,
+  filePath: string,
+  content: string
+): IdeAgentSessionState {
+  const normalizedPath = (filePath || "src/App.tsx").trim() || "src/App.tsx";
+  const nextBaseFiles = { ...state.baseFiles };
+  if (!nextBaseFiles[normalizedPath] && state.files[normalizedPath]) {
+    nextBaseFiles[normalizedPath] = { ...state.files[normalizedPath] };
+  }
+
+  const existedBefore = Boolean(nextBaseFiles[normalizedPath]);
+  const baseContent =
+    nextBaseFiles[normalizedPath]?.content ??
+    state.fileDiffs[normalizedPath]?.baseContent ??
+    "";
+
+  const nextTransactions =
+    state.transactions.length > 0
+      ? state.transactions
+      : [
+          {
+            transactionId: `tx-chat-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+            label: `Chat patch: ${normalizedPath}`,
+            createdAt: Date.now(),
+            baseFiles: cloneAgentFiles(state.files),
+            checkpoints: [],
+          },
+        ];
+
+  const hunk = normalizeCodingHunk(
+    {
+      id: `hunk-${normalizedPath}-0`,
+      filePath: normalizedPath,
+      hunkIndex: 0,
+      searchBlock: baseContent,
+      replaceBlock: content,
+      confidence: 1,
+      status: "accepted",
+    },
+    normalizedPath,
+    0,
+    "accepted"
+  );
+
+  const operation: IdeFileDiffRecord["operation"] = existedBefore
+    ? content === "" && baseContent !== ""
+      ? "delete"
+      : "modify"
+    : "create";
+
+  const nextRecord: IdeFileDiffRecord = {
+    path: normalizedPath,
+    operation,
+    baseContent,
+    hunks: [hunk],
+    requiresApproval: false,
+    applied: true,
+    proposedContent: content,
+  };
+
+  const nextFiles = recomputeFileFromRecord(
+    nextBaseFiles,
+    state.files,
+    nextRecord
+  );
+
+  return {
+    ...state,
+    files: nextFiles,
+    baseFiles: nextBaseFiles,
+    fileDiffs: {
+      ...state.fileDiffs,
+      [normalizedPath]: nextRecord,
+    },
+    transactions: nextTransactions,
+  };
+}
+
+/**
  * Compatibility helper for legacy `<lotPlan>`, `<lotFile>`, and `<lotDiff>`
  * delta streams. Converts markup into surgical IdeFileDiffRecords without
  * clobbering existing accepted/rejected hunk statuses.

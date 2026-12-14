@@ -60,6 +60,17 @@ export interface NativeProviderCandidate {
   apiKey: string;
 }
 
+export const DEFAULT_NATIVE_ATTEMPT_TIMEOUT_MS = 12_000;
+export const DEFAULT_NATIVE_STREAM_TIMEOUT_MS = 14_000;
+export const DEFAULT_NATIVE_CASCADE_BUDGET_MS = 32_000;
+
+export const LOW_LATENCY_NATIVE_CODING_MODELS = [
+  VERIFIED_NIM_MODELS.CODING_FLASH,
+  VERIFIED_NIM_MODELS.TOOLS_MULTIMODAL,
+  VERIFIED_NIM_MODELS.DEEP_ULTRA,
+  VERIFIED_NIM_MODELS.CODING_TERMINAL,
+] as const;
+
 export interface NativeToolRequestOptions {
   messages: Array<ChatMessage | NativeToolMessage>;
   tools?: OpenAIToolDefinition[];
@@ -69,6 +80,7 @@ export interface NativeToolRequestOptions {
   temperature?: number;
   maxTokens?: number;
   timeoutMs?: number;
+  totalTimeoutMs?: number;
   model?: string;
   provider?: NativeProviderCandidate["provider"];
   signal?: AbortSignal;
@@ -116,12 +128,16 @@ export function resolveNativeToolCandidates(options?: {
   const openrouterKey = (process.env.OPENROUTER_API_KEY || "").trim();
 
   if (nimKeys.length > 0) {
-    const models = options?.preferredModel
-      ? [options.preferredModel, VERIFIED_NIM_MODELS.TOOLS_MULTIMODAL, ...NIM_CODING_CANDIDATES]
-      : [
-          process.env.LOT_CODE_MODEL || VERIFIED_NIM_MODELS.TOOLS_MULTIMODAL,
-          ...NIM_CODING_CANDIDATES,
-        ];
+    const preferCustomNimModel =
+      options?.preferredModel && (!options?.preferredProvider || options.preferredProvider === "nvidia")
+        ? options.preferredModel
+        : undefined;
+    const envOverrideModel = (process.env.LOT_CODE_MODEL || "").trim();
+    const models = preferCustomNimModel
+      ? [preferCustomNimModel, ...LOW_LATENCY_NATIVE_CODING_MODELS, ...NIM_CODING_CANDIDATES]
+      : envOverrideModel
+        ? [envOverrideModel, ...LOW_LATENCY_NATIVE_CODING_MODELS, ...NIM_CODING_CANDIDATES]
+        : [...LOW_LATENCY_NATIVE_CODING_MODELS, ...NIM_CODING_CANDIDATES];
     const seen = new Set<string>();
     for (const model of models) {
       if (!model || seen.has(model)) continue;
@@ -210,7 +226,7 @@ async function executeSingleCandidateNonStreaming(
   fetchFn: typeof fetch
 ): Promise<Omit<NativeToolCompletionResult, "durationMs" | "fallbackUsed" | "fallbackReason">> {
   const controller = new AbortController();
-  const timeoutMs = options.timeoutMs ?? 20000;
+  const timeoutMs = options.timeoutMs ?? DEFAULT_NATIVE_ATTEMPT_TIMEOUT_MS;
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   const onAbort = () => controller.abort();
   options.signal?.addEventListener("abort", onAbort, { once: true });
@@ -283,7 +299,7 @@ async function executeSingleCandidateStreaming(
   fetchFn: typeof fetch
 ): Promise<Omit<NativeToolCompletionResult, "durationMs" | "fallbackUsed" | "fallbackReason">> {
   const controller = new AbortController();
-  const timeoutMs = options.timeoutMs ?? 30000;
+  const timeoutMs = options.timeoutMs ?? DEFAULT_NATIVE_STREAM_TIMEOUT_MS;
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   const onAbort = () => controller.abort();
   options.signal?.addEventListener("abort", onAbort, { once: true });
@@ -420,12 +436,22 @@ async function executeSingleCandidateStreaming(
   }
 }
 
+type SingleCandidateExecutor = (
+  candidate: NativeProviderCandidate,
+  options: NativeToolRequestOptions,
+  includeTools: boolean,
+  fetchFn: typeof fetch
+) => Promise<Omit<NativeToolCompletionResult, "durationMs" | "fallbackUsed" | "fallbackReason">>;
+
 /**
- * Execute a non-streaming chat completion with native OpenAI `tools` / `tool_choice`.
- * Rotates across configured providers and surfaces explicit errors if all fail.
+ * Rotates across resolved model candidates within a bounded serverless deadline,
+ * returning explicit `fallbackUsed` and English-only `fallbackReason` telemetry.
  */
-export async function completeWithNativeTools(
-  options: NativeToolRequestOptions
+async function executeCandidateCascade(
+  options: NativeToolRequestOptions,
+  defaultAttemptTimeoutMs: number,
+  executor: SingleCandidateExecutor,
+  modeLabel: "completion" | "stream"
 ): Promise<NativeToolCompletionResult> {
   const startTime = Date.now();
   const fetchFn = options.fetchFn ?? fetch;
@@ -438,14 +464,32 @@ export async function completeWithNativeTools(
     throw new Error("No model provider configured. Set NVIDIA_API_KEY, DEEPSEEK_API_KEY, GROQ_API_KEY, or OPENROUTER_API_KEY.");
   }
 
+  const baseAttemptTimeoutMs = Math.max(1000, options.timeoutMs ?? defaultAttemptTimeoutMs);
+  const cascadeBudgetMs = Math.max(
+    baseAttemptTimeoutMs,
+    options.totalTimeoutMs ?? Math.min(DEFAULT_NATIVE_CASCADE_BUDGET_MS, baseAttemptTimeoutMs * 3)
+  );
+  const cascadeDeadline = startTime + cascadeBudgetMs;
+
   let lastError: unknown;
   for (let i = 0; i < candidates.length; i++) {
     const candidate = candidates[i];
     if (options.signal?.aborted) {
-      throw new Error("Native tool completion aborted");
+      throw new Error(modeLabel === "stream" ? "Native tool stream aborted" : "Native tool completion aborted");
     }
+
+    const remainingMs = cascadeDeadline - Date.now();
+    if (remainingMs < 750) {
+      lastError = lastError ?? new Error(`Native tool ${modeLabel} exceeded ${cascadeBudgetMs}ms budget`);
+      break;
+    }
+    const attemptOptions: NativeToolRequestOptions = {
+      ...options,
+      timeoutMs: Math.min(baseAttemptTimeoutMs, remainingMs),
+    };
+
     try {
-      const res = await executeSingleCandidateNonStreaming(candidate, options, true, fetchFn);
+      const res = await executor(candidate, attemptOptions, true, fetchFn);
       return {
         ...res,
         durationMs: Date.now() - startTime,
@@ -456,22 +500,49 @@ export async function completeWithNativeTools(
       lastError = err;
       if (options.signal?.aborted) throw err;
       if (options.allowSchemaFallback && (err?.status === 400 || err?.status === 422)) {
-        try {
-          const res = await executeSingleCandidateNonStreaming(candidate, options, false, fetchFn);
-          return {
-            ...res,
-            durationMs: Date.now() - startTime,
-            fallbackUsed: true,
-            fallbackReason: "provider_rejected_tools_schema",
-          };
-        } catch (fallbackErr) {
-          lastError = fallbackErr;
+        const schemaRemainingMs = cascadeDeadline - Date.now();
+        if (schemaRemainingMs >= 750) {
+          try {
+            const res = await executor(
+              candidate,
+              { ...attemptOptions, timeoutMs: Math.min(baseAttemptTimeoutMs, schemaRemainingMs) },
+              false,
+              fetchFn
+            );
+            return {
+              ...res,
+              durationMs: Date.now() - startTime,
+              fallbackUsed: true,
+              fallbackReason: "provider_rejected_tools_schema",
+            };
+          } catch (fallbackErr) {
+            lastError = fallbackErr;
+          }
         }
       }
     }
   }
 
-  throw new Error(`All native tool model providers failed: ${(lastError as Error)?.message || "unknown error"}`);
+  const prefix =
+    modeLabel === "stream"
+      ? "All native tool streaming providers failed"
+      : "All native tool model providers failed";
+  throw new Error(`${prefix}: ${(lastError as Error)?.message || "unknown error"}`);
+}
+
+/**
+ * Execute a non-streaming chat completion with native OpenAI `tools` / `tool_choice`.
+ * Rotates across configured providers and surfaces explicit errors if all fail.
+ */
+export async function completeWithNativeTools(
+  options: NativeToolRequestOptions
+): Promise<NativeToolCompletionResult> {
+  return executeCandidateCascade(
+    options,
+    DEFAULT_NATIVE_ATTEMPT_TIMEOUT_MS,
+    executeSingleCandidateNonStreaming,
+    "completion"
+  );
 }
 
 /**
@@ -480,51 +551,12 @@ export async function completeWithNativeTools(
 export async function streamWithNativeTools(
   options: NativeToolRequestOptions
 ): Promise<NativeToolCompletionResult> {
-  const startTime = Date.now();
-  const fetchFn = options.fetchFn ?? fetch;
-  const candidates = resolveNativeToolCandidates({
-    preferredProvider: options.provider,
-    preferredModel: options.model,
-  });
-
-  if (candidates.length === 0) {
-    throw new Error("No model provider configured. Set NVIDIA_API_KEY, DEEPSEEK_API_KEY, GROQ_API_KEY, or OPENROUTER_API_KEY.");
-  }
-
-  let lastError: unknown;
-  for (let i = 0; i < candidates.length; i++) {
-    const candidate = candidates[i];
-    if (options.signal?.aborted) {
-      throw new Error("Native tool stream aborted");
-    }
-    try {
-      const res = await executeSingleCandidateStreaming(candidate, options, true, fetchFn);
-      return {
-        ...res,
-        durationMs: Date.now() - startTime,
-        fallbackUsed: i > 0,
-        fallbackReason: i > 0 ? `primary_provider_failed_rotated_to_${candidate.provider}` : undefined,
-      };
-    } catch (err: any) {
-      lastError = err;
-      if (options.signal?.aborted) throw err;
-      if (options.allowSchemaFallback && (err?.status === 400 || err?.status === 422)) {
-        try {
-          const res = await executeSingleCandidateStreaming(candidate, options, false, fetchFn);
-          return {
-            ...res,
-            durationMs: Date.now() - startTime,
-            fallbackUsed: true,
-            fallbackReason: "provider_rejected_tools_schema",
-          };
-        } catch (fallbackErr) {
-          lastError = fallbackErr;
-        }
-      }
-    }
-  }
-
-  throw new Error(`All native tool streaming providers failed: ${(lastError as Error)?.message || "unknown error"}`);
+  return executeCandidateCascade(
+    options,
+    DEFAULT_NATIVE_STREAM_TIMEOUT_MS,
+    executeSingleCandidateStreaming,
+    "stream"
+  );
 }
 
 /**
@@ -539,6 +571,7 @@ export function createLotCodeCompleteAdapter(options?: {
   temperature?: number;
   maxTokens?: number;
   timeoutMs?: number;
+  totalTimeoutMs?: number;
   fetchFn?: typeof fetch;
   signal?: AbortSignal;
   onTelemetry?: (meta: Pick<NativeToolCompletionResult, "provider" | "model" | "nativeToolsUsed" | "fallbackUsed" | "fallbackReason">) => void;
@@ -555,7 +588,8 @@ export function createLotCodeCompleteAdapter(options?: {
       toolChoice: options?.toolChoice ?? "auto",
       temperature: options?.temperature ?? 0.2,
       maxTokens: options?.maxTokens ?? 3072,
-      timeoutMs: options?.timeoutMs ?? 20000,
+      timeoutMs: options?.timeoutMs ?? DEFAULT_NATIVE_ATTEMPT_TIMEOUT_MS,
+      totalTimeoutMs: options?.totalTimeoutMs,
       fetchFn: options?.fetchFn,
       signal: options?.signal,
       allowSchemaFallback: true,

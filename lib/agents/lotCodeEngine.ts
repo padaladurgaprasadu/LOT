@@ -20,7 +20,7 @@
 import { LotAgentMode, LOT_MODES } from "../agent/modes";
 import { LotCodeWorkspace, PatchResult } from "../agent/lotCodeWorkspace";
 import { completeWithModel, ChatMessage } from "../agent/modelClient";
-import { generateRepoMap } from "../ast/repoMapEngine";
+import { generateRepoMap, type TopSymbolSummary } from "../ast/repoMapEngine";
 import { AgentWorkspace, isAgentWorkspace } from "../workspace/types";
 import { VirtualWorkspace } from "../workspace/virtualWorkspace";
 import { evaluateTwoStage } from "../agent/hitlGate";
@@ -35,7 +35,11 @@ import {
 import { parseSearchReplaceHunks } from "../diff/diffEngine";
 import { RollbackManager, rollbackManager as globalRollbackManager } from "../diff/rollbackManager";
 import { createBoundedRepairCallback } from "../agent/repairRunner";
-import { createLotCodeCompleteAdapter, hasEnabledMcpConfig } from "../agent/nativeToolClient";
+import {
+  completeWithNativeTools,
+  createLotCodeCompleteAdapter,
+  hasEnabledMcpConfig,
+} from "../agent/nativeToolClient";
 import type { McpToolRouteEntry, OpenAIMcpToolDefinition } from "../mcp/mcpClient";
 import { callMcpToolByRoute, discoverMcpToolsForConfig, type McpRuntimeConfig } from "../mcp/mcpRegistry";
 import {
@@ -1447,6 +1451,171 @@ function clip(text: string, max: number): string {
   return text.length > max ? `${text.slice(0, max)}\n… (${text.length - max} more chars truncated)` : text;
 }
 
+const PRE_CONTEXT_STOPWORDS = new Set([
+  "the", "and", "for", "with", "that", "this", "from", "into", "onto", "your",
+  "fix", "add", "update", "edit", "make", "change", "create", "remove", "file",
+  "files", "code", "function", "method", "class", "please", "need", "should",
+  "when", "where", "what", "how", "using", "check", "verify", "test", "tests",
+]);
+
+function extractPromptKeywords(prompt: string, targetFiles?: string[]): string[] {
+  const tokens = new Set<string>();
+  const addTextTokens = (text: string) => {
+    for (const raw of text.split(/[^a-zA-Z0-9_]+/)) {
+      if (!raw || raw.length < 2) continue;
+      const lower = raw.toLowerCase();
+      if (!PRE_CONTEXT_STOPWORDS.has(lower)) tokens.add(lower);
+      // Split camelCase boundaries (e.g. buildRepoMap -> build, repo, map)
+      const camelParts = raw.replace(/([a-z0-9])([A-Z])/g, "$1 $2").split(/\s+/);
+      for (const part of camelParts) {
+        const lp = part.toLowerCase();
+        if (lp.length >= 2 && !PRE_CONTEXT_STOPWORDS.has(lp)) tokens.add(lp);
+      }
+      for (const sub of lower.split("_")) {
+        if (sub.length >= 2 && !PRE_CONTEXT_STOPWORDS.has(sub)) tokens.add(sub);
+      }
+    }
+  };
+  addTextTokens(prompt || "");
+  if (Array.isArray(targetFiles)) {
+    for (const tf of targetFiles) addTextTokens(tf);
+  }
+  return Array.from(tokens).slice(0, 32);
+}
+
+/**
+ * Generates AST RepoMap and ranks relevant files & symbols against the user's task
+ * and targetFiles for injection into turn context (index >= 1, never mutating index-0 systemPrompt).
+ */
+async function buildSpeculativeRepoContext(
+  prompt: string,
+  targetFiles: string[] | undefined,
+  fileList: string[],
+  ws: AgentWorkspace
+): Promise<{
+  formattedMap: string;
+  rankedFiles: string[];
+  speculativeHints: string;
+}> {
+  let formattedMap = "";
+  let topSymbols: TopSymbolSummary[] = [];
+
+  try {
+    const wsFiles = await ws.getWorkspaceFiles();
+    const structured: Record<string, { path: string; content: string }> = {};
+    for (const [p, content] of Object.entries(wsFiles)) {
+      structured[p] = { path: p, content };
+    }
+    const repoResult = generateRepoMap(structured, { maxTokens: 1500 });
+    formattedMap = repoResult.formattedMap;
+    topSymbols = repoResult.topSymbols;
+  } catch {
+    if (ws instanceof VirtualWorkspace) {
+      formattedMap = ws.generateRepoMap();
+    }
+  }
+
+  const keywords = extractPromptKeywords(prompt, targetFiles);
+  const targetSet = new Set((targetFiles || []).map((f) => f.replace(/\\/g, "/").replace(/^\.\//, "")));
+
+  const fileSymbolBonus = new Map<string, number>();
+  const scoredSymbols = topSymbols
+    .map((sym) => {
+      const symNameLower = sym.name.toLowerCase();
+      const shortName = symNameLower.includes(".") ? symNameLower.split(".").pop() || symNameLower : symNameLower;
+      const sigLower = sym.signature.toLowerCase();
+      const pathLower = sym.filePath.toLowerCase();
+      let score = sym.pageRank * 10;
+      if (targetSet.has(sym.filePath)) score += 50;
+      for (const kw of keywords) {
+        if (shortName === kw || symNameLower === kw) score += 30;
+        else if (symNameLower.includes(kw)) score += 15;
+        if (pathLower.includes(kw)) score += 12;
+        if (sigLower.includes(kw)) score += 6;
+      }
+      const prevBonus = fileSymbolBonus.get(sym.filePath) ?? 0;
+      if (score > prevBonus) fileSymbolBonus.set(sym.filePath, score);
+      return { sym, score };
+    })
+    .sort((a, b) => b.score - a.score);
+
+  const scoredFiles = fileList
+    .map((filePath, idx) => {
+      const clean = filePath.replace(/\\/g, "/").replace(/^\.\//, "");
+      const pathLower = clean.toLowerCase();
+      let score = fileSymbolBonus.get(clean) ?? 0;
+      if (targetSet.has(clean)) score += 60;
+      for (const kw of keywords) {
+        if (pathLower.includes(kw)) score += 14;
+      }
+      return { filePath, score, idx };
+    })
+    .sort((a, b) => (b.score !== a.score ? b.score - a.score : a.idx - b.idx));
+
+  const rankedFiles = scoredFiles.map((f) => f.filePath);
+  const topHintFiles = scoredFiles.filter((f) => f.score > 0).slice(0, 6);
+  const topHintSymbols = scoredSymbols.filter((s) => s.score > 0).slice(0, 10);
+
+  const hintLines: string[] = [];
+  if (topHintFiles.length > 0) {
+    hintLines.push(
+      `Likely relevant files: ${topHintFiles.map((f) => f.filePath).join(", ")}`
+    );
+  }
+  if (topHintSymbols.length > 0) {
+    hintLines.push("Top ranked symbols:");
+    for (const { sym } of topHintSymbols) {
+      hintLines.push(`- [${sym.kind}] ${sym.signature} (${sym.filePath})`);
+    }
+  }
+
+  const speculativeHints = hintLines.length > 0 ? clip(hintLines.join("\n"), 1200) : "";
+  return { formattedMap, rankedFiles, speculativeHints };
+}
+
+function formatSearchCodeObservation(
+  query: string,
+  searchRes: Awaited<ReturnType<typeof searchCodeTool>>
+): string {
+  if (searchRes.error) {
+    return `Search error: ${searchRes.error}`;
+  }
+  const lines = searchRes.matches.map((r) => `${r.path}:${r.line}: ${r.text}`);
+  const meta = `total_count=${searchRes.total_count}, truncated=${searchRes.truncated}`;
+  const symInfo =
+    searchRes.repoMapSymbols && searchRes.repoMapSymbols.length
+      ? `\nTop RepoMap symbols: ${searchRes.repoMapSymbols
+          .slice(0, 5)
+          .map((s) => `${s.filePath}#${s.name}`)
+          .join(", ")}`
+      : "";
+  return lines.length
+    ? `${lines.join("\n")}\n(${meta})${symInfo}`
+    : `No matches for "${query}" (${meta}).`;
+}
+
+function getReadOnlyToolArgs(act: ParsedAction, normalizedTool: string): Record<string, unknown> {
+  if (normalizedTool === "read_file") {
+    return { path: act.path || "", startLine: act.startLine, endLine: act.endLine };
+  }
+  if (normalizedTool === "search_code") {
+    return {
+      query: act.query || "",
+      path: act.path,
+      maxResults: act.maxResults,
+      includeRepoMap: act.includeRepoMap,
+      isRegex: act.isRegex,
+    };
+  }
+  return {};
+}
+
+function getReadOnlyToolMessage(act: ParsedAction, normalizedTool: string): string {
+  if (normalizedTool === "read_file") return `Reading ${act.path || ""}`;
+  if (normalizedTool === "search_code") return `Searching for "${act.query || ""}"`;
+  return "Listing workspace files";
+}
+
 export class LotCodeEngine {
   // Standardized 5-Tool Schemas
   static tools = STANDARD_TOOL_SCHEMAS;
@@ -1492,6 +1661,7 @@ export class LotCodeEngine {
     }
 
     let nativeFallbackFlag = false;
+    const defaultPerCallTimeoutMs = Math.min(12000, Math.max(4000, totalBudgetMs));
     const complete =
       config.complete ??
       (config.useNativeTools
@@ -1499,13 +1669,40 @@ export class LotCodeEngine {
             extraTools: mcpOpenAiTools,
             temperature: 0.2,
             maxTokens: 3072,
-            timeoutMs: 20000,
+            timeoutMs: defaultPerCallTimeoutMs,
+            totalTimeoutMs: Math.min(32000, totalBudgetMs),
             onTelemetry: (meta) => {
               if (meta.fallbackUsed) nativeFallbackFlag = true;
             },
           })
         : (messages: ChatMessage[]) =>
-            completeWithModel(messages, { temperature: 0.2, maxTokens: 3072, timeoutMs: 20000 }));
+            completeWithModel(messages, {
+              temperature: 0.2,
+              maxTokens: 3072,
+              timeoutMs: defaultPerCallTimeoutMs,
+            }));
+
+    const repairComplete =
+      config.complete ??
+      (config.useNativeTools
+        ? async (messages: ChatMessage[]) => {
+            const res = await completeWithNativeTools({
+              messages,
+              tools: [],
+              temperature: 0.1,
+              maxTokens: 2048,
+              timeoutMs: defaultPerCallTimeoutMs,
+              totalTimeoutMs: Math.min(24000, totalBudgetMs),
+              allowSchemaFallback: false,
+            });
+            return res.content;
+          }
+        : (messages: ChatMessage[]) =>
+            completeWithModel(messages, {
+              temperature: 0.1,
+              maxTokens: 2048,
+              timeoutMs: defaultPerCallTimeoutMs,
+            }));
 
     let callSeq = 0;
     const nextCallId = (toolName: string) => `call_${++callSeq}_${toolName}`;
@@ -1661,7 +1858,7 @@ export class LotCodeEngine {
     };
 
     const boundedRepairCallback = createBoundedRepairCallback({
-      complete,
+      complete: repairComplete,
       maxRepairAttempts: 2,
       onRepairAttempt: (ctx) => {
         emit({
@@ -1716,20 +1913,18 @@ export class LotCodeEngine {
       targetFiles: config.targetFiles,
     });
 
-    let rawRepoMap = "";
-    if (ws instanceof VirtualWorkspace) {
-      rawRepoMap = ws.generateRepoMap();
-    } else {
-      const wsFiles = await ws.getWorkspaceFiles();
-      const structured: Record<string, { path: string; content: string }> = {};
-      for (const [p, content] of Object.entries(wsFiles)) {
-        structured[p] = { path: p, content };
-      }
-      rawRepoMap = generateRepoMap(structured).formattedMap;
-    }
+    const fileList = await ws.listFiles();
+    const {
+      formattedMap: rawRepoMap,
+      rankedFiles,
+      speculativeHints,
+    } = await buildSpeculativeRepoContext(config.prompt, config.targetFiles, fileList, ws);
 
     const repoMap = clip(rawRepoMap, 4000);
-    const fileList = await ws.listFiles();
+    const displayedFiles =
+      rankedFiles.length > 120
+        ? [...rankedFiles.slice(0, 120), `... (+${rankedFiles.length - 120} more files)`]
+        : rankedFiles;
     const targetHint =
       config.targetFiles && config.targetFiles.length
         ? `\n\nThe user points you at these files first: ${config.targetFiles.join(", ")}.`
@@ -1760,18 +1955,18 @@ export class LotCodeEngine {
       step: { id: "step-execute", label: "Analyze files & synthesize verified changes", status: "running" },
     });
 
-    // F12: Keep PROTOCOL byte-identical at index 0; place instructions/summaries at index >= 1
+    // F12: Keep PROTOCOL byte-identical at index 0; place instructions/hints/summaries at index >= 1
     const history: ChatMessage[] = [
       {
         role: "user",
         content:
           `TASK:\n${config.prompt}\n\n` +
-          `WORKSPACE FILES (${fileList.length}):\n${fileList.join("\n") || "(empty workspace)"}\n\n` +
+          `WORKSPACE FILES (${fileList.length}):\n${displayedFiles.join("\n") || "(empty workspace)"}\n\n` +
           `REPOSITORY MAP:\n${repoMap || "(no symbols indexed yet)"}` +
           targetHint +
           modeHint +
           mcpHint +
-          `\n\nBegin. Reply with exactly one action in English.`,
+          `\n\nBegin. Reply with an action in English (batch multiple read_file/search_code calls when inspecting multiple targets).`,
       },
     ];
     let rollingSummary = "";
@@ -1781,6 +1976,112 @@ export class LotCodeEngine {
     let malformedStreak = 0;
     let iterations = 0;
     let latestVerification: DiffVerificationSummary | undefined;
+
+    const executeReadOnlyAction = async (
+      act: ParsedAction,
+      normalizedBatchTool: string,
+      callId: string,
+      batchArgs: Record<string, unknown>,
+      clipLimit: number,
+      prefixLabel?: string
+    ): Promise<string> => {
+      const label = prefixLabel ? `${prefixLabel} ` : "";
+      const hitlBatch = evaluateTwoStage(
+        { toolName: normalizedBatchTool, args: batchArgs, thought: act.thought || actionThoughtForTurn },
+        { mode: config.mode, workspaceRoot: ws.rootDir }
+      );
+      if (hitlBatch.decision === "DENY") {
+        const deniedMsg = `Action blocked by HITL Guard (${hitlBatch.policyRule}): ${hitlBatch.reason}`;
+        emit({
+          type: "tool_result",
+          callId,
+          toolName: normalizedBatchTool,
+          ok: false,
+          outputSummary: deniedMsg,
+          message: deniedMsg,
+        });
+        return `${label}${normalizedBatchTool}: ${deniedMsg}`;
+      }
+
+      try {
+        if (normalizedBatchTool === "list_files") {
+          const files = await ws.listFiles();
+          const summaryMsg = `${files.length} file(s)`;
+          emit({
+            type: "tool_result",
+            callId,
+            toolName: "list_files",
+            ok: true,
+            outputSummary: summaryMsg,
+            message: summaryMsg,
+          });
+          return `${label}list_files:\n${files.length ? files.join("\n") : "(workspace is empty)"}`;
+        }
+        if (normalizedBatchTool === "read_file") {
+          const fp = act.path || "";
+          const readRes = await readFileTool(
+            { path: fp, startLine: act.startLine, endLine: act.endLine },
+            toolCtx
+          );
+          const msg = readRes.found
+            ? `Read ${readRes.filePath} (${readRes.totalLines} lines)`
+            : `Missing ${fp}`;
+          emit({
+            type: "tool_result",
+            callId,
+            toolName: "read_file",
+            ok: readRes.found,
+            outputSummary: msg,
+            message: msg,
+          });
+          const obs = readRes.found
+            ? clip(readRes.content, clipLimit)
+            : readRes.error || `File not found: ${fp}`;
+          return prefixLabel ? `${label}read_file(${fp}):\n${obs}` : obs;
+        }
+        const q = act.query || "";
+        const searchRes = await searchCodeTool(
+          {
+            query: q,
+            path: act.path,
+            maxResults: act.maxResults ?? 15,
+            includeRepoMap: act.includeRepoMap,
+            isRegex: act.isRegex,
+            caseSensitive: act.caseSensitive,
+          },
+          toolCtx
+        );
+        const msg = searchRes.error
+          ? `Search error: ${searchRes.error}`
+          : `${searchRes.matches.length}/${searchRes.total_count} match(es)`;
+        emit({
+          type: "tool_result",
+          callId,
+          toolName: "search_code",
+          ok: !searchRes.error,
+          outputSummary: msg,
+          message: msg,
+        });
+        const formatted = formatSearchCodeObservation(q, searchRes);
+        return prefixLabel ? `${label}search_code("${q}"):\n${formatted}` : formatted;
+      } catch (batchErr: any) {
+        const errMsg = batchErr?.message || "Read-only tool call failed";
+        if (!prefixLabel) {
+          emit({ type: "error", message: errMsg });
+        }
+        emit({
+          type: "tool_result",
+          callId,
+          toolName: normalizedBatchTool,
+          ok: false,
+          outputSummary: errMsg,
+          message: normalizedBatchTool === "read_file" ? `Error reading ${act.path || ""}` : errMsg,
+        });
+        return `${label}${normalizedBatchTool} error: ${errMsg}`;
+      }
+    };
+
+    let actionThoughtForTurn = "";
 
     for (let i = 0; i < maxIterations; i++) {
       if (Date.now() - startTime > totalBudgetMs) {
@@ -1795,8 +2096,13 @@ export class LotCodeEngine {
 
       const ctxWindow = buildFastInfiniteContext(PROTOCOL, history, rollingSummary, {
         discoveredInstructions: discovered.mergedPrompt,
+        volatileContext: speculativeHints,
       });
-      const hasPostMsg = Boolean(discovered.mergedPrompt.trim() || ctxWindow.updatedSummary.trim());
+      const hasPostMsg = Boolean(
+        discovered.mergedPrompt.trim() ||
+          ctxWindow.updatedSummary.trim() ||
+          speculativeHints.trim()
+      );
       const keptCount = ctxWindow.optimizedMessages.length - 1 - (hasPostMsg ? 1 : 0);
       if (keptCount > 0 && keptCount < history.length) {
         history.splice(0, history.length - keptCount);
@@ -1813,14 +2119,15 @@ export class LotCodeEngine {
       }
 
       const actions = parseActions(reply);
-      const action = actions[0];
-      if (action.thought) emit({ type: "thought", message: action.thought });
+      const primaryAction = actions[0];
+      actionThoughtForTurn = primaryAction.thought;
+      if (primaryAction.thought) emit({ type: "thought", message: primaryAction.thought });
       history.push({ role: "assistant", content: reply });
 
-      if (!action.parsed) {
+      if (!primaryAction.parsed) {
         malformedStreak++;
-        if (malformedStreak >= 2 || action.name === "finish") {
-          summary = action.body || "Finished.";
+        if (malformedStreak >= 2 || primaryAction.name === "finish") {
+          summary = primaryAction.body || "Finished.";
           success = true;
           emit({
             type: "plan_step",
@@ -1832,383 +2139,205 @@ export class LotCodeEngine {
         }
         history.push({
           role: "user",
-          content: "<observation>Your reply had no valid <action>. Reply with exactly one action in English using the required format.</observation>",
+          content: "<observation>Your reply had no valid <action>. Reply with an action in English using the required format.</observation>",
         });
         continue;
       }
       malformedStreak = 0;
 
-      // Parallel read-only tool batching (read_file / search_code / list_files)
-      if (
-        actions.length > 1 &&
-        actions.every((a) => a.parsed && READ_ONLY_BATCH_ACTIONS.has(a.name))
-      ) {
-        const batchDescriptors = actions.map((batchAct) => {
-          const normalizedBatchTool =
-            batchAct.name === "search" ? "search_code" : batchAct.name;
-          const callId = nextCallId(normalizedBatchTool);
-          const batchArgs: Record<string, unknown> =
-            normalizedBatchTool === "read_file"
-              ? { path: batchAct.path || "", startLine: batchAct.startLine, endLine: batchAct.endLine }
-              : normalizedBatchTool === "search_code"
-                ? {
-                    query: batchAct.query || "",
-                    path: batchAct.path,
-                    maxResults: batchAct.maxResults,
-                    includeRepoMap: batchAct.includeRepoMap,
-                    isRegex: batchAct.isRegex,
-                  }
-                : {};
-          emit({
-            type: "tool_call",
-            callId,
-            toolName: normalizedBatchTool,
-            toolArgs: batchArgs,
-            message:
-              normalizedBatchTool === "read_file"
-                ? `Reading ${batchAct.path || ""}`
-                : normalizedBatchTool === "search_code"
-                  ? `Searching for "${batchAct.query || ""}"`
-                  : "Listing workspace files",
+      // Execute actions: contiguous runs of >= 2 read-only tools execute concurrently via Promise.all;
+      // write/exec/subagent/MCP/finish actions execute strictly sequentially & HITL-gated.
+      const turnObservations: string[] = [];
+      let didFinish = false;
+      let actionIdx = 0;
+
+      while (actionIdx < actions.length) {
+        const batchStart = actionIdx;
+        while (
+          actionIdx < actions.length &&
+          actions[actionIdx].parsed &&
+          READ_ONLY_BATCH_ACTIONS.has(actions[actionIdx].name)
+        ) {
+          actionIdx++;
+        }
+
+        const readRunLen = actionIdx - batchStart;
+        if (readRunLen >= 2) {
+          const readSlice = actions.slice(batchStart, actionIdx);
+          const batchDescriptors = readSlice.map((batchAct) => {
+            const normalizedBatchTool =
+              batchAct.name === "search" ? "search_code" : batchAct.name;
+            const callId = nextCallId(normalizedBatchTool);
+            const batchArgs = getReadOnlyToolArgs(batchAct, normalizedBatchTool);
+            emit({
+              type: "tool_call",
+              callId,
+              toolName: normalizedBatchTool,
+              toolArgs: batchArgs,
+              message: getReadOnlyToolMessage(batchAct, normalizedBatchTool),
+            });
+            return { batchAct, normalizedBatchTool, callId, batchArgs };
           });
-          return { batchAct, normalizedBatchTool, callId, batchArgs };
-        });
 
-        const batchObservations = await Promise.all(
-          batchDescriptors.map(async ({ batchAct, normalizedBatchTool, callId, batchArgs }, idx) => {
-            const hitlBatch = evaluateTwoStage(
-              { toolName: normalizedBatchTool, args: batchArgs, thought: action.thought },
-              { mode: config.mode, workspaceRoot: ws.rootDir }
-            );
-            if (hitlBatch.decision === "DENY") {
-              const deniedMsg = `Action blocked by HITL Guard (${hitlBatch.policyRule}): ${hitlBatch.reason}`;
-              emit({
-                type: "tool_result",
+          const batchObservations = await Promise.all(
+            batchDescriptors.map(({ batchAct, normalizedBatchTool, callId, batchArgs }, idx) =>
+              executeReadOnlyAction(
+                batchAct,
+                normalizedBatchTool,
                 callId,
-                toolName: normalizedBatchTool,
-                ok: false,
-                outputSummary: deniedMsg,
-                message: deniedMsg,
-              });
-              return `[${idx + 1}] ${normalizedBatchTool}: ${deniedMsg}`;
-            }
+                batchArgs,
+                3500,
+                `[${idx + 1}]`
+              )
+            )
+          );
+          turnObservations.push(...batchObservations);
+          continue;
+        }
 
-            try {
-              if (normalizedBatchTool === "list_files") {
-                const files = await ws.listFiles();
-                const summaryMsg = `${files.length} file(s)`;
-                emit({
-                  type: "tool_result",
-                  callId,
-                  toolName: "list_files",
-                  ok: true,
-                  outputSummary: summaryMsg,
-                  message: summaryMsg,
-                });
-                return `[${idx + 1}] list_files:\n${files.length ? files.join("\n") : "(workspace is empty)"}`;
-              }
-              if (normalizedBatchTool === "read_file") {
-                const fp = batchAct.path || "";
-                const readRes = await readFileTool(
-                  { path: fp, startLine: batchAct.startLine, endLine: batchAct.endLine },
-                  toolCtx
-                );
-                const msg = readRes.found
-                  ? `Read ${readRes.filePath} (${readRes.totalLines} lines)`
-                  : `Missing ${fp}`;
-                emit({
-                  type: "tool_result",
-                  callId,
-                  toolName: "read_file",
-                  ok: readRes.found,
-                  outputSummary: msg,
-                  message: msg,
-                });
-                const obs = readRes.found
-                  ? clip(readRes.content, 3500)
-                  : readRes.error || `File not found: ${fp}`;
-                return `[${idx + 1}] read_file(${fp}):\n${obs}`;
-              }
-              const q = batchAct.query || "";
-              const searchRes = await searchCodeTool(
-                {
-                  query: q,
-                  path: batchAct.path,
-                  maxResults: batchAct.maxResults ?? 15,
-                  includeRepoMap: batchAct.includeRepoMap,
-                  isRegex: batchAct.isRegex,
-                  caseSensitive: batchAct.caseSensitive,
-                },
-                toolCtx
-              );
-              const msg = searchRes.error
-                ? `Search error: ${searchRes.error}`
-                : `${searchRes.matches.length}/${searchRes.total_count} match(es)`;
-              emit({
-                type: "tool_result",
-                callId,
-                toolName: "search_code",
-                ok: !searchRes.error,
-                outputSummary: msg,
-                message: msg,
-              });
-              if (searchRes.error) {
-                return `[${idx + 1}] search_code("${q}"): ${searchRes.error}`;
-              }
-              const lines = searchRes.matches.map((r) => `${r.path}:${r.line}: ${r.text}`);
-              const meta = `total_count=${searchRes.total_count}, truncated=${searchRes.truncated}`;
-              return `[${idx + 1}] search_code("${q}"):\n${
-                lines.length ? `${lines.join("\n")}\n(${meta})` : `No matches (${meta}).`
-              }`;
-            } catch (batchErr: any) {
-              const errMsg = batchErr?.message || "Read-only tool call failed";
-              emit({
-                type: "tool_result",
-                callId,
-                toolName: normalizedBatchTool,
-                ok: false,
-                outputSummary: errMsg,
-                message: errMsg,
-              });
-              return `[${idx + 1}] ${normalizedBatchTool} error: ${errMsg}`;
-            }
-          })
+        if (readRunLen === 1) {
+          actionIdx = batchStart;
+        }
+
+        const action = actions[actionIdx++];
+        if (!action.parsed) continue;
+
+        if (action.name === "finish") {
+          summary = action.body || "Task complete.";
+          success = true;
+          emit({
+            type: "plan_step",
+            message: "Engineering loop finished",
+            step: { id: "step-execute", label: "Analyze files & synthesize verified changes", status: "done" },
+          });
+          if (modeConfig.enforceSecurityReview && generatedDiffs.length && !latestVerification) {
+            const fallbackSummary: DiffVerificationSummary = {
+              status: "unverified",
+              syntaxOk: true,
+              lintTypecheckOk: false,
+              testsOk: false,
+              attempts: 0,
+              errors: [],
+            };
+            emit({
+              type: "verification",
+              message: `Review: ${generatedDiffs.length} file change(s) generated. ${
+                autoApply ? "Applied automatically." : "Apply from the diff viewer when you're satisfied."
+              }`,
+              verification: fallbackSummary,
+            });
+          }
+          emit({ type: "done", message: summary, summary, checkpoint: latestCheckpoint });
+          didFinish = true;
+          break;
+        }
+
+        // F13: Reasoning-blind 2-stage HITL guard before executing any tool
+        const normalizedToolName =
+          action.name === "search"
+            ? "search_code"
+            : action.name === "bash" || action.name === "exec"
+              ? "run_bash"
+              : action.name === "subagent"
+                ? "spawn_subagent"
+                : action.name;
+
+        const isWriteAction = normalizedToolName === "edit_file" || normalizedToolName === "create_file";
+        const isExecAction = normalizedToolName === "run_bash";
+        const normalizedRole = String(action.role || "researcher").trim().toLowerCase();
+        const isMutatingSubagent =
+          normalizedToolName === "spawn_subagent" &&
+          normalizedRole !== "researcher" &&
+          normalizedRole !== "security_auditor";
+
+        const hitlArgs: Record<string, unknown> = {
+          path: action.path,
+          query: action.query,
+          command: action.command ?? (isExecAction ? action.body : undefined),
+          cwd: action.cwd,
+          role: action.role,
+          targetFiles: action.targetFiles,
+        };
+
+        const stage2Confirmed = isExecAction
+          ? config.stage2Confirmed
+          : isWriteAction || isMutatingSubagent
+            ? config.stage2Confirmed ?? (autoApply ? true : undefined)
+            : undefined;
+
+        const hitlDecision = evaluateTwoStage(
+          { toolName: normalizedToolName, args: hitlArgs, thought: action.thought || actionThoughtForTurn },
+          {
+            mode: config.mode,
+            stage2Confirmed,
+            approvalToken: config.approvalToken,
+            workspaceRoot: ws.rootDir,
+          }
         );
 
-        history.push({
-          role: "user",
-          content: `<observation>\n${batchObservations.join("\n\n")}\n</observation>`,
-        });
-        continue;
-      }
+        let observation = "";
 
-      if (action.name === "finish") {
-        summary = action.body || "Task complete.";
-        success = true;
-        emit({
-          type: "plan_step",
-          message: "Engineering loop finished",
-          step: { id: "step-execute", label: "Analyze files & synthesize verified changes", status: "done" },
-        });
-        if (modeConfig.enforceSecurityReview && generatedDiffs.length && !latestVerification) {
-          const fallbackSummary: DiffVerificationSummary = {
-            status: "unverified",
-            syntaxOk: true,
-            lintTypecheckOk: false,
-            testsOk: false,
-            attempts: 0,
-            errors: [],
-          };
-          emit({
-            type: "verification",
-            message: `Review: ${generatedDiffs.length} file change(s) generated. ${
-              autoApply ? "Applied automatically." : "Apply from the diff viewer when you're satisfied."
-            }`,
-            verification: fallbackSummary,
-          });
-        }
-        emit({ type: "done", message: summary, summary, checkpoint: latestCheckpoint });
-        break;
-      }
-
-      // F13: Reasoning-blind 2-stage HITL guard before executing any tool
-      const normalizedToolName =
-        action.name === "search"
-          ? "search_code"
-          : action.name === "bash" || action.name === "exec"
-            ? "run_bash"
-            : action.name === "subagent"
-              ? "spawn_subagent"
-              : action.name;
-
-      const isWriteAction = normalizedToolName === "edit_file" || normalizedToolName === "create_file";
-      const isExecAction = normalizedToolName === "run_bash";
-      const normalizedRole = String(action.role || "researcher").trim().toLowerCase();
-      const isMutatingSubagent =
-        normalizedToolName === "spawn_subagent" &&
-        normalizedRole !== "researcher" &&
-        normalizedRole !== "security_auditor";
-
-      const hitlArgs: Record<string, unknown> = {
-        path: action.path,
-        query: action.query,
-        command: action.command ?? (isExecAction ? action.body : undefined),
-        cwd: action.cwd,
-        role: action.role,
-        targetFiles: action.targetFiles,
-      };
-
-      const stage2Confirmed = isExecAction
-        ? config.stage2Confirmed
-        : isWriteAction || isMutatingSubagent
-          ? config.stage2Confirmed ?? (autoApply ? true : undefined)
-          : undefined;
-
-      const hitlDecision = evaluateTwoStage(
-        { toolName: normalizedToolName, args: hitlArgs, thought: action.thought },
-        {
-          mode: config.mode,
-          stage2Confirmed,
-          approvalToken: config.approvalToken,
-          workspaceRoot: ws.rootDir,
-        }
-      );
-
-      let observation = "";
-
-      if (hitlDecision.decision === "DENY") {
-        // In read-only modes (plan/audit), safe file edit proposals are still surfaced as unapplied diffs
-        if (isWriteAction && !allowWrite && hitlDecision.policyRule === "READ_ONLY_MODE_RESTRICTED") {
-          const targetPath = action.path || "";
-          if (!targetPath) {
-            observation = "Missing path attribute.";
-          } else {
-            generatedDiffs.push({
-              filePath: targetPath,
-              diff: action.body,
-              newContent: action.body,
-              requiresApproval: true,
-              applied: false,
-            });
-            emit({
-              type: "diff_generated",
-              message: `Proposed change to ${targetPath} (not applied — ${config.mode} mode is read-only)`,
-              diffBlock: {
+        if (hitlDecision.decision === "DENY") {
+          // In read-only modes (plan/audit), safe file edit proposals are still surfaced as unapplied diffs
+          if (isWriteAction && !allowWrite && hitlDecision.policyRule === "READ_ONLY_MODE_RESTRICTED") {
+            const targetPath = action.path || "";
+            if (!targetPath) {
+              observation = "Missing path attribute.";
+            } else {
+              generatedDiffs.push({
                 filePath: targetPath,
                 diff: action.body,
                 newContent: action.body,
                 requiresApproval: true,
                 applied: false,
-              },
-            });
-            observation = `Proposed change to ${targetPath} recorded (read-only mode; not applied to the workspace).`;
-          }
-        } else {
-          emit({
-            type: "tool_result",
-            toolName: normalizedToolName,
-            message: `Action blocked by HITL Guard (${hitlDecision.policyRule}): ${hitlDecision.reason}`,
-          });
-          observation = `Action blocked by security policy (${hitlDecision.policyRule}): ${hitlDecision.reason}. Choose an allowed action (read_file, search_code, or finish).`;
-        }
-        history.push({ role: "user", content: `<observation>\n${observation}\n</observation>` });
-        continue;
-      }
-
-      switch (normalizedToolName) {
-        case "list_files": {
-          const callId = nextCallId("list_files");
-          emit({ type: "tool_call", callId, toolName: "list_files", message: "Listing workspace files" });
-          const files = await ws.listFiles();
-          observation = files.length ? files.join("\n") : "(workspace is empty)";
-          emit({
-            type: "tool_result",
-            callId,
-            toolName: "list_files",
-            ok: true,
-            outputSummary: `${files.length} file(s)`,
-            message: `${files.length} file(s)`,
-          });
-          break;
-        }
-
-        case "read_file": {
-          const filePath = action.path || "";
-          const callId = nextCallId("read_file");
-          emit({
-            type: "tool_call",
-            callId,
-            toolName: "read_file",
-            toolArgs: { path: filePath, startLine: action.startLine, endLine: action.endLine },
-            message: `Reading ${filePath}`,
-          });
-          try {
-            const readRes = await readFileTool(
-              { path: filePath, startLine: action.startLine, endLine: action.endLine },
-              toolCtx
-            );
-            observation = readRes.found
-              ? clip(readRes.content, 4000)
-              : readRes.error || `File not found: ${filePath}`;
-            const resultMsg = readRes.found
-              ? `Read ${readRes.filePath} (${readRes.totalLines} lines)`
-              : `Missing ${filePath}`;
-            emit({
-              type: "tool_result",
-              callId,
-              toolName: "read_file",
-              ok: readRes.found,
-              outputSummary: resultMsg,
-              message: resultMsg,
-            });
-          } catch (err: any) {
-            emit({ type: "error", message: err?.message || `Failed to read ${filePath}` });
-            emit({
-              type: "tool_result",
-              callId,
-              toolName: "read_file",
-              ok: false,
-              outputSummary: err?.message || `Failed to read ${filePath}`,
-              message: `Error reading ${filePath}`,
-            });
-            observation = `Error reading ${filePath}: ${err?.message || "unknown error"}`;
-          }
-          break;
-        }
-
-        case "search_code": {
-          const query = action.query || "";
-          const callId = nextCallId("search_code");
-          emit({
-            type: "tool_call",
-            callId,
-            toolName: "search_code",
-            toolArgs: {
-              query,
-              path: action.path,
-              maxResults: action.maxResults,
-              includeRepoMap: action.includeRepoMap,
-              isRegex: action.isRegex,
-            },
-            message: `Searching for "${query}"`,
-          });
-          const searchRes = await searchCodeTool(
-            {
-              query,
-              path: action.path,
-              maxResults: action.maxResults ?? 15,
-              includeRepoMap: action.includeRepoMap,
-              isRegex: action.isRegex,
-              caseSensitive: action.caseSensitive,
-            },
-            toolCtx
-          );
-          if (searchRes.error) {
-            observation = `Search error: ${searchRes.error}`;
+              });
+              emit({
+                type: "diff_generated",
+                message: `Proposed change to ${targetPath} (not applied — ${config.mode} mode is read-only)`,
+                diffBlock: {
+                  filePath: targetPath,
+                  diff: action.body,
+                  newContent: action.body,
+                  requiresApproval: true,
+                  applied: false,
+                },
+              });
+              observation = `Proposed change to ${targetPath} recorded (read-only mode; not applied to the workspace).`;
+            }
           } else {
-            const lines = searchRes.matches.map((r) => `${r.path}:${r.line}: ${r.text}`);
-            const meta = `total_count=${searchRes.total_count}, truncated=${searchRes.truncated}`;
-            const symInfo =
-              searchRes.repoMapSymbols && searchRes.repoMapSymbols.length
-                ? `\nTop RepoMap symbols: ${searchRes.repoMapSymbols
-                    .slice(0, 5)
-                    .map((s) => `${s.filePath}#${s.name}`)
-                    .join(", ")}`
-                : "";
-            observation = lines.length
-              ? `${lines.join("\n")}\n(${meta})${symInfo}`
-              : `No matches for "${query}" (${meta}).`;
+            emit({
+              type: "tool_result",
+              toolName: normalizedToolName,
+              message: `Action blocked by HITL Guard (${hitlDecision.policyRule}): ${hitlDecision.reason}`,
+            });
+            observation = `Action blocked by security policy (${hitlDecision.policyRule}): ${hitlDecision.reason}. Choose an allowed action (read_file, search_code, or finish).`;
           }
-          emit({
-            type: "tool_result",
-            callId,
-            toolName: "search_code",
-            ok: !searchRes.error,
-            outputSummary: `${searchRes.matches.length}/${searchRes.total_count} match(es)`,
-            message: `${searchRes.matches.length}/${searchRes.total_count} match(es)`,
-          });
-          break;
+          turnObservations.push(observation);
+          continue;
         }
+
+        switch (normalizedToolName) {
+          case "list_files":
+          case "read_file":
+          case "search_code": {
+            const callId = nextCallId(normalizedToolName);
+            const toolArgs = getReadOnlyToolArgs(action, normalizedToolName);
+            emit({
+              type: "tool_call",
+              callId,
+              toolName: normalizedToolName,
+              ...(normalizedToolName !== "list_files" ? { toolArgs } : {}),
+              message: getReadOnlyToolMessage(action, normalizedToolName),
+            });
+            observation = await executeReadOnlyAction(
+              action,
+              normalizedToolName,
+              callId,
+              toolArgs,
+              4000
+            );
+            break;
+          }
 
         case "create_file":
         case "edit_file": {
@@ -2784,9 +2913,17 @@ export class LotCodeEngine {
           observation = `Unknown action "${action.name}". Use read_file, search_code, edit_file, run_bash, spawn_subagent, or finish.`;
           break;
         }
+        }
+        turnObservations.push(observation);
       }
 
-      history.push({ role: "user", content: `<observation>\n${observation}\n</observation>` });
+      if (didFinish) {
+        break;
+      }
+
+      if (turnObservations.length > 0) {
+        history.push({ role: "user", content: `<observation>\n${turnObservations.join("\n\n")}\n</observation>` });
+      }
     }
 
     if (!summary) {

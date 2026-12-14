@@ -30,6 +30,7 @@ import { createAgentWorkspace } from "@/lib/workspace";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 
 function sanitizeProviderLabel(provider: string | undefined): string {
   if (provider === "sovereign") return "sovereign";
@@ -65,6 +66,9 @@ export async function POST(req: Request) {
       targetFiles = [],
       autoApply,
       stage2Confirmed,
+      approvalToken,
+      runVerification,
+      useNativeTools,
       useReactEngine,
     } = body as Record<string, any>;
 
@@ -105,7 +109,7 @@ export async function POST(req: Request) {
     }
 
     const encoder = new TextEncoder();
-    const shouldRunReactEngine = Boolean(useReactEngine && isModelConfigured());
+    const shouldRunReactEngine = Boolean(useReactEngine !== false && isModelConfigured());
     const resolvedMode: LotAgentMode = (mode && mode in LOT_MODES ? mode : "act") as LotAgentMode;
 
     const stream = new ReadableStream({
@@ -115,6 +119,8 @@ export async function POST(req: Request) {
         };
 
         try {
+          let reactFallbackTriggered = false;
+
           if (shouldRunReactEngine) {
             const workspace = await createAgentWorkspace({
               mode: "virtual",
@@ -132,32 +138,79 @@ export async function POST(req: Request) {
               timestamp: Date.now(),
             } satisfies CodingStreamEvent);
 
-            const result = await LotCodeEngine.runTask({
-              prompt: lastUserMsg,
-              mode: resolvedMode,
-              workspace,
-              targetFiles: Array.isArray(targetFiles) ? targetFiles : [],
-              rollbackManager,
-              transactionId,
-              autoApply: typeof autoApply === "boolean" ? autoApply : resolvedMode === "auto",
-              stage2Confirmed: typeof stage2Confirmed === "boolean" ? stage2Confirmed : undefined,
-              onStreamEvent: (ev: CodingStreamEvent) => {
-                sendFrame(ev);
-                if (ev.type === "thought") {
-                  sendFrame({ delta: `${ev.message}\n` });
-                } else if (ev.type === "diff_generated" && ev.diffBlock?.newContent !== undefined) {
-                  sendFrame({
-                    delta: `\n<lotFile path="${ev.diffBlock.filePath}">\n${ev.diffBlock.newContent}\n</lotFile>\n`,
-                  });
-                }
-              },
-            });
+            let reactHandled = false;
+            let bufferedDoneEvent: CodingStreamEvent | null = null;
+            let reactErrorMessage: string | null = null;
 
-            if (result.summary) {
-              sendFrame({ delta: `\n${result.summary}\n` });
+            try {
+              const result = await LotCodeEngine.runTask({
+                prompt: lastUserMsg,
+                mode: resolvedMode,
+                workspace,
+                targetFiles: Array.isArray(targetFiles) ? targetFiles : [],
+                rollbackManager,
+                transactionId,
+                autoApply: typeof autoApply === "boolean" ? autoApply : resolvedMode === "auto",
+                stage2Confirmed: typeof stage2Confirmed === "boolean" ? stage2Confirmed : undefined,
+                approvalToken: typeof approvalToken === "string" ? approvalToken : undefined,
+                runVerification: typeof runVerification === "boolean" ? runVerification : undefined,
+                useNativeTools: typeof useNativeTools === "boolean" ? useNativeTools : true,
+                maxIterations: 8,
+                totalBudgetMs: 38000,
+                onStreamEvent: (ev: CodingStreamEvent) => {
+                  if (ev.type === "done") {
+                    bufferedDoneEvent = ev;
+                    return;
+                  }
+                  if (ev.type === "error") {
+                    reactErrorMessage = ev.message || "ReAct step error";
+                    return;
+                  }
+                  sendFrame(ev);
+                  if (ev.type === "thought") {
+                    sendFrame({ delta: `${ev.message}\n` });
+                  } else if (ev.type === "diff_generated" && ev.diffBlock?.newContent !== undefined) {
+                    sendFrame({
+                      delta: `\n<lotFile path="${ev.diffBlock.filePath}">\n${ev.diffBlock.newContent}\n</lotFile>\n`,
+                    });
+                  }
+                },
+              });
+
+              const hasDiffs = result.generatedDiffs.length > 0;
+              const isReadOnlyMode = !LOT_MODES[resolvedMode].allowFileWrite;
+              const canCompleteWithReact =
+                (hasDiffs && (result.success || !reactErrorMessage)) ||
+                (isReadOnlyMode && result.success && !reactErrorMessage);
+
+              if (canCompleteWithReact) {
+                reactHandled = true;
+                if (result.summary) {
+                  sendFrame({ delta: `\n${result.summary}\n` });
+                }
+                if (bufferedDoneEvent) {
+                  sendFrame(bufferedDoneEvent);
+                } else {
+                  sendFrame({
+                    type: "done",
+                    message: result.summary || `Completed ${result.iterations} step(s).`,
+                    summary:
+                      result.summary || `Updated ${result.generatedDiffs.length} file(s).`,
+                    checkpoint: result.checkpoint,
+                    timestamp: Date.now(),
+                  } satisfies CodingStreamEvent);
+                }
+                controller.enqueue(encoder.encode("data: [DONE]\n\n"));
+                return;
+              }
+            } catch {
+              // Fall back cleanly to DualModelOrchestrator below
             }
-            controller.enqueue(encoder.encode("data: [DONE]\n\n"));
-            return;
+
+            if (!reactHandled) {
+              reactFallbackTriggered = true;
+              await rollbackManager.rollbackTransactionAsync(transactionId, workspace).catch(() => {});
+            }
           }
 
           // Default Dual-Model Architect + Editor execution (with sovereign fallback telemetry)
@@ -229,7 +282,9 @@ export async function POST(req: Request) {
           const editorProvider = orchResult.providerMetadata?.editorProvider;
           const architectProvider = orchResult.providerMetadata?.architectProvider;
           const fallbackUsed =
-            editorProvider === "sovereign" || architectProvider === "sovereign";
+            reactFallbackTriggered ||
+            editorProvider === "sovereign" ||
+            architectProvider === "sovereign";
 
           sendFrame({
             type: "metadata",

@@ -76,7 +76,6 @@ export interface CognitiveStreamProps {
   onOpenScheduleTasks?: () => void;
   onOpenLotCode?: () => void;
   onOpenBrowserAgent?: () => void;
-  onOpenCinemaStudio?: () => void;
   hfMcpEnabled?: boolean;
   onHfMcpEnabledChange?: (enabled: boolean) => void;
   inputDraft?: string;
@@ -196,7 +195,6 @@ export const CognitiveStream: React.FC<CognitiveStreamProps> = ({
   onOpenScheduleTasks,
   onOpenLotCode,
   onOpenBrowserAgent,
-  onOpenCinemaStudio,
   hfMcpEnabled = false,
   onHfMcpEnabledChange,
   inputDraft = "",
@@ -402,7 +400,6 @@ export const CognitiveStream: React.FC<CognitiveStreamProps> = ({
           onOpenScheduleTasks={onOpenScheduleTasks}
           onOpenLotCode={onOpenLotCode}
           onOpenBrowserAgent={onOpenBrowserAgent}
-          onOpenCinemaStudio={onOpenCinemaStudio}
           hfMcpEnabled={hfMcpEnabled}
           onHfMcpEnabledChange={onHfMcpEnabledChange}
           externalInput={inputDraft}

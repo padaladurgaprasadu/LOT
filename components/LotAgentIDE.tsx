@@ -384,6 +384,23 @@ export function LotAgentIDE({
 
         {/* Verification Status Pill & Controls */}
         <div className="flex flex-wrap items-center gap-2">
+          {/* Singularity ReAct Status Pill (Flat Matte Dark) */}
+          <span
+            className="flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-[11px] font-mono font-medium border border-neutral-800 bg-neutral-900 text-neutral-200"
+            title="Singularity ReAct autonomous workspace engine"
+          >
+            <span
+              className={`h-1.5 w-1.5 rounded-full ${
+                isStreaming ? "bg-amber-400" : "bg-emerald-400"
+              }`}
+            />
+            <span>Singularity ReAct</span>
+            <span className="text-neutral-600">·</span>
+            <span className="text-neutral-400">
+              {filePaths.length}F / {normalizedHunks.length}H
+            </span>
+          </span>
+
           {fallbackUsed && (
             <span
               className="flex items-center gap-1 px-2 py-1 rounded-xl text-[11px] font-medium border border-amber-800/80 bg-amber-950/50 text-amber-300"
@@ -734,7 +751,7 @@ export function LotAgentIDE({
                     <button
                       type="button"
                       onClick={handleAcceptAll}
-                      className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-medium transition active:scale-95 shadow-sm"
+                      className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-medium transition active:scale-95 border border-emerald-500/40"
                       title="Accept all diff hunks across workspace"
                     >
                       <CheckCheck className="w-3.5 h-3.5" />
@@ -810,7 +827,7 @@ export function LotAgentIDE({
                               className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium transition ${
                                 isAccepted
                                   ? "bg-emerald-950 text-emerald-300 border border-emerald-800"
-                                  : "bg-emerald-600 hover:bg-emerald-500 text-white shadow-sm"
+                                  : "bg-emerald-600 hover:bg-emerald-500 text-white border border-emerald-500/40"
                               }`}
                               title="Accept this hunk"
                             >

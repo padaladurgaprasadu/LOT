@@ -2,7 +2,7 @@
  * TIER 6: Full Platform E2E Verification Suite (T6-01 .. T6-12)
  * Covers:
  *  - MCP Client, Registry & SSRF Guardrails + /api/mcp gateway validation
- *  - Open-Higgsfield Cinema Studio presets, deterministic storyboard fallback, SVG previews & /api/cinema
+ *  - Cinema Studio removal, Google OAuth PKCE callback/modal contract, and Singularity Coding Agent sync
  *  - Hardened security gates across /api/web-grounding, /api/lot-os, /api/agent-swarm, /api/learn, /api/skills
  *  - No-Mock Real Engines: e2bRunner.ts Node vm sandbox, browserUseEngine.ts, whisper.ts & meetilyEngine.ts
  */
@@ -40,17 +40,8 @@ const NIM_ENV_KEYS = [
   "NVIDIA_NIM_API_KEY_5",
 ] as const;
 
-const CINEMA_KEY_ENV_VARS = [
-  ...NIM_ENV_KEYS,
-  "HF_TOKEN",
-  "HUGGINGFACE_API_KEY",
-  "FAL_KEY",
-  "REPLICATE_API_TOKEN",
-] as const;
-
 const ROUTE_PATH_TO_FILE: Record<string, string> = {
   "/api/mcp": "app/api/mcp/route.ts",
-  "/api/cinema": "app/api/cinema/route.ts",
   "/api/web-grounding": "app/api/web-grounding/route.ts",
   "/api/lot-os": "app/api/lot-os/route.ts",
   "/api/agent-swarm": "app/api/agent-swarm/route.ts",
@@ -465,252 +456,103 @@ registerTest({
 });
 
 // ============================================================================
-// T6-04 .. T6-06: Open-Higgsfield Cinema Studio
+// T6-04 .. T6-06: Cinema Removal, Google OAuth Callback, Singularity Agent Sync
 // ============================================================================
 
 registerTest({
   id: "T6-04",
   tier: TIER_6,
-  feature: "Open-Higgsfield Cinema Presets & SVG",
-  description: "higgsfieldStudio exports camera bodies, lenses, apertures, motions, rig normalization, and valid SVG keyframe previews",
+  feature: "Cinema Studio Removal & HF MCP UI Action",
+  description: "Cinema Studio files/hooks are cleanly removed and SkillsMarketplaceModal uses valid list_tools action",
   fn: async () => {
-    const cinemaMod = await loadContractModule<Record<string, any>>("lib/cinema/higgsfieldStudio.ts", [
-      "CAMERA_BODIES",
-      "LENS_PRESETS",
-      "FOCAL_LENGTHS",
-      "APERTURES",
-      "MOTION_PRESETS",
-      "ASPECT_RATIOS",
-      "CINEMA_PRESETS",
-      "normalizeRigConfig",
-      "generateStoryboardKeyframeSvg",
-      "svgToDataUrl",
-    ]);
+    const fs = await import("fs");
+    const path = await import("path");
+    const root = process.cwd();
 
-    for (const body of ["70mm Film", "Full-Frame Cine", "S35 Digital", "16mm Film"]) {
-      assertIncludes(cinemaMod.CAMERA_BODIES, body, `Missing camera body ${body}`);
-    }
-    for (const lens of ["Anamorphic", "Extreme Macro", "70s Cinema Prime", "Compact Tilt"]) {
-      assertIncludes(cinemaMod.LENS_PRESETS, lens, `Missing lens preset ${lens}`);
-    }
-    for (const ap of ["f/1.4", "f/2.0", "f/2.8", "f/4.0", "f/5.6", "f/8.0", "f/11"]) {
-      assertIncludes(cinemaMod.APERTURES, ap, `Missing aperture ${ap}`);
-    }
-    for (const motion of ["Crash Zoom", "Tracking Shot", "FPV Drone Sweep", "Crane", "Snorricam"]) {
-      assertIncludes(cinemaMod.MOTION_PRESETS, motion, `Missing motion preset ${motion}`);
+    for (const removedRel of [
+      "app/api/cinema/route.ts",
+      "components/CinemaStudioModal.tsx",
+      "lib/cinema/higgsfieldStudio.ts",
+    ]) {
+      assertFalse(fs.existsSync(path.resolve(root, removedRel)), `${removedRel} must be removed`);
     }
 
-    const normalized = cinemaMod.normalizeRigConfig({
-      cameraBody: "70mm Film",
-      lens: "70s Cinema Prime",
-      focalLength: "50mm",
-      aperture: "f/1.4",
-      motionPreset: "Crash Zoom",
-      aspectRatio: "16:9",
-    });
-    assertEqual(normalized.cameraBody, "70mm Film");
-    assertEqual(normalized.lens, "70s Cinema Prime");
-    assertEqual(normalized.aperture, "f/1.4");
-    assertEqual(normalized.motionPreset, "Crash Zoom");
+    for (const uiRel of [
+      "app/page.tsx",
+      "components/Sidebar.tsx",
+      "components/ChatInput.tsx",
+      "components/PluginsModal.tsx",
+      "components/CognitiveStream.tsx",
+    ]) {
+      const src = readRepoFile(uiRel);
+      assertFalse(/onOpenCinemaStudio|CinemaStudioModal|\/cinema\b/i.test(src), `${uiRel} must not reference Cinema Studio`);
+    }
 
-    const fallbackRig = cinemaMod.normalizeRigConfig({
-      cameraBody: "InvalidCamera",
-      lens: "InvalidLens",
-    });
-    assertEqual(fallbackRig.cameraBody, "Full-Frame Cine");
-    assertEqual(fallbackRig.lens, "Anamorphic");
-
-    const svg = cinemaMod.generateStoryboardKeyframeSvg(
-      {
-        shotNumber: 1,
-        title: "Neon Rain & Horizon <Shot>",
-        cameraBody: "70mm Film",
-        lens: "Anamorphic",
-        focalLength: "35mm",
-        aperture: "f/2.0",
-        motionPreset: "FPV Drone Sweep",
-        lighting: "Rim backlit mist",
-        visualPrompt: "Solitary courier crossing wet tarmac",
-      },
-      "2.39:1"
-    );
-    assertIncludes(svg, "<svg", "SVG preview must contain <svg root");
-    assertIncludes(svg, "</svg>", "SVG preview must be properly closed");
-    assertIncludes(svg, "70MM FILM", "SVG HUD must include camera body");
-    assertIncludes(svg, "FPV DRONE SWEEP", "SVG HUD must include motion preset");
-    assertIncludes(svg, "&lt;Shot&gt;", "SVG preview must XML-escape special characters");
-
-    const dataUrl = cinemaMod.svgToDataUrl(svg);
-    assert(dataUrl.startsWith("data:image/svg+xml;utf8,"), "svgToDataUrl must return UTF-8 SVG data URL");
+    const skillsModal = readRepoFile("components/SkillsMarketplaceModal.tsx");
+    assertIncludes(skillsModal, 'action: "list_tools"', "SkillsMarketplaceModal must send list_tools action");
+    assertFalse(skillsModal.includes('"listTools"'), "SkillsMarketplaceModal must not send camelCase listTools");
   },
 });
 
 registerTest({
   id: "T6-05",
   tier: TIER_6,
-  feature: "Open-Higgsfield Storyboard & Media Fallback",
-  description: "planCinemaStoryboard deterministic fallback and generateCinemaMedia storyboard_svg preview work cleanly",
+  feature: "Google OAuth PKCE & Callback Contract",
+  description: "lib/authClient, AuthModal, app/auth/callback, and app/page.tsx preserve visible Google login, PKCE flow, and error surfacing",
   fn: async () => {
-    const cinemaMod = await loadContractModule<Record<string, any>>("lib/cinema/higgsfieldStudio.ts", [
-      "planCinemaStoryboard",
-      "generateCinemaMedia",
-      "getCinemaJobStatus",
-    ]);
+    const authClientSrc = readRepoFile("lib/authClient.ts");
+    assertIncludes(authClientSrc, 'flowType: "pkce"', "Supabase client must use pkce flow");
+    assertIncludes(authClientSrc, "exchangeOAuthCodeFromUrl", "authClient must export exchangeOAuthCodeFromUrl");
+    assertIncludes(authClientSrc, "extractOAuthErrorFromLocation", "authClient must export extractOAuthErrorFromLocation");
 
-    await withClearedEnv(CINEMA_KEY_ENV_VARS, async () => {
-      const plan = await cinemaMod.planCinemaStoryboard({
-        prompt: "Astronaut walking across obsidian salt flats at dusk",
-        cameraBody: "70mm Film",
-        lens: "Anamorphic",
-        focalLength: "35mm",
-        aperture: "f/2.0",
-        motionPreset: "Tracking Shot",
-        aspectRatio: "2.39:1",
-        shotsCount: 4,
-        referenceNotes: "Charcoal flight suit, amber visor reflection",
-      });
+    const callbackSrc = readRepoFile("app/auth/callback/page.tsx");
+    assertIncludes(callbackSrc, "exchangeOAuthCodeFromUrl", "Callback page must handle PKCE code exchange");
+    assertIncludes(callbackSrc, "auth_error", "Callback page must surface OAuth errors via ?auth_error=");
 
-      assertEqual(plan.plannerMode, "deterministic_fallback");
-      assertEqual(plan.shotsCount, 4);
-      assertEqual(plan.shots.length, 4);
-      assertIncludes(plan.continuityLock, "Charcoal flight suit");
+    const modalSrc = readRepoFile("components/AuthModal.tsx");
+    assertIncludes(modalSrc, "Continue with Google", "AuthModal must keep Continue with Google visible");
+    assertIncludes(modalSrc, "/auth/callback", "AuthModal must redirect Google OAuth to /auth/callback");
+    assertIncludes(modalSrc, "signInWithOtp", "AuthModal must include Magic Link OTP fallback");
 
-      for (let i = 0; i < plan.shots.length; i++) {
-        const shot = plan.shots[i];
-        assertEqual(shot.shotNumber, i + 1);
-        assertEqual(shot.cameraBody, "70mm Film");
-        assertEqual(shot.lens, "Anamorphic");
-        assertIncludes(shot.svgPreview, "<svg");
-        assert(shot.svgDataUrl.startsWith("data:image/svg+xml;utf8,"), "Each shot must have svgDataUrl");
-      }
-
-      const job = await cinemaMod.generateCinemaMedia({
-        prompt: "Obsidian salt flats monolith reveal",
-        cameraBody: "16mm Film",
-        lens: "Extreme Macro",
-        aperture: "f/1.4",
-        motionPreset: "Crane",
-      });
-
-      assertEqual(job.status, "completed");
-      assertEqual(job.mode, "storyboard_svg");
-      assertEqual(job.provider, "storyboard_svg");
-      assertTrue(job.isFallbackPreview);
-      assertEqual(job.mediaType, "image/svg+xml");
-      assertIncludes(job.svgMarkup, "<svg");
-      assert(job.previewDataUrl.startsWith("data:image/svg+xml;utf8,"));
-
-      const polled = await cinemaMod.getCinemaJobStatus(job.jobId);
-      assertDefined(polled, "getCinemaJobStatus must return generated job");
-      assertEqual(polled.jobId, job.jobId);
-      assertEqual(polled.status, "completed");
-    });
+    const pageSrc = readRepoFile("app/page.tsx");
+    assertIncludes(pageSrc, "exchangeCodeForSession", "page.tsx must support PKCE code exchange on mount");
+    assertIncludes(pageSrc, "auth_error", "page.tsx must surface auth_error query parameters into AuthModal");
   },
 });
 
 registerTest({
   id: "T6-06",
   tier: TIER_6,
-  feature: "Open-Higgsfield Cinema API (/api/cinema)",
-  description: "/api/cinema enforces 401/400/403 and returns 200 for presets, storyboard plan, and svg generation",
+  feature: "Singularity Coding Agent & Chat-to-IDE Sync",
+  description: "Closed-loop ReAct default, speculative RepoMap, parallel read-only batching, and applyExternalPatchToSession sync work together",
   fn: async () => {
-    const getUnauth = await invokePlatformRoute("/api/cinema", { method: "GET" });
-    assertEqual(getUnauth.status, 401, "GET /api/cinema without auth must return 401");
+    const diffMod = await loadContractModule<Record<string, any>>("lib/ide/diffState.ts", [
+      "createInitialIdeSessionState",
+      "applyExternalPatchToSession",
+      "toLotAgentIdeDiffs",
+    ]);
 
-    const postUnauth = await invokePlatformRoute("/api/cinema", {
-      method: "POST",
-      body: { action: "plan", prompt: "Rainy neon alley" },
-    });
-    assertEqual(postUnauth.status, 401, "POST /api/cinema without auth must return 401");
+    const initial = diffMod.createInitialIdeSessionState();
+    const synced = diffMod.applyExternalPatchToSession(
+      initial,
+      "components/CounterButton.tsx",
+      "export function CounterButton() { return <button>0</button>; }\n"
+    );
+    assertDefined(synced.files["components/CounterButton.tsx"], "External chat patch must populate IDE files");
+    assertDefined(synced.fileDiffs["components/CounterButton.tsx"], "External chat patch must record fileDiffs");
+    const ideDiffs = diffMod.toLotAgentIdeDiffs(synced);
+    assertEqual(ideDiffs.length, 1, "toLotAgentIdeDiffs must expose synced diff");
 
-    const auth = await getAuthBundleForApi();
+    const agentRouteSrc = readRepoFile("app/api/agent/route.ts");
+    assertIncludes(agentRouteSrc, "useReactEngine !== false", "/api/agent must default to closed-loop ReAct when configured");
 
-    const getPresets = await invokePlatformRoute("/api/cinema", {
-      method: "GET",
-      headers: { Cookie: auth.cookieHeader },
-    });
-    assertEqual(getPresets.status, 200, "Authenticated GET /api/cinema must return 200");
-    const presetsJson = (await getPresets.json()) as any;
-    assertDefined(presetsJson.presets?.cameraBodies, "GET /api/cinema must return presets.cameraBodies");
-    assertIncludes(presetsJson.providers, "storyboard_svg");
+    const engineSrc = readRepoFile("lib/agents/lotCodeEngine.ts");
+    assertIncludes(engineSrc, "buildSpeculativeRepoContext", "LotCodeEngine must build speculative RepoMap hints");
+    assertIncludes(engineSrc, "Promise.all", "LotCodeEngine must execute read-only tool batches concurrently");
 
-    const missingJob = await invokePlatformRoute("/api/cinema?jobId=nonexistent_t6_job", {
-      method: "GET",
-      headers: { Cookie: auth.cookieHeader },
-    });
-    assertEqual(missingJob.status, 404, "GET /api/cinema?jobId=nonexistent must return 404");
-
-    const badOrigin = await invokePlatformRoute("/api/cinema", {
-      method: "POST",
-      headers: { Cookie: auth.cookieHeader, Origin: "https://evil.attacker.example" },
-      body: { action: "plan", prompt: "Test" },
-    });
-    assertEqual(badOrigin.status, 403, "POST /api/cinema untrusted Origin must return 403");
-
-    const badAction = await invokePlatformRoute("/api/cinema", {
-      method: "POST",
-      headers: { Cookie: auth.cookieHeader },
-      body: { action: "invalid_action", prompt: "Test" },
-    });
-    assertEqual(badAction.status, 400, "POST /api/cinema invalid action must return 400");
-
-    const missingPrompt = await invokePlatformRoute("/api/cinema", {
-      method: "POST",
-      headers: { Cookie: auth.cookieHeader },
-      body: { action: "plan", prompt: "   " },
-    });
-    assertEqual(missingPrompt.status, 400, "POST /api/cinema empty prompt must return 400");
-
-    const statusMissingId = await invokePlatformRoute("/api/cinema", {
-      method: "POST",
-      headers: { Cookie: auth.cookieHeader },
-      body: { action: "status" },
-    });
-    assertEqual(statusMissingId.status, 400, "POST /api/cinema status without jobId must return 400");
-
-    await withClearedEnv(CINEMA_KEY_ENV_VARS, async () => {
-      const planRes = await invokePlatformRoute("/api/cinema", {
-        method: "POST",
-        headers: { Cookie: auth.cookieHeader },
-        body: {
-          action: "plan",
-          prompt: "Clockwork observatory opening under aurora",
-          cameraBody: "70mm Film",
-          lens: "Anamorphic",
-          shotsCount: 3,
-        },
-      });
-      assertEqual(planRes.status, 200, "Authenticated POST /api/cinema plan must return 200");
-      const planJson = (await planRes.json()) as any;
-      assertTrue(planJson.ok);
-      assertEqual(planJson.action, "plan");
-      assertEqual(planJson.plan?.shots?.length, 3);
-      assertIncludes(planJson.plan.shots[0].svgPreview, "<svg");
-
-      const genRes = await invokePlatformRoute("/api/cinema", {
-        method: "POST",
-        headers: { Cookie: auth.cookieHeader },
-        body: {
-          action: "generate",
-          prompt: "Clockwork observatory dome",
-          provider: "storyboard_svg",
-        },
-      });
-      assertEqual(genRes.status, 200, "Authenticated POST /api/cinema generate must return 200");
-      const genJson = (await genRes.json()) as any;
-      assertTrue(genJson.ok);
-      assertEqual(genJson.job?.mode, "storyboard_svg");
-      assertIncludes(genJson.job?.svgMarkup, "<svg");
-
-      const statusRes = await invokePlatformRoute("/api/cinema", {
-        method: "POST",
-        headers: { Cookie: auth.cookieHeader },
-        body: { action: "status", jobId: genJson.job.jobId },
-      });
-      assertEqual(statusRes.status, 200, "POST /api/cinema status for created job must return 200");
-      const statusJson = (await statusRes.json()) as any;
-      assertEqual(statusJson.jobId, genJson.job.jobId);
-    });
+    const pageSrc = readRepoFile("app/page.tsx");
+    assertIncludes(pageSrc, "useReactEngine: true", "page.tsx must request closed-loop ReAct execution on /api/agent");
+    assertIncludes(pageSrc, "lot:apply-code-patch", "page.tsx must listen for chat DiffViewer Accept sync events");
   },
 });
 

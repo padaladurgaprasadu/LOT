@@ -52,6 +52,7 @@ interface MessageItemProps {
   onFeedback?: (message: Message, isPositive: boolean, userPrompt?: string) => void;
   onReviewMessage?: (message: Message, userPrompt?: string) => void;
   onUpgradeDiagramToEditorial?: (mermaidCode: string) => void;
+  onApplyCodePatch?: (filePath: string, content: string) => void;
 }
 
 export function cleanAndNormalizeMarkdown(content: string): string {
@@ -246,6 +247,7 @@ export const MessageItem: React.FC<MessageItemProps> = ({
   onFeedback,
   onReviewMessage,
   onUpgradeDiagramToEditorial,
+  onApplyCodePatch,
 }) => {
   const [copied, setCopied] = useState(false);
   const [liked, setLiked] = useState<boolean | null>(null);
@@ -739,7 +741,21 @@ export const MessageItem: React.FC<MessageItemProps> = ({
 
                 // Cursor-Style Interactive Diff Viewer
                 if (language === "diff" || language === "patch") {
-                  return <DiffViewer diffText={codeText} />;
+                  return (
+                    <DiffViewer
+                      diffText={codeText}
+                      onApply={(targetPath, newContent) => {
+                        onApplyCodePatch?.(targetPath, newContent);
+                        if (typeof window !== "undefined") {
+                          window.dispatchEvent(
+                            new CustomEvent("lot:apply-code-patch", {
+                              detail: { filePath: targetPath, content: newContent },
+                            })
+                          );
+                        }
+                      }}
+                    />
+                  );
                 }
 
                 const blockId = `code_${language}_${codeText.slice(0, 20).replace(/\s+/g, "_")}`;

@@ -36,7 +36,7 @@ export function SkillsMarketplaceModal({ isOpen, onClose }: SkillsMarketplaceMod
       const res = await fetch("/api/mcp", {
         method: "POST",
         headers: { "Content-Type": "application/json", ...authHeaders },
-        body: JSON.stringify({ action: "listTools", serverUrl: "https://huggingface.co/mcp" }),
+        body: JSON.stringify({ action: "list_tools", serverUrl: "https://huggingface.co/mcp" }),
       });
       const data = await res.json().catch(() => null);
       if (!res.ok) {
