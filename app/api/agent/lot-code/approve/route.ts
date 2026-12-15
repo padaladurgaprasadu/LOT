@@ -108,7 +108,9 @@ export async function POST(req: NextRequest) {
     }
 
     const {
-      action,
+      action: rawActionField,
+      decision: rawDecisionField,
+      approved: rawApprovedField,
       transactionId,
       snapshotId,
       requestId,
@@ -117,6 +119,17 @@ export async function POST(req: NextRequest) {
       workspaceFiles,
       workspaceConfig,
     } = body as Record<string, any>;
+
+    const action =
+      typeof rawActionField === "string" && rawActionField.trim()
+        ? rawActionField.trim().toLowerCase()
+        : typeof rawDecisionField === "string" && rawDecisionField.trim()
+        ? rawDecisionField.trim().toLowerCase()
+        : typeof rawApprovedField === "boolean"
+        ? rawApprovedField
+          ? "approve"
+          : "reject"
+        : undefined;
 
     if (typeof action !== "string" || !VALID_ACTIONS.has(action as ApproveAction)) {
       return NextResponse.json(

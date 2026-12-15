@@ -429,7 +429,7 @@ export function LotAgentIDE({
               <RotateCw className="w-3 h-3 animate-spin text-amber-400" />
               <span>⟳ Verifying...</span>
             </span>
-          ) : verificationReport?.status === "passed" ? (
+          ) : !pendingHitl && verificationReport?.status === "passed" ? (
             <span
               className="flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-xs font-medium border border-emerald-800/80 bg-emerald-950/50 text-emerald-300"
               title={`Verification passed (${verificationReport.passedChecks}/${verificationReport.totalChecks} checks, 0 errors)`}
@@ -716,8 +716,12 @@ export function LotAgentIDE({
                   sandbox="allow-scripts allow-forms allow-modals"
                   className={
                     previewTarget === "android"
-                      ? "w-[360px] max-w-full h-[640px] max-h-full rounded-[24px] border border-neutral-700 bg-[#0B0E14]"
-                      : "flex-1 w-full h-full bg-[#0B0E14] border-0"
+                      ? `w-[360px] max-w-full h-[640px] max-h-full rounded-[24px] border border-neutral-700 ${
+                          previewBundle.mode === "html" ? "bg-white" : "bg-[#0B0E14]"
+                        }`
+                      : `flex-1 w-full h-full border-0 ${
+                          previewBundle.mode === "html" ? "bg-white" : "bg-[#0B0E14]"
+                        }`
                   }
                 />
               </div>

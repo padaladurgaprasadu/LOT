@@ -563,6 +563,25 @@ registerTest({
     const pageSrc = readRepoFile("app/page.tsx");
     assertIncludes(pageSrc, "useReactEngine: true", "page.tsx must request closed-loop ReAct execution on /api/agent");
     assertIncludes(pageSrc, "lot:apply-code-patch", "page.tsx must listen for chat DiffViewer Accept sync events");
+    assertIncludes(pageSrc, "hasExplicitNonCodingIntent", "page.tsx must prevent /web and /deep from hijacking back to coding agent");
+    assertIncludes(pageSrc, "lot_ide_session_v1_", "page.tsx must persist IDE sessions per conversation");
+
+    const cleanMod = await loadContractModule<Record<string, any>>("components/cleanModelOutput.ts", [
+      "cleanModelOutput",
+    ]);
+    const cleanWeb = cleanMod.cleanModelOutput(
+      "Replit integrates with third-party services (Stripe, OpenAI, Twitter) and uses OpenAI and Anthropic models.",
+      "Replit integrations"
+    );
+    assertIncludes(cleanWeb.cleanMarkdown, "Stripe, OpenAI, Twitter", "cleanModelOutput must preserve factual entity names in web text");
+
+    const bundlerMod = await loadContractModule<Record<string, any>>("lib/ide/previewBundler.ts", [
+      "assemblePreviewBundle",
+    ]);
+    const htmlPreview = bundlerMod.assemblePreviewBundle({
+      "index.html": { path: "index.html", content: "<!DOCTYPE html><html><body><h1>Tip Calc</h1></body></html>", language: "html" },
+    });
+    assertIncludes(htmlPreview.srcDoc, "data-lot-contrast-base", "HTML preview must inject readable base contrast defaults");
   },
 });
 

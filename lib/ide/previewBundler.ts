@@ -246,10 +246,36 @@ function buildMultiFileReactRuntime(
     return null;
   }
 
+  function createFallbackModule(request) {
+    // Graceful React component/icon proxy so third-party packages like lucide-react never crash the preview
+    if (typeof Proxy === 'function' && window.React) {
+      return new Proxy({}, {
+        get: function(_target, prop) {
+          if (prop === '__esModule') return true;
+          if (prop === 'default') return function FallbackDefault(props) {
+            return window.React.createElement('span', { style: { display: 'inline-flex', alignItems: 'center' } }, props && props.children ? props.children : null);
+          };
+          return function FallbackIconOrExport(props) {
+            return window.React.createElement('span', {
+              'data-lot-module': request,
+              'data-lot-export': String(prop),
+              className: props && props.className ? props.className : undefined,
+              style: { display: 'inline-block', width: '1em', height: '1em', borderRadius: '2px', border: '1px solid currentColor', opacity: 0.65 }
+            });
+          };
+        }
+      });
+    }
+    return {};
+  }
+
   function requireModule(fromPath, request) {
     var resolved = resolveModule(fromPath, request);
     if (!resolved) {
       if (request.slice(-4) === '.css') return {};
+      if (request.indexOf('.') !== 0 && request.indexOf('@/') !== 0 && request.indexOf('/') !== 0) {
+        return createFallbackModule(request);
+      }
       throw new Error('Cannot resolve module "' + request + '" from "' + fromPath + '"');
     }
     if (resolved === '__react__') return window.React;
@@ -440,9 +466,14 @@ export function assemblePreviewBundle(
     return `<script data-lot-file="${p}">\n${content}\n</script>`;
   });
 
+  // Ensure unstyled HTML apps always have readable high-contrast base styling while staying overrideable
+  const defaultContrastBase = entryHtmlPath
+    ? `<style data-lot-contrast-base>html, body { background-color: #ffffff; color: #111827; font-family: system-ui, -apple-system, sans-serif; }</style>`
+    : "";
+
   const srcDoc = injectIntoHeadAndBody(
     cleanedHtml,
-    [bridgeScript, ...cssTags],
+    [defaultContrastBase, bridgeScript, ...cssTags],
     jsTags
   );
 

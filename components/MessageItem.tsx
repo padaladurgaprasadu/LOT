@@ -84,8 +84,8 @@ export function cleanAndNormalizeMarkdown(content: string): string {
 
   // 0b. Extract/Strip [HERO: Entity Name] tag anywhere in prose (including optional heading prefix)
   formatted = formatted
-    .replace(/(?:^|\n)[ \t]*(?:#{1,6}[ \t]*)?\[HERO:\s*[^\]]+\]\s*/gim, "\n")
-    .replace(/\[HERO:\s*[^\]]+\]\s*/gim, "")
+    .replace(/(?:^|\n)[ \t]*(?:#{1,6}[ \t]*)?\[HERO?:\s*[^\]]+\]\s*/gim, "\n")
+    .replace(/\[HERO?:\s*[^\]]+\]\s*/gim, "")
     .trim();
 
   // 0. Strip opening echo heading — model sometimes starts with a heading that is

@@ -123,15 +123,61 @@ export default function Home() {
     createInitialIdeSessionState()
   );
   const ideSessionRef = useRef<IdeAgentSessionState>(ideSession);
+  const activeConvIdRef = useRef<string | null>(null);
+  const persistIdeToStorage = useCallback(
+    (convId: string | null, state: IdeAgentSessionState) => {
+      if (typeof window === "undefined" || !convId) return;
+      try {
+        const key = `lot_ide_session_v1_${convId}`;
+        const hasContent =
+          Object.keys(state.files || {}).length > 0 ||
+          Object.keys(state.fileDiffs || {}).length > 0 ||
+          (state.planSteps || []).length > 0;
+        if (!hasContent) {
+          localStorage.removeItem(key);
+          return;
+        }
+        const compact: IdeAgentSessionState = {
+          ...state,
+          timeline: (state.timeline || []).slice(-40),
+          transactions: (state.transactions || []).slice(-8),
+        };
+        localStorage.setItem(key, JSON.stringify(compact));
+      } catch {}
+    },
+    []
+  );
+  const restoreIdeFromStorage = useCallback(
+    (convId: string | null): IdeAgentSessionState => {
+      if (typeof window === "undefined" || !convId) {
+        return createInitialIdeSessionState();
+      }
+      try {
+        const raw = localStorage.getItem(`lot_ide_session_v1_${convId}`);
+        if (!raw) return createInitialIdeSessionState();
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === "object" && parsed.files) {
+          return {
+            ...createInitialIdeSessionState(),
+            ...parsed,
+            pendingHitl: null,
+          };
+        }
+      } catch {}
+      return createInitialIdeSessionState();
+    },
+    []
+  );
   const updateIdeSession = useCallback(
     (updater: (prev: IdeAgentSessionState) => IdeAgentSessionState) => {
       setIdeSession((prev) => {
         const next = updater(prev);
         ideSessionRef.current = next;
+        persistIdeToStorage(activeConvIdRef.current, next);
         return next;
       });
     },
-    []
+    [persistIdeToStorage]
   );
   const [isAgentWorkspaceOpen, setIsAgentWorkspaceOpen] = useState<boolean>(false);
   const [isBrowserAgentOpen, setIsBrowserAgentOpen] = useState<boolean>(false);
@@ -668,11 +714,33 @@ export default function Home() {
 
   // Active conversation helper
   const activeConversation = conversations.find((c) => c.id === activeConvId) || null;
+  useEffect(() => {
+    activeConvIdRef.current = activeConvId;
+  }, [activeConvId]);
+
+  // Restore saved IDE workspace for the active conversation on initial load / reload
+  const initialIdeRestoredRef = useRef<boolean>(false);
+  useEffect(() => {
+    if (initialIdeRestoredRef.current || !activeConvId) return;
+    initialIdeRestoredRef.current = true;
+    const restored = restoreIdeFromStorage(activeConvId);
+    if (Object.keys(restored.files || {}).length > 0) {
+      ideSessionRef.current = restored;
+      setIdeSession(restored);
+    }
+  }, [activeConvId, restoreIdeFromStorage]);
 
   // Conversations operations
   const handleSelectConversation = (id: string) => {
+    activeConvIdRef.current = id;
     setActiveConvId(id);
     setStoredCurrentConvId(id);
+    const restored = restoreIdeFromStorage(id);
+    ideSessionRef.current = restored;
+    setIdeSession(restored);
+    setVerificationReport(null);
+    setAutoHealAttempts(0);
+    setIsAgentWorkspaceOpen(Object.keys(restored.files || {}).length > 0);
     setEditingMessageId(null);
     setInputDraft("");
     setSidebarOpen(false);
@@ -1092,6 +1160,7 @@ export default function Home() {
       };
       targetConvId = newConv.id;
       currentConv = newConv;
+      activeConvIdRef.current = newConv.id;
       setActiveConvId(newConv.id);
       setStoredCurrentConvId(newConv.id);
       setConversations((prev) => {
@@ -1181,13 +1250,16 @@ export default function Home() {
 
     // Entity Hero background check (Only for real physical entities, places, and people — NEVER for code/tech or Goldfish reviews)
     if (!options?.goldfishReview && !isTechnicalQuery && content.trim().length > 2 && content.trim().length < 80) {
-      fetch("/api/entity-hero", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ query: content.trim() }),
-        signal: controller.signal,
-      })
-        .then((res) => res.json())
+      getAuthHeaders()
+        .then((heroAuthHeaders) =>
+          fetch("/api/entity-hero", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", ...heroAuthHeaders },
+            body: JSON.stringify({ query: content.trim() }),
+            signal: controller.signal,
+          })
+        )
+        .then((res) => (res.ok ? res.json() : null))
         .then((data) => {
           if (data && data.hero) {
             resolvedHeroData = data.hero;
@@ -1221,16 +1293,27 @@ export default function Home() {
       // Check if this is an autonomous coding agent query or self-healing patch
       const isAutoHealTurn = content.startsWith("[AUTONOMOUS SELF-HEAL]");
       const hasCoderPrefix = /^\s*(?:\[Coder Mode\]:|\/code(?:\s|$))/i.test(content);
+      const hasExplicitNonCodingIntent =
+        Boolean(options?.forceWebSearch) ||
+        Boolean(options?.deepResearch) ||
+        Boolean(options?.editorialDiagram) ||
+        Boolean(options?.goldfishReview) ||
+        /^\s*\/(?:web|deep|editorial|diagram|review|remember)\b/i.test(content);
+      const hasCodingMarkup = /<lot(?:Diff|File)\b/i.test(content);
+      const isFollowUpEdit =
+        Object.keys(currentAgentFiles).length > 0 &&
+        !hasExplicitNonCodingIntent &&
+        !likelyWebQuery;
       const isCodingAgentQuery =
         isAutoHealTurn ||
         hasCoderPrefix ||
-        /\b(build|create|code|make|develop|implement|write|generate|refactor|debug)\s+(?:a|an|the|my|this|that|some)?\s*(?:[a-z0-9._-]+\s+){0,4}?\b(app|web\s*app|game|tool|timer|calculator|dashboard|site|website|ui|component|page|project|button|helper|hook|function|class|script|module|service|endpoint|form|card|modal|table|chart|widget|unit\s*test)\b/i.test(
-          content
-        ) ||
-        /^\s*(?:refactor|debug)\b/i.test(content) ||
-        content.includes("<lotDiff>") ||
-        content.includes("<lotFile>") ||
-        Object.keys(currentAgentFiles).length > 0;
+        hasCodingMarkup ||
+        (!hasExplicitNonCodingIntent &&
+          (/\b(build|create|code|make|develop|implement|write|generate|refactor|debug)\s+(?:a|an|the|my|this|that|some)?\s*(?:[a-z0-9._-]+\s+){0,4}?\b(app|web\s*app|game|tool|timer|calculator|dashboard|site|website|ui|component|page|project|button|helper|hook|function|class|script|module|service|endpoint|form|card|modal|table|chart|widget|unit\s*test)\b/i.test(
+            content
+          ) ||
+            /^\s*(?:refactor|debug)\b/i.test(content) ||
+            isFollowUpEdit));
 
       if (isAutoHealTurn) {
         setAutoHealAttempts((prev) => prev + 1);
@@ -1479,10 +1562,7 @@ export default function Home() {
           incomingTokenQueue = incomingTokenQueue.slice(step);
           displayedContent += slice;
 
-          const isAgentMarkup =
-            displayedContent.includes("<lotPlan>") ||
-            displayedContent.includes("<lotFile>") ||
-            displayedContent.includes("<lotDiff>");
+          const isAgentMarkup = /<lot(?:Plan|File|Diff)\b/i.test(displayedContent);
 
           let cleanContent: string;
           if (isAgentMarkup) {
@@ -1494,6 +1574,7 @@ export default function Home() {
                 return res.nextState;
               });
               cleanContent = legacyClean;
+              setIsAgentWorkspaceOpen(true);
             } else {
               cleanContent = applyLegacyMarkupToSession(
                 ideSessionRef.current,
@@ -1518,7 +1599,9 @@ export default function Home() {
                   m.id === assistantMessageId
                     ? {
                         ...m,
-                        content: cleanContent || (extractedReasoning ? "" : displayedContent),
+                        content: isAgentMarkup
+                          ? cleanContent
+                          : cleanContent || (extractedReasoning ? "" : displayedContent),
                         reasoning: extractedReasoning || m.reasoning,
                         heroImage: m.heroImage || resolvedHeroData || undefined,
                       }
@@ -1820,10 +1903,7 @@ export default function Home() {
               if (m.id === assistantMessageId) {
                 const thinkMatch = streamedRaw.match(/<think>([\s\S]*?)(?:<\/think>|$)/i);
                 const finalReasoning = thinkMatch ? thinkMatch[1].trim() : m.reasoning || "";
-                const isAgentMarkup =
-                  streamedRaw.includes("<lotPlan>") ||
-                  streamedRaw.includes("<lotFile>") ||
-                  streamedRaw.includes("<lotDiff>");
+                const isAgentMarkup = /<lot(?:Plan|File|Diff)\b/i.test(streamedRaw);
                 const finalContent = isAgentMarkup
                   ? applyLegacyMarkupToSession(ideSessionRef.current, streamedRaw)
                       .cleanChatText
@@ -1832,7 +1912,14 @@ export default function Home() {
                       .trim();
                 return {
                   ...m,
-                  content: finalContent || (finalReasoning ? "(Reasoning complete)" : streamedRaw) || "Hello! I am LOT. How can I assist you today?",
+                  content:
+                    finalContent ||
+                    (isAgentMarkup
+                      ? "Workspace updated. Inspect live files & preview in LOT CODE."
+                      : finalReasoning
+                      ? "(Reasoning complete)"
+                      : streamedRaw) ||
+                    "Hello! I am LOT. How can I assist you today?",
                   reasoning: finalReasoning,
                   heroImage: m.heroImage || resolvedHeroData || undefined,
                 };
@@ -1850,15 +1937,11 @@ export default function Home() {
       });
 
       // Ensure final legacy markup files are parsed into workspace if structured events were absent
-      if (
-        !receivedStructuredCodingEvents &&
-        (streamedRaw.includes("<lotPlan>") ||
-          streamedRaw.includes("<lotFile>") ||
-          streamedRaw.includes("<lotDiff>"))
-      ) {
+      if (!receivedStructuredCodingEvents && /<lot(?:Plan|File|Diff)\b/i.test(streamedRaw)) {
         updateIdeSession(
           (prev) => applyLegacyMarkupToSession(prev, streamedRaw).nextState
         );
+        setIsAgentWorkspaceOpen(true);
       }
 
       // Maintain active mode classification without side canvas
@@ -1932,6 +2015,7 @@ export default function Home() {
               ...authHeaders,
             },
             body: JSON.stringify({
+              action: "rollback",
               decision: "rollback",
               transactionId: topTx.transactionId,
               filePath: targetPath,
@@ -2109,10 +2193,13 @@ export default function Home() {
       supabase?.auth.signOut().catch(() => {});
       fetch("/api/auth/signout", { method: "POST" }).catch(() => {});
       userIdRef.current = null;
+      activeConvIdRef.current = null;
       setUser(null);
       setLocalUser(null);
       setUserProfile(DEFAULT_USER);
       setStoredUserProfile(DEFAULT_USER);
+      setIsAgentWorkspaceOpen(false);
+      updateIdeSession(() => createInitialIdeSessionState());
       setSyncStatus("idle");
       setSyncError(null);
       setAuthReason("You have signed out. Sign in to continue.");
@@ -2135,7 +2222,7 @@ export default function Home() {
         onClose={() => setSidebarOpen(false)}
         activeMode={activeMode}
         onSelectMode={handleSelectMode}
-        conversations={conversations}
+        conversations={isAuthenticated ? conversations : []}
         activeConvId={activeConvId}
         onSelectConversation={handleSelectConversation}
         onNewChat={handleNewChat}
@@ -2203,7 +2290,7 @@ export default function Home() {
                 mode={activeMode}
                 onSelectMode={handleSelectMode}
                 messages={
-                  activeConversation && Array.isArray(activeConversation.messages)
+                  isAuthenticated && activeConversation && Array.isArray(activeConversation.messages)
                     ? activeConversation.messages.filter(Boolean)
                     : []
                 }
@@ -2244,10 +2331,7 @@ export default function Home() {
           </div>
 
           {/* LOT Super-Agent Closed-Loop IDE Workspace */}
-          {(isAgentWorkspaceOpen ||
-            Object.keys(agentFiles).length > 0 ||
-            agentPlanSteps.length > 0 ||
-            ideSession.timeline.length > 0) && (
+          {isAgentWorkspaceOpen && (
             <LotAgentIDE
               files={agentFiles}
               diffs={agentDiffs}
@@ -2264,13 +2348,24 @@ export default function Home() {
               fallbackUsed={Boolean(ideSession.fallbackUsed)}
               autoHealAttempts={autoHealAttempts}
               maxAutoHealAttempts={2}
-              onHitlResolved={(requestId) => {
+              onHitlResolved={(requestId, decision) => {
                 updateIdeSession((prev) => ({
                   ...prev,
                   pendingHitl:
                     prev.pendingHitl?.requestId === requestId
                       ? null
                       : prev.pendingHitl,
+                  timeline: [
+                    ...prev.timeline,
+                    {
+                      type: "thought",
+                      message:
+                        decision === "approve"
+                          ? `Stage-2 HITL action approved (${requestId}).`
+                          : `Stage-2 HITL action rejected (${requestId}).`,
+                      timestamp: Date.now(),
+                    },
+                  ],
                 }));
               }}
               onUpdateFile={(path, content) => {
@@ -2298,9 +2393,6 @@ export default function Home() {
               }}
               onClose={() => {
                 setIsAgentWorkspaceOpen(false);
-                updateIdeSession(() => createInitialIdeSessionState());
-                setVerificationReport(null);
-                setAutoHealAttempts(0);
               }}
             />
           )}

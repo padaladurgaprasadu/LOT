@@ -18,8 +18,12 @@ const ALLOWED_HERO_TYPES = new Set([
 const WATERMARK_LINE_RE =
   /^(?:web\s+grounded|powered\s+by|generated\s+by|model:|provider:)[^\n]*(?:nvidia|nemotron|deepseek|llama|groq|openai|gpt-?4|anthropic|claude|google|gemini|qwen|cursor|pollinations|chatgpt|minimax|browser-use)[^\n]*$/gim;
 
+// Strip leaked self-identification / upstream provider attribution clauses without corrupting factual brand mentions (e.g., "Stripe, OpenAI, Twitter").
+const WATERMARK_ATTRIBUTION_RE =
+  /\b(?:(?:powered|generated|trained|developed|built|created)\s+by|via|using)\s+(?:NVIDIA\s+NIM|Groq|OpenAI(?:\s+GPT-?4o?)?|Anthropic(?:\s+Claude(?:\s+[\d.]+)?)?|Google\s+Gemini|Pollinations(?:\.AI)?|ChatGPT)(?:\s+(?:and|or|,|using|via)\s+(?:NVIDIA\s+NIM|Nemotron(?:\s*[-–]?\s*[\d.a-z]+)*|DeepSeek[-\s]*R1|Llama[-\s]*3\.3[-\s]*70B|Groq|OpenAI(?:\s+GPT-?4o?)?|GPT-?4o?|Anthropic(?:\s+Claude(?:\s+[\d.]+)?)?|Claude(?:\s+[\d.]+)?|Google\s+Gemini|Gemini(?:\s+[\d.]+\s+\w+)?|Qwen[-\s]*2\.5[-\s]*Coder|Cursor\s+Diff|Pollinations(?:\.AI)?|ChatGPT))*/gi;
+
 const WATERMARK_TOKEN_RE =
-  /\b(?:NVIDIA\s+NIM|Nemotron(?:\s*[-–]?\s*[\d.a-z]+)*|DeepSeek[-\s]*R1|Llama[-\s]*3\.3[-\s]*70B|Groq|OpenAI|GPT-4o?|Anthropic|Claude(?:\s+[\d.]+)?|Google\s+Gemini|Gemini(?:\s+[\d.]+\s+\w+)?|Qwen[-\s]*2\.5[-\s]*Coder|Cursor\s+Diff|Pollinations\.AI|Pollinations|ChatGPT)\b/gi;
+  /\b(?:NVIDIA\s+NIM|Nemotron(?:\s*[-–]?\s*[\d.a-z]+)*|DeepSeek[-\s]*R1|Llama[-\s]*3\.3[-\s]*70B|OpenAI\s+GPT-?4o?|GPT-?4o?|Google\s+Gemini|Qwen[-\s]*2\.5[-\s]*Coder|Cursor\s+Diff|Pollinations\.AI|Pollinations)\b/gi;
 
 const HINGLISH_PROSE_TOKEN_RE =
   /\b(?:bhai|yaar|bilkul|mast|karo|dekho|kya\s+hota(?:\s+hai)?|likho|samjhao|achha|theek\s+hai|aapka|isko|ye\s+code)\b/gi;
@@ -35,7 +39,9 @@ function sanitizeNonCodeProse(text: string): string {
       }
       let out = segment
         .replace(WATERMARK_LINE_RE, "")
+        .replace(WATERMARK_ATTRIBUTION_RE, "by LOT AI")
         .replace(WATERMARK_TOKEN_RE, "LOT AI")
+        .replace(/\bby\s+by\s+LOT\s+AI\b/gi, "by LOT AI")
         .replace(INDIC_PROSE_CHAR_RE, "");
 
       if (HINGLISH_PROSE_TOKEN_RE.test(out)) {
@@ -140,15 +146,15 @@ export function cleanModelOutput(
     }
     text = text.replace(/\[LOT_SOURCES\][\s\S]*$/, "");
 
-    // 3. Extract and Strip [HERO: ...] tag (anywhere in non-code text)
+    // 3. Extract and Strip [HERO: ...] tag (anywhere in non-code text; tolerates rare [HER: ...] typo)
     let heroEntity: string | null = null;
-    const heroMatch = text.match(/\[HERO:\s*([^\]]+)\]/i);
+    const heroMatch = text.match(/\[HERO?:\s*([^\]]+)\]/i);
 
     if (heroMatch) {
       const rawTag = heroMatch[1].trim();
       text = text
-        .replace(/(?:^|\n)[ \t]*(?:#{1,6}[ \t]*)?\[HERO:\s*[^\]]+\]\s*/gi, "\n")
-        .replace(/\[HERO:\s*[^\]]+\]\s*/gi, "")
+        .replace(/(?:^|\n)[ \t]*(?:#{1,6}[ \t]*)?\[HERO?:\s*[^\]]+\]\s*/gi, "\n")
+        .replace(/\[HERO?:\s*[^\]]+\]\s*/gi, "")
         .trim();
 
       if (rawTag.toUpperCase() !== "NONE") {

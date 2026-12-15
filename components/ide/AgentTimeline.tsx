@@ -90,9 +90,10 @@ export const AgentTimeline: React.FC<AgentTimelineProps> = ({
           ...authHeaders,
         },
         body: JSON.stringify({
-          requestId: pendingHitl.requestId,
+          action: decision,
           decision,
           approved: decision === "approve",
+          requestId: pendingHitl.requestId,
           toolName: pendingHitl.toolName,
           target: pendingHitl.target,
           transactionId,
