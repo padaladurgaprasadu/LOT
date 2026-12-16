@@ -1223,6 +1223,118 @@ registerTest({
   },
 });
 
+registerTest({
+  id: "T6-15",
+  tier: TIER_6,
+  feature: "Hugging Face 6-Stage Coding Agent (HF Router, Graph Context, Triage & Critic Gate)",
+  description:
+    "resolveNativeToolCandidates supports HF router + X-HF-Session-Id/reasoning_effort, querySymbolGraph returns callers/deps, triageCodingTask & evaluateCriticGate route clean_output vs local_fix vs rollback",
+  fn: async () => {
+    const nativeMod = await import("@/lib/agent/nativeToolClient");
+    const repoMapMod = await import("@/lib/ast/repoMapEngine");
+    const stagesMod = await import("@/lib/agent/codingPipelineStages");
+    const { executeTwoStageOrDirect } = {
+      executeTwoStageOrDirect: await import("@/lib/agent/hitlGate"),
+    };
+
+    // 1. Hugging Face Inference Providers candidate & X-HF-Session-Id / reasoning_effort forwarding
+    const hfRes = await withEnvOverrides({ HF_TOKEN: "hf_test_token_t6_15" }, async () => {
+      const candidates = nativeMod.resolveNativeToolCandidates({ preferredProvider: "huggingface" });
+      assert(candidates.some((c) => c.provider === "huggingface"), "Expected huggingface candidate when HF_TOKEN is set");
+      const hfCandidate = candidates.find((c) => c.provider === "huggingface")!;
+      assert(
+        hfCandidate.endpointUrl.includes("https://router.huggingface.co/v1/chat/completions"),
+        "HF candidate must use router.huggingface.co endpoint"
+      );
+
+      let seenHeaders: Record<string, string> = {};
+      let seenBody: any = null;
+      const mockFetch: typeof fetch = async (_url, init) => {
+        seenHeaders = Object.fromEntries(new Headers(init?.headers).entries());
+        seenBody = JSON.parse(String(init?.body || "{}"));
+        return new Response(
+          JSON.stringify({
+            choices: [{ finish_reason: "stop", message: { content: "OK", tool_calls: [] } }],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      };
+
+      await nativeMod.completeWithNativeTools({
+        messages: [{ role: "user", content: "Ping HF router" }],
+        provider: "huggingface",
+        sessionId: "hf-session-uuid-1234",
+        reasoningEffort: "low",
+        fetchFn: mockFetch,
+      });
+      return { seenHeaders, seenBody };
+    });
+
+    assertEqual(hfRes.seenHeaders["x-hf-session-id"], "hf-session-uuid-1234");
+    assertEqual(hfRes.seenBody?.reasoning_effort, "low");
+
+    // 2. Stage 2 Graph Context (querySymbolGraph + READ tier HITL allow)
+    const graphFiles = {
+      "src/math.ts": { path: "src/math.ts", content: "export function add(a: number, b: number) { return a + b; }\n" },
+      "src/app.ts": { path: "src/app.ts", content: "import { add } from './math';\nexport function run() { return add(1, 2); }\n" },
+    };
+    const graphRes = repoMapMod.querySymbolGraph(graphFiles, { target: "add" });
+    assert(graphRes.focalNodes.length >= 1, "Expected focal symbol 'add'");
+    assert(graphRes.formattedSummary.includes("src/math.ts"), "Graph summary must include src/math.ts");
+
+    const hitlGraph = executeTwoStageOrDirect.evaluateTwoStage(
+      { toolName: "query_graph", args: { target: "add" } },
+      { mode: "act" }
+    );
+    assertEqual(hitlGraph.decision, "ALLOW", "query_graph read tool must be ALLOWed");
+
+    // 3. Stage 1 Triage & Stage 5 Critic Gate routing
+    const localTriage = stagesMod.triageCodingTask({
+      prompt: "Fix typo in button label",
+      mode: "act",
+      targetFiles: ["components/Btn.tsx"],
+    });
+    assertEqual(localTriage.scope, "local_edit");
+    assertEqual(localTriage.recommendedEffort, "low");
+
+    const archTriage = stagesMod.triageCodingTask({
+      prompt: "Refactor auth database pipeline across multiple modules",
+      mode: "act",
+      targetFiles: ["a.ts", "b.ts", "c.ts"],
+    });
+    assertEqual(archTriage.scope, "multi_file_arch");
+    assertEqual(archTriage.recommendedEffort, "high");
+
+    const cleanCritic = stagesMod.evaluateCriticGate({
+      filePath: "src/app.ts",
+      proposedCode: "export const ok = true;\n",
+      verification: { status: "passed", syntaxOk: true, lintTypecheckOk: true, testsOk: true, attempts: 1, errors: [] },
+    });
+    assertEqual(cleanCritic.action, "clean_output");
+
+    const localCritic = stagesMod.evaluateCriticGate({
+      filePath: "src/app.ts",
+      proposedCode: "export const x = 1;\n",
+      verification: { status: "failed", syntaxOk: true, lintTypecheckOk: false, testsOk: false, attempts: 1, errors: ["Expected 2 got 1"] },
+    });
+    assertEqual(localCritic.action, "local_fix");
+
+    const rollbackCritic = stagesMod.evaluateCriticGate({
+      filePath: "src/app.ts",
+      proposedCode: "export const x = 1;\n",
+      verification: {
+        status: "failed",
+        syntaxOk: true,
+        lintTypecheckOk: false,
+        testsOk: false,
+        attempts: 1,
+        errors: ["Module './math' has no exported member 'missingFn'"],
+      },
+    });
+    assertEqual(rollbackCritic.action, "rollback");
+  },
+});
+
 // Support standalone execution: `npx tsx tests/e2e_coding_agent/tier6_full_platform.test.ts`
 const invokedDirectly =
   typeof process !== "undefined" &&

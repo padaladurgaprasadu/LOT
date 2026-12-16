@@ -20,7 +20,8 @@
 import { LotAgentMode, LOT_MODES } from "../agent/modes";
 import { LotCodeWorkspace, PatchResult } from "../agent/lotCodeWorkspace";
 import { completeWithModel, ChatMessage } from "../agent/modelClient";
-import { generateRepoMap, type TopSymbolSummary } from "../ast/repoMapEngine";
+import { generateRepoMap, querySymbolGraph, type TopSymbolSummary } from "../ast/repoMapEngine";
+import { evaluateCriticGate, triageCodingTask } from "../agent/codingPipelineStages";
 import { AgentWorkspace, isAgentWorkspace } from "../workspace/types";
 import { VirtualWorkspace } from "../workspace/virtualWorkspace";
 import { evaluateTwoStage } from "../agent/hitlGate";
@@ -184,6 +185,8 @@ export interface LotCodeRunConfig {
   totalBudgetMs?: number;
   mcpConfig?: McpRuntimeConfig;
   learnedHints?: string[];
+  sessionId?: string;
+  hfToken?: string;
   complete?: (messages: ChatMessage[]) => Promise<string>;
 }
 
@@ -1419,7 +1422,13 @@ function parseAction(reply: string): ParsedAction {
   return parseActions(reply)[0];
 }
 
-const READ_ONLY_BATCH_ACTIONS = new Set(["read_file", "search_code", "search", "list_files"]);
+const READ_ONLY_BATCH_ACTIONS = new Set([
+  "read_file",
+  "search_code",
+  "search",
+  "list_files",
+  "query_graph",
+]);
 
 function buildStructuredCodingHunks(
   filePath: string,
@@ -1609,12 +1618,16 @@ function getReadOnlyToolArgs(act: ParsedAction, normalizedTool: string): Record<
       isRegex: act.isRegex,
     };
   }
+  if (normalizedTool === "query_graph") {
+    return { target: act.path || act.query || "" };
+  }
   return {};
 }
 
 function getReadOnlyToolMessage(act: ParsedAction, normalizedTool: string): string {
   if (normalizedTool === "read_file") return `Reading ${act.path || ""}`;
   if (normalizedTool === "search_code") return `Searching for "${act.query || ""}"`;
+  if (normalizedTool === "query_graph") return `Querying AST graph for "${act.path || act.query || ""}"`;
   return "Listing workspace files";
 }
 
@@ -1662,6 +1675,15 @@ export class LotCodeEngine {
       }
     }
 
+    const resolvedSessionId =
+      config.sessionId || config.transactionId || `lot_session_${Date.now()}`;
+    const resolvedHfToken = config.hfToken || config.mcpConfig?.hfToken;
+    const preTriage = triageCodingTask({
+      prompt: config.prompt,
+      mode: config.mode,
+      targetFiles: config.targetFiles,
+    });
+
     let nativeFallbackFlag = false;
     const defaultPerCallTimeoutMs = Math.min(12000, Math.max(4000, totalBudgetMs));
     const complete =
@@ -1673,6 +1695,9 @@ export class LotCodeEngine {
             maxTokens: 3072,
             timeoutMs: defaultPerCallTimeoutMs,
             totalTimeoutMs: Math.min(32000, totalBudgetMs),
+            sessionId: resolvedSessionId,
+            reasoningEffort: preTriage.recommendedEffort,
+            hfToken: resolvedHfToken,
             onTelemetry: (meta) => {
               if (meta.fallbackUsed) nativeFallbackFlag = true;
             },
@@ -1695,6 +1720,9 @@ export class LotCodeEngine {
               maxTokens: 2048,
               timeoutMs: defaultPerCallTimeoutMs,
               totalTimeoutMs: Math.min(24000, totalBudgetMs),
+              sessionId: resolvedSessionId,
+              reasoningEffort: "low",
+              hfToken: resolvedHfToken,
               allowSchemaFallback: false,
             });
             return res.content;
@@ -1922,6 +1950,16 @@ export class LotCodeEngine {
       speculativeHints: repoSpeculativeHints,
     } = await buildSpeculativeRepoContext(config.prompt, config.targetFiles, fileList, ws);
 
+    const triage = triageCodingTask({
+      prompt: config.prompt,
+      mode: config.mode,
+      targetFiles: config.targetFiles,
+      workspaceFileCount: fileList.length,
+    });
+    const triageSpecHint =
+      `STAGE 1 TRIAGE & SPEC (${triage.scope}, reasoning_effort=${triage.recommendedEffort}): ${triage.specSummary}\n` +
+      `Graph tool available: <action name="query_graph" path="<symbolOrFile>"></action> (finds AST callers & dependencies).`;
+
     const learnedSkillBlock =
       Array.isArray(config.learnedHints) && config.learnedHints.length > 0
         ? `VERIFIED CODING SKILLS FROM PRIOR SESSIONS:\n${config.learnedHints
@@ -1929,7 +1967,9 @@ export class LotCodeEngine {
             .map((rule, idx) => `${idx + 1}. ${String(rule).slice(0, 240)}`)
             .join("\n")}`
         : "";
-    const speculativeHints = [learnedSkillBlock, repoSpeculativeHints].filter(Boolean).join("\n\n");
+    const speculativeHints = [triageSpecHint, learnedSkillBlock, repoSpeculativeHints]
+      .filter(Boolean)
+      .join("\n\n");
 
     const repoMap = clip(rawRepoMap, 4000);
     const displayedFiles =
@@ -1987,6 +2027,8 @@ export class LotCodeEngine {
     let malformedStreak = 0;
     let iterations = 0;
     let traceRegatherCount = 0;
+    const failuresByFile = new Map<string, number>();
+    const alreadyRolledBackFiles = new Set<string>();
     let latestVerification: DiffVerificationSummary | undefined;
 
     const executeReadOnlyAction = async (
@@ -2050,6 +2092,27 @@ export class LotCodeEngine {
             ? clip(readRes.content, clipLimit)
             : readRes.error || `File not found: ${fp}`;
           return prefixLabel ? `${label}read_file(${fp}):\n${obs}` : obs;
+        }
+        if (normalizedBatchTool === "query_graph") {
+          const target = act.path || act.query || "";
+          const wsFiles = await ws.getWorkspaceFiles();
+          const structured: Record<string, { path: string; content: string }> = {};
+          for (const [p, content] of Object.entries(wsFiles)) {
+            structured[p] = { path: p, content };
+          }
+          const graphRes = querySymbolGraph(structured, { target });
+          const summaryMsg = `${graphRes.focalNodes.length} symbol(s), ${graphRes.callers.length} caller(s), ${graphRes.dependencies.length} dep(s)`;
+          emit({
+            type: "tool_result",
+            callId,
+            toolName: "query_graph",
+            ok: true,
+            outputSummary: summaryMsg,
+            message: summaryMsg,
+          });
+          return prefixLabel
+            ? `${label}query_graph("${target}"):\n${clip(graphRes.formattedSummary, clipLimit)}`
+            : clip(graphRes.formattedSummary, clipLimit);
         }
         const q = act.query || "";
         const searchRes = await searchCodeTool(
@@ -2496,33 +2559,70 @@ export class LotCodeEngine {
                 verification: stagedVerification,
               });
 
+              const critic = evaluateCriticGate({
+                filePath: canonical,
+                proposedCode: finalContent,
+                verification: stagedVerification,
+                priorFailuresOnFile: failuresByFile.get(canonical) ?? 0,
+                alreadyRolledBack: alreadyRolledBackFiles.has(canonical),
+              });
+
               if (!stagedVerification.syntaxOk) {
+                failuresByFile.set(canonical, (failuresByFile.get(canonical) ?? 0) + 1);
                 emit({ type: "error", message: `Syntax check failed for ${canonical}: ${stagedVerification.errors.join("; ")}` });
-                observation = `Pre-write syntax check failed for ${canonical}: ${stagedVerification.errors.join("; ")}. Inspect file syntax/imports via read_file or search_code and apply a corrected edit.`;
+                observation = `Pre-write syntax check failed for ${canonical}: ${stagedVerification.errors.join("; ")}. Inspect file syntax/imports via read_file or query_graph and apply a corrected edit.`;
                 break;
               }
 
-              // Stage-5 Superior AAG Loop: on non-syntax trace failure (typecheck/lint/tests),
-              // re-enter Context Gather with extracted symbols/files before surfacing a broken patch.
+              // Stage 5 Critic & Gate: route cleanly between Local Fix (-> Sandbox Edit)
+              // and Rollback (-> restore checkpoint & re-enter Graph Context).
               if (
-                stagedVerification.status === "failed" &&
-                traceRegatherCount < 1 &&
+                critic.action !== "clean_output" &&
+                traceRegatherCount < 2 &&
                 i + 1 < maxIterations &&
                 Date.now() - startTime < totalBudgetMs * 0.8
               ) {
                 traceRegatherCount++;
-                const errText = stagedVerification.errors.join(" | ");
-                const symbolRefs = Array.from(errText.matchAll(/'([A-Za-z_][A-Za-z0-9_]{1,40})'/g))
-                  .map((m) => m[1])
-                  .slice(0, 4);
-                const refHint = symbolRefs.length > 0 ? ` (check symbols: ${symbolRefs.join(", ")})` : "";
+                failuresByFile.set(canonical, (failuresByFile.get(canonical) ?? 0) + 1);
+                const refHint =
+                  critic.referencedSymbols.length > 0
+                    ? ` (check symbols: ${critic.referencedSymbols.join(", ")})`
+                    : "";
+
+                if (critic.action === "rollback") {
+                  alreadyRolledBackFiles.add(canonical);
+                  await rb.rollbackTransactionAsync(transactionId, ws).catch(() => {});
+                  let graphSummary = "";
+                  try {
+                    const wsFiles = await ws.getWorkspaceFiles();
+                    const structured: Record<string, { path: string; content: string }> = {};
+                    for (const [p, content] of Object.entries(wsFiles)) {
+                      structured[p] = { path: p, content };
+                    }
+                    const g = querySymbolGraph(structured, {
+                      target: critic.referencedSymbols[0] || canonical,
+                    });
+                    if (g.focalNodes.length > 0) {
+                      graphSummary = `\n${clip(g.formattedSummary, 900)}`;
+                    }
+                  } catch {
+                    // Best-effort AST caller lookup during rollback
+                  }
+                  emit({
+                    type: "thought",
+                    message: `Critic & Gate (Rollback -> Graph Context): Trace-driven re-gather for ${canonical} — ${critic.reason}`,
+                  });
+                  observation = `CRITIC ROLLBACK for ${canonical}: ${critic.reason}. Staged changes rolled back cleanly. Trace re-gather triggered: inspect callers/types via query_graph or read_file${refHint} before re-planning.${graphSummary}`;
+                  break;
+                }
+
                 emit({
                   type: "thought",
-                  message: `Trace-driven re-gather: verification failed on ${canonical}; gathering cross-file context${refHint} before re-patching.`,
+                  message: `Critic & Gate (Local fix): Trace-driven re-gather for ${canonical}${refHint} — ${critic.reason}`,
                 });
                 observation = `VERIFICATION FAILED for ${canonical}: ${stagedVerification.errors
                   .slice(0, 4)
-                  .join("; ")}. Trace re-gather triggered: inspect callers/types with search_code or read_file${refHint}, then emit a fixed patch.`;
+                  .join("; ")}. Local fix trace: inspect callers/types via query_graph, search_code, or read_file${refHint}, then emit a fixed patch.`;
                 break;
               }
             }

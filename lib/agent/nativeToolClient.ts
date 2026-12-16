@@ -8,7 +8,15 @@
  * Every result carries explicit `fallbackUsed` and `fallbackReason` metadata.
  */
 
-import { getNimApiKeyPool, NIM_BASE_URL, NIM_CODING_CANDIDATES, VERIFIED_NIM_MODELS } from "../intelligence/nimCatalog";
+import {
+  getHfTokenPool,
+  getNimApiKeyPool,
+  HF_CODING_CANDIDATES,
+  HF_ROUTER_BASE_URL,
+  NIM_BASE_URL,
+  NIM_CODING_CANDIDATES,
+  VERIFIED_NIM_MODELS,
+} from "../intelligence/nimCatalog";
 import type { ChatMessage } from "./modelClient";
 import { getToolDefinitions } from "./tools";
 import type { ToolSchema } from "./tools/types";
@@ -54,7 +62,7 @@ export interface NativeToolMessage {
 }
 
 export interface NativeProviderCandidate {
-  provider: "nvidia" | "deepseek" | "groq" | "openrouter";
+  provider: "nvidia" | "huggingface" | "deepseek" | "groq" | "openrouter";
   model: string;
   endpointUrl: string;
   apiKey: string;
@@ -85,6 +93,12 @@ export interface NativeToolRequestOptions {
   provider?: NativeProviderCandidate["provider"];
   signal?: AbortSignal;
   fetchFn?: typeof fetch;
+  /** Stable per-conversation UUID forwarded as `X-HF-Session-Id` for sticky HF prompt caching. */
+  sessionId?: string;
+  /** Optional reasoning intensity forwarded to providers supporting `reasoning_effort`. */
+  reasoningEffort?: "minimal" | "none" | "low" | "medium" | "high" | "xhigh" | "max";
+  /** Optional user BYOK Hugging Face Inference token. */
+  hfToken?: string;
   /** If true and provider rejects `tools` parameter with HTTP 400, retry once without `tools` and flag `fallbackUsed: true`. */
   allowSchemaFallback?: boolean;
   onTextDelta?: (delta: string) => void;
@@ -120,9 +134,11 @@ function safeParseToolArgs(raw: string): Record<string, unknown> {
 export function resolveNativeToolCandidates(options?: {
   preferredProvider?: NativeProviderCandidate["provider"];
   preferredModel?: string;
+  hfToken?: string;
 }): NativeProviderCandidate[] {
   const candidates: NativeProviderCandidate[] = [];
   const nimKeys = getNimApiKeyPool();
+  const hfTokens = getHfTokenPool(options?.hfToken);
   const deepseekKey = (process.env.DEEPSEEK_API_KEY || "").trim();
   const groqKey = (process.env.GROQ_API_KEY || "").trim();
   const openrouterKey = (process.env.OPENROUTER_API_KEY || "").trim();
@@ -147,6 +163,27 @@ export function resolveNativeToolCandidates(options?: {
         model,
         endpointUrl: `${NIM_BASE_URL}/chat/completions`,
         apiKey: nimKeys[0],
+      });
+    }
+  }
+
+  if (hfTokens.length > 0) {
+    const preferCustomHfModel =
+      options?.preferredModel && options?.preferredProvider === "huggingface"
+        ? options.preferredModel
+        : undefined;
+    const hfModels = preferCustomHfModel
+      ? [preferCustomHfModel, ...HF_CODING_CANDIDATES]
+      : [...HF_CODING_CANDIDATES];
+    const seenHf = new Set<string>();
+    for (const model of hfModels) {
+      if (!model || seenHf.has(model)) continue;
+      seenHf.add(model);
+      candidates.push({
+        provider: "huggingface",
+        model,
+        endpointUrl: `${HF_ROUTER_BASE_URL}/chat/completions`,
+        apiKey: hfTokens[0],
       });
     }
   }
@@ -215,6 +252,9 @@ function buildRequestBody(
       body.parallel_tool_calls = options.parallelToolCalls;
     }
   }
+  if (candidate.provider === "huggingface" && options.reasoningEffort) {
+    body.reasoning_effort = options.reasoningEffort;
+  }
 
   return body;
 }
@@ -239,6 +279,8 @@ async function executeSingleCandidateNonStreaming(
     if (candidate.provider === "openrouter") {
       headers["HTTP-Referer"] = "https://lot-ai.org";
       headers["X-Title"] = "LOT AI Coding Engine";
+    } else if (candidate.provider === "huggingface" && options.sessionId) {
+      headers["X-HF-Session-Id"] = options.sessionId;
     }
 
     const res = await fetchFn(candidate.endpointUrl, {
@@ -312,6 +354,8 @@ async function executeSingleCandidateStreaming(
     if (candidate.provider === "openrouter") {
       headers["HTTP-Referer"] = "https://lot-ai.org";
       headers["X-Title"] = "LOT AI Coding Engine";
+    } else if (candidate.provider === "huggingface" && options.sessionId) {
+      headers["X-HF-Session-Id"] = options.sessionId;
     }
 
     const res = await fetchFn(candidate.endpointUrl, {
@@ -572,6 +616,9 @@ export function createLotCodeCompleteAdapter(options?: {
   maxTokens?: number;
   timeoutMs?: number;
   totalTimeoutMs?: number;
+  sessionId?: string;
+  reasoningEffort?: NativeToolRequestOptions["reasoningEffort"];
+  hfToken?: string;
   fetchFn?: typeof fetch;
   signal?: AbortSignal;
   onTelemetry?: (meta: Pick<NativeToolCompletionResult, "provider" | "model" | "nativeToolsUsed" | "fallbackUsed" | "fallbackReason">) => void;
@@ -590,6 +637,9 @@ export function createLotCodeCompleteAdapter(options?: {
       maxTokens: options?.maxTokens ?? 3072,
       timeoutMs: options?.timeoutMs ?? DEFAULT_NATIVE_ATTEMPT_TIMEOUT_MS,
       totalTimeoutMs: options?.totalTimeoutMs,
+      sessionId: options?.sessionId,
+      reasoningEffort: options?.reasoningEffort,
+      hfToken: options?.hfToken,
       fetchFn: options?.fetchFn,
       signal: options?.signal,
       allowSchemaFallback: true,

@@ -162,12 +162,12 @@ export const VerificationPanel: React.FC<VerificationPanelProps> = ({
           </div>
           <div className="grid grid-cols-2 sm:grid-cols-6 gap-1.5 text-[10px]">
             {[
-              "01 Skills + AST",
-              "02 Context Compress",
-              "03 Plan & Diff",
-              "04 Trace Re-Gather",
-              "05 Staged Verify",
-              "06 Skill Distill",
+              "01 Triage & Spec",
+              "02 Graph Context",
+              "03 Plan & Guard",
+              "04 Sandbox Edit",
+              "05 Critic & Gate",
+              "06 Clean Output",
             ].map((stage, idx) => (
               <div
                 key={stage}

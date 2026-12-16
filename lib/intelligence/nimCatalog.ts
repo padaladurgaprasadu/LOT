@@ -74,3 +74,45 @@ export function getNimApiKeyPool(): string[] {
   }
   return keys;
 }
+
+export const HF_ROUTER_BASE_URL =
+  (process.env.HF_ROUTER_BASE_URL || "https://router.huggingface.co/v1").replace(/\/+$/, "");
+
+/**
+ * Verified Open Coding, Triage & Embedding Models on Hugging Face Inference Providers
+ * (with Tools=Yes and Structured=Yes support).
+ */
+export const VERIFIED_HF_CODING_MODELS = {
+  PRIMARY_CODER: "deepseek-ai/DeepSeek-V4.1-Flash",
+  TRIAGE_CRITIC_FAST: "Qwen/Qwen4-35B-A3B",
+  TRIAGE_MINI: "thinkingmachines/Inkling-2-Mini",
+  ARCHITECT_CODER: "Qwen/Qwen3-Coder-480B-A35B-Instruct",
+  BACKUP_CODER: "zai-org/GLM-5.3-Flash",
+  EMBED_8B: "Qwen/Qwen3-Embedding-8B",
+} as const;
+
+export const HF_CODING_CANDIDATES = [
+  VERIFIED_HF_CODING_MODELS.PRIMARY_CODER,
+  VERIFIED_HF_CODING_MODELS.BACKUP_CODER,
+  VERIFIED_HF_CODING_MODELS.TRIAGE_CRITIC_FAST,
+  VERIFIED_HF_CODING_MODELS.ARCHITECT_CODER,
+] as const;
+
+export function getHfTokenPool(overrideToken?: string): string[] {
+  const rawList = [
+    overrideToken || "",
+    process.env.HF_TOKEN || "",
+    process.env.HUGGINGFACE_API_KEY || "",
+    process.env.HUGGING_FACE_HUB_TOKEN || "",
+  ];
+  const seen = new Set<string>();
+  const tokens: string[] = [];
+  for (const raw of rawList) {
+    const val = raw.trim();
+    if (val && !seen.has(val)) {
+      seen.add(val);
+      tokens.push(val);
+    }
+  }
+  return tokens;
+}

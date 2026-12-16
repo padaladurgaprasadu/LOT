@@ -73,7 +73,7 @@ const IGNORED_REASONING_KEYS = new Set([
   "autoapprove",
 ]);
 
-const READ_TOOLS = new Set(["read_file", "list_files", "search_code", "search", "repo_map"]);
+const READ_TOOLS = new Set(["read_file", "list_files", "search_code", "search", "repo_map", "query_graph"]);
 const WRITE_TOOLS = new Set(["edit_file", "create_file", "write_file", "apply_patch", "delete_file"]);
 const EXECUTE_TOOLS = new Set(["run_bash", "bash", "exec", "exec_command", "shell"]);
 const SUBAGENT_TOOLS = new Set(["spawn_subagent", "subagent"]);

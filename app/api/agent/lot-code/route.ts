@@ -226,6 +226,7 @@ export async function POST(req: NextRequest) {
           runVerification: typeof runVerification === "boolean" ? runVerification : undefined,
           useNativeTools: typeof useNativeTools === "boolean" ? useNativeTools : undefined,
           mcpConfig: mcpConfig as McpRuntimeConfig | undefined,
+          sessionId: typeof body?.sessionId === "string" ? body.sessionId : transactionId,
           onStreamEvent: enqueueEvent,
         });
       } catch (err: any) {

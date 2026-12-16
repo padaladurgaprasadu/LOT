@@ -11,7 +11,13 @@
  */
 
 import https from "node:https";
-import { NIM_CODING_CANDIDATES, VERIFIED_NIM_MODELS, getNimApiKeyPool } from "../intelligence/nimCatalog";
+import {
+  HF_CODING_CANDIDATES,
+  NIM_CODING_CANDIDATES,
+  VERIFIED_NIM_MODELS,
+  getHfTokenPool,
+  getNimApiKeyPool,
+} from "../intelligence/nimCatalog";
 
 export interface ChatMessage {
   role: "system" | "user" | "assistant";
@@ -115,7 +121,7 @@ export const LOT_CODING_MODELS = NIM_CODING_CANDIDATES;
 export const LOT_CODE_MODEL = process.env.LOT_CODE_MODEL || VERIFIED_NIM_MODELS.TOOLS_MULTIMODAL;
 
 export function isModelConfigured(): boolean {
-  return Boolean(getNimApiKeyPool().length > 0 || process.env.GROQ_API_KEY);
+  return Boolean(getNimApiKeyPool().length > 0 || getHfTokenPool().length > 0 || process.env.GROQ_API_KEY);
 }
 
 /**
@@ -132,6 +138,7 @@ export async function completeWithModel(messages: ChatMessage[], options: Comple
 
   const nimKeys = getNimApiKeyPool();
   const nvidiaKey = nimKeys[0];
+  const hfToken = getHfTokenPool()[0];
   const groqKey = process.env.GROQ_API_KEY;
 
   const providers: ProviderConfig[] = [];
@@ -148,6 +155,17 @@ export async function completeWithModel(messages: ChatMessage[], options: Comple
           label: `NVIDIA (${model})`,
         });
       }
+    }
+  }
+  if (hfToken) {
+    for (const hfModel of HF_CODING_CANDIDATES) {
+      providers.push({
+        hostname: "router.huggingface.co",
+        path: "/v1/chat/completions",
+        apiKey: hfToken,
+        model: hfModel,
+        label: `HuggingFace (${hfModel})`,
+      });
     }
   }
   if (groqKey) {

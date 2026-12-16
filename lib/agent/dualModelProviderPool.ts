@@ -15,12 +15,21 @@
  */
 
 import {
+  HF_ROUTER_BASE_URL,
   NIM_BASE_URL,
+  VERIFIED_HF_CODING_MODELS,
   VERIFIED_NIM_MODELS,
+  getHfTokenPool,
   getNimApiKeyPool,
 } from "@/lib/intelligence/nimCatalog";
 
-export type ProviderName = "deepseek" | "nvidia" | "groq" | "openrouter" | "sovereign";
+export type ProviderName =
+  | "deepseek"
+  | "nvidia"
+  | "huggingface"
+  | "groq"
+  | "openrouter"
+  | "sovereign";
 export type CircuitState = "CLOSED" | "OPEN" | "HALF_OPEN";
 
 export interface ProviderHealth {
@@ -66,6 +75,8 @@ export interface StreamCallbacks {
     reason: string;
   }) => void;
   signal?: AbortSignal;
+  sessionId?: string;
+  reasoningEffort?: "minimal" | "none" | "low" | "medium" | "high";
 }
 
 export interface ExecutionResult {
@@ -90,6 +101,11 @@ export const DEFAULT_PROVIDER_CONFIGS: Record<
   nvidia: {
     envKey: "NVIDIA_API_KEY",
     baseUrl: `${NIM_BASE_URL}/chat/completions`,
+    defaultHeaderKey: "Authorization",
+  },
+  huggingface: {
+    envKey: "HF_TOKEN",
+    baseUrl: `${HF_ROUTER_BASE_URL}/chat/completions`,
     defaultHeaderKey: "Authorization",
   },
   groq: {
@@ -137,6 +153,14 @@ export const DEFAULT_ARCHITECT_CASCADE: ModelCandidate[] = [
     priority: 4,
     baseUrl: `${NIM_BASE_URL}/chat/completions`,
     envKey: "NVIDIA_API_KEY",
+  },
+  {
+    provider: "huggingface",
+    model: VERIFIED_HF_CODING_MODELS.ARCHITECT_CODER,
+    role: "architect",
+    priority: 4,
+    baseUrl: `${HF_ROUTER_BASE_URL}/chat/completions`,
+    envKey: "HF_TOKEN",
   },
   {
     provider: "openrouter",
@@ -213,6 +237,14 @@ export const DEFAULT_EDITOR_CASCADE: ModelCandidate[] = [
     envKey: "NVIDIA_API_KEY",
   },
   {
+    provider: "huggingface",
+    model: VERIFIED_HF_CODING_MODELS.PRIMARY_CODER,
+    role: "editor",
+    priority: 6,
+    baseUrl: `${HF_ROUTER_BASE_URL}/chat/completions`,
+    envKey: "HF_TOKEN",
+  },
+  {
     provider: "openrouter",
     model: "meta-llama/llama-3.3-70b-instruct",
     role: "editor",
@@ -242,6 +274,7 @@ export class CircuitBreakerRegistry {
     this.health = {
       deepseek: this.createInitialHealth(),
       nvidia: this.createInitialHealth(),
+      huggingface: this.createInitialHealth(),
       groq: this.createInitialHealth(),
       openrouter: this.createInitialHealth(),
       sovereign: this.createInitialHealth(),
@@ -360,6 +393,9 @@ export class DualModelProviderPool {
     }
     if (provider === "nvidia") {
       return getNimApiKeyPool()[0] || "";
+    }
+    if (provider === "huggingface") {
+      return getHfTokenPool()[0] || "";
     }
     if (provider === "groq") {
       return process.env.GROQ_API_KEY || "";
@@ -527,15 +563,20 @@ export class DualModelProviderPool {
     if (candidate.provider === "openrouter") {
       headers["HTTP-Referer"] = "https://lot-ai.org";
       headers["X-Title"] = "LOT AI Dual-Model Orchestrator";
+    } else if (candidate.provider === "huggingface" && callbacks?.sessionId) {
+      headers["X-HF-Session-Id"] = callbacks.sessionId;
     }
 
-    const payload = {
+    const payload: Record<string, unknown> = {
       model: candidate.model,
       messages,
       temperature: candidate.role === "architect" ? 0.2 : 0.0,
       max_tokens: 4096,
       stream: true,
     };
+    if (candidate.provider === "huggingface" && callbacks?.reasoningEffort) {
+      payload.reasoning_effort = callbacks.reasoningEffort;
+    }
 
     const abortController = new AbortController();
     let ttftTimer: NodeJS.Timeout | null = null;

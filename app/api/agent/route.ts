@@ -190,6 +190,7 @@ export async function POST(req: Request) {
                 useNativeTools: typeof useNativeTools === "boolean" ? useNativeTools : true,
                 mcpConfig: mcpConfig as McpRuntimeConfig | undefined,
                 learnedHints: learnedHints.length > 0 ? learnedHints : undefined,
+                sessionId: typeof body.sessionId === "string" ? body.sessionId : transactionId,
                 maxIterations: 8,
                 totalBudgetMs: 38000,
                 onStreamEvent: (ev: CodingStreamEvent) => {

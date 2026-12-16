@@ -569,3 +569,137 @@ export function generateRepoMap(
     },
   };
 }
+
+export interface SymbolGraphQueryOptions {
+  target: string;
+  direction?: "both" | "callers" | "dependencies";
+  maxResults?: number;
+}
+
+export interface SymbolGraphQueryResult {
+  focalNodes: Array<{ id: string; filePath: string; name: string; kind: string; signature: string }>;
+  callers: Array<{ id: string; filePath: string; name: string; kind: string }>;
+  dependencies: Array<{ id: string; filePath: string; name: string; kind: string }>;
+  formattedSummary: string;
+}
+
+/**
+ * Stage-2 Graph Context Traversal (`LSP / AST / Repo Graph`):
+ * Queries incoming callers and outgoing imports/dependencies around any symbol or file path.
+ */
+export function querySymbolGraph(
+  files: Record<string, { path: string; content: string }>,
+  options: SymbolGraphQueryOptions
+): SymbolGraphQueryResult {
+  const targetClean = (options.target || "").trim().toLowerCase();
+  const direction = options.direction ?? "both";
+  const maxResults = Math.max(1, Math.min(options.maxResults ?? 16, 40));
+
+  const parseResults = new Map<string, FileParseResult>();
+  for (const [rawPath, file] of Object.entries(files || {})) {
+    const cleanPath = (file.path || rawPath).replace(/\\/g, "/");
+    const content = file.content || "";
+    const isTsLike = /\.(ts|tsx|js|jsx|mts|cts|mjs|cjs)$/i.test(cleanPath);
+    const isPy = /\.py$/i.test(cleanPath);
+    if (!isTsLike && !isPy) continue;
+
+    const contentHash = hashContent(content);
+    const cached = defaultParseCache.get(cleanPath);
+    if (cached && cached.hash === contentHash) {
+      parseResults.set(cleanPath, cloneFileParseResult(cached.result));
+      continue;
+    }
+
+    const parsed = isTsLike
+      ? parseTypeScriptFile(cleanPath, content)
+      : parsePythonFile(cleanPath, content);
+    defaultParseCache.set(cleanPath, { hash: contentHash, result: cloneFileParseResult(parsed) });
+    parseResults.set(cleanPath, parsed);
+  }
+
+  const graph = buildReferenceGraph(parseResults);
+  computePageRank(graph);
+
+  const focalNodesRaw: ResolvedGraphNode[] = [];
+  for (const node of graph.values()) {
+    const symName = node.symbol.name.toLowerCase();
+    const symPath = node.symbol.filePath.toLowerCase();
+    if (!targetClean || symName.includes(targetClean) || symPath.includes(targetClean)) {
+      focalNodesRaw.push(node);
+    }
+  }
+
+  focalNodesRaw.sort((a, b) => (b.symbol.pageRank || 0) - (a.symbol.pageRank || 0));
+  const selectedFocals = focalNodesRaw.slice(0, maxResults);
+
+  const callerMap = new Map<string, { id: string; filePath: string; name: string; kind: string }>();
+  const depMap = new Map<string, { id: string; filePath: string; name: string; kind: string }>();
+
+  for (const node of selectedFocals) {
+    if (direction === "both" || direction === "callers") {
+      for (const callerId of node.incomingSources) {
+        const callerNode = graph.get(callerId);
+        if (callerNode && !callerMap.has(callerId)) {
+          callerMap.set(callerId, {
+            id: callerId,
+            filePath: callerNode.symbol.filePath,
+            name: callerNode.symbol.name,
+            kind: callerNode.symbol.kind,
+          });
+        }
+      }
+    }
+    if (direction === "both" || direction === "dependencies") {
+      for (const depId of node.outgoingTargets) {
+        const depNode = graph.get(depId);
+        if (depNode && !depMap.has(depId)) {
+          depMap.set(depId, {
+            id: depId,
+            filePath: depNode.symbol.filePath,
+            name: depNode.symbol.name,
+            kind: depNode.symbol.kind,
+          });
+        }
+      }
+    }
+  }
+
+  const focalNodes = selectedFocals.map((n) => ({
+    id: n.symbol.id,
+    filePath: n.symbol.filePath,
+    name: n.symbol.name,
+    kind: n.symbol.kind,
+    signature: n.symbol.signature,
+  }));
+  const callers = Array.from(callerMap.values()).slice(0, maxResults);
+  const dependencies = Array.from(depMap.values()).slice(0, maxResults);
+
+  const lines: string[] = [];
+  if (focalNodes.length === 0) {
+    lines.push(`No AST symbols matched "${options.target}".`);
+  } else {
+    lines.push(`Graph Context for "${options.target}" (${focalNodes.length} focal symbol(s)):`);
+    for (const f of focalNodes.slice(0, 6)) {
+      lines.push(`- [focal] ${f.filePath}#${f.name} (${f.kind}): ${f.signature}`);
+    }
+    if (callers.length > 0) {
+      lines.push(`Incoming callers (${callers.length}):`);
+      for (const c of callers.slice(0, 8)) {
+        lines.push(`  <- ${c.filePath}#${c.name} (${c.kind})`);
+      }
+    }
+    if (dependencies.length > 0) {
+      lines.push(`Outgoing dependencies (${dependencies.length}):`);
+      for (const d of dependencies.slice(0, 8)) {
+        lines.push(`  -> ${d.filePath}#${d.name} (${d.kind})`);
+      }
+    }
+  }
+
+  return {
+    focalNodes,
+    callers,
+    dependencies,
+    formattedSummary: lines.join("\n"),
+  };
+}
