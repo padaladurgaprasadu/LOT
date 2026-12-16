@@ -24,7 +24,19 @@ import {
   CheckCircle2,
   Activity,
   ShieldAlert,
+  Sparkles,
 } from "lucide-react";
+
+function GitBranchGlyph() {
+  return (
+    <svg className="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <line x1="6" y1="3" x2="6" y2="15" />
+      <circle cx="18" cy="6" r="3" />
+      <circle cx="6" cy="18" r="3" />
+      <path d="M18 9a9 9 0 0 1-9 9" />
+    </svg>
+  );
+}
 import { GitHubWorkspaceBar } from "./GitHubWorkspaceBar";
 
 export interface VerificationReport {
@@ -115,6 +127,7 @@ export function LotAgentIDE({
   const [consoleLogs, setConsoleLogs] = useState<string[]>([]);
   const [runtimeError, setRuntimeError] = useState<string | null>(null);
   const [autoHealEnabled, setAutoHealEnabled] = useState<boolean>(true);
+  const [showGitHubDrawer, setShowGitHubDrawer] = useState<boolean>(false);
   const autoHealCountRef = useRef<number>(0);
 
   // Local fallback hunk tracker used only when parent doesn't supply hunk status
@@ -313,32 +326,30 @@ export function LotAgentIDE({
   ).length;
 
   return (
-    <div className="w-full lg:w-[50%] xl:w-[52%] h-full pt-[60px] border-l border-neutral-800 bg-neutral-950 flex flex-col text-neutral-100 select-none overflow-hidden shrink-0">
-      {/* Top Bar: Mode Switcher + Rollback + Verification + Self-Heal Toggle + Close */}
-      <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 border-b border-neutral-800 bg-black">
-        <div className="flex flex-wrap items-center gap-1 bg-neutral-900/90 p-1 rounded-xl border border-neutral-800">
+    <div className="w-full lg:w-[50%] xl:w-[52%] h-full pt-[60px] border-l border-zinc-800/80 bg-[#09090b] flex flex-col text-zinc-100 select-none overflow-hidden shrink-0">
+      {/* Top Bar: Clean Single-Strip Command Header */}
+      <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 border-b border-zinc-800/80 bg-[#09090b]">
+        <div className="flex flex-wrap items-center gap-0.5 bg-[#111114] p-0.5 rounded-lg border border-zinc-800/80">
           <button
             type="button"
             onClick={() => setViewMode("code")}
-            className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium transition ${
+            className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition ${
               viewMode === "code"
-                ? "bg-neutral-800 text-white border border-neutral-700"
-                : "text-neutral-400 hover:text-white border border-transparent"
+                ? "bg-zinc-800 text-zinc-50"
+                : "text-zinc-400 hover:text-zinc-100"
             }`}
           >
             <Code2 className="w-3.5 h-3.5" />
-            <span>Code ({filePaths.length})</span>
+            <span>Code</span>
+            <span className="text-[10px] font-mono text-zinc-500 tabular-nums">{filePaths.length}</span>
           </button>
-          <span className="text-neutral-700 text-xs" aria-hidden="true">
-            |
-          </span>
           <button
             type="button"
             onClick={() => setViewMode("preview")}
-            className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium transition ${
+            className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition ${
               viewMode === "preview"
-                ? "bg-white text-black font-semibold"
-                : "text-neutral-400 hover:text-white border border-transparent"
+                ? "bg-zinc-100 text-zinc-950 font-semibold"
+                : "text-zinc-400 hover:text-zinc-100"
             }`}
           >
             <Play className="w-3 h-3 fill-current" />
@@ -347,34 +358,37 @@ export function LotAgentIDE({
           <button
             type="button"
             onClick={() => setViewMode("diff")}
-            className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium transition ${
+            className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition ${
               viewMode === "diff"
-                ? "bg-neutral-800 text-emerald-400 border border-neutral-700"
-                : "text-neutral-400 hover:text-white border border-transparent"
+                ? "bg-zinc-800 text-zinc-50"
+                : "text-zinc-400 hover:text-zinc-100"
             }`}
           >
             <GitCompare className="w-3.5 h-3.5" />
-            <span>Diffs ({normalizedHunks.length})</span>
+            <span>Diffs</span>
+            {normalizedHunks.length > 0 && (
+              <span className="text-[10px] font-mono text-zinc-400 tabular-nums">{normalizedHunks.length}</span>
+            )}
           </button>
           <button
             type="button"
             onClick={() => setViewMode("timeline")}
-            className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium transition ${
+            className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition ${
               viewMode === "timeline"
-                ? "bg-neutral-800 text-white border border-neutral-700"
-                : "text-neutral-400 hover:text-white border border-transparent"
+                ? "bg-zinc-800 text-zinc-50"
+                : "text-zinc-400 hover:text-zinc-100"
             }`}
           >
             <Activity className="w-3.5 h-3.5" />
-            <span>Timeline{timelineCount > 0 ? ` (${timelineCount})` : ""}</span>
+            <span>Trace{timelineCount > 0 ? ` (${timelineCount})` : ""}</span>
           </button>
           <button
             type="button"
             onClick={() => setViewMode("verify")}
-            className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium transition ${
+            className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition ${
               viewMode === "verify"
-                ? "bg-neutral-800 text-white border border-neutral-700"
-                : "text-neutral-400 hover:text-white border border-transparent"
+                ? "bg-zinc-800 text-zinc-50"
+                : "text-zinc-400 hover:text-zinc-100"
             }`}
           >
             <ShieldCheck className="w-3.5 h-3.5" />
@@ -382,31 +396,14 @@ export function LotAgentIDE({
           </button>
         </div>
 
-        {/* Verification Status Pill & Controls */}
-        <div className="flex flex-wrap items-center gap-2">
-          {/* Singularity ReAct Status Pill (Flat Matte Dark) */}
-          <span
-            className="flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-[11px] font-mono font-medium border border-neutral-800 bg-neutral-900 text-neutral-200"
-            title="Singularity ReAct autonomous workspace engine"
-          >
-            <span
-              className={`h-1.5 w-1.5 rounded-full ${
-                isStreaming ? "bg-amber-400" : "bg-emerald-400"
-              }`}
-            />
-            <span>Singularity ReAct</span>
-            <span className="text-neutral-600">·</span>
-            <span className="text-neutral-400">
-              {filePaths.length}F / {normalizedHunks.length}H
-            </span>
-          </span>
-
+        {/* Monochrome Status & Compact Action Cluster */}
+        <div className="flex flex-wrap items-center gap-1.5">
           {fallbackUsed && (
             <span
-              className="flex items-center gap-1 px-2 py-1 rounded-xl text-[11px] font-medium border border-amber-800/80 bg-amber-950/50 text-amber-300"
+              className="flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-mono border border-zinc-800 bg-[#111114] text-zinc-400"
               title="Fallback execution path used during model degradation"
             >
-              <span>Degraded Fallback</span>
+              Fallback
             </span>
           )}
 
@@ -414,50 +411,47 @@ export function LotAgentIDE({
             <button
               type="button"
               onClick={() => setViewMode("timeline")}
-              className="flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-xs font-medium border border-amber-800/80 bg-amber-950/50 text-amber-300 hover:bg-amber-900/50 transition"
+              className="flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium border border-zinc-700 bg-zinc-900 text-zinc-100 hover:bg-zinc-800 transition"
             >
-              <ShieldAlert className="w-3.5 h-3.5" />
-              <span>Approval Needed</span>
+              <ShieldAlert className="w-3 h-3" />
+              <span>Approve</span>
             </button>
           )}
 
           {verificationReport?.status === "running" ? (
             <span
-              className="flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-xs font-medium border border-amber-800/80 bg-amber-950/50 text-amber-300"
+              className="flex items-center gap-1.5 px-2 py-1 rounded-md text-[11px] font-mono border border-zinc-800 bg-[#111114] text-zinc-300"
               title="Automated verification is checking syntax and runtime health"
             >
-              <RotateCw className="w-3 h-3 animate-spin text-amber-400" />
-              <span>⟳ Verifying...</span>
+              <RotateCw className="w-3 h-3 animate-spin text-zinc-300" />
+              <span>Verifying</span>
             </span>
           ) : !pendingHitl && verificationReport?.status === "passed" ? (
             <span
-              className="flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-xs font-medium border border-emerald-800/80 bg-emerald-950/50 text-emerald-300"
+              className="flex items-center gap-1.5 px-2 py-1 rounded-md text-[11px] font-mono border border-zinc-800 bg-[#111114] text-zinc-200"
               title={`Verification passed (${verificationReport.passedChecks}/${verificationReport.totalChecks} checks, 0 errors)`}
             >
-              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
-              <span>✓ Verified (0 errors)</span>
+              <CheckCircle2 className="w-3 h-3 text-zinc-100" />
+              <span>Verified</span>
             </span>
           ) : verificationReport?.status === "failed" ? (
             <span
-              className="flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-xs font-medium border border-red-800/80 bg-red-950/50 text-red-300"
+              className="flex items-center gap-1.5 px-2 py-1 rounded-md text-[11px] font-mono border border-zinc-700 bg-[#181214] text-zinc-200"
               title={`Verification found ${verificationReport.syntaxErrors.length} issues`}
             >
-              <AlertTriangle className="w-3.5 h-3.5 text-red-400" />
-              <span>
-                ⚠️ Syntax Error ({verificationReport.syntaxErrors.length} issues)
-              </span>
+              <AlertTriangle className="w-3 h-3 text-zinc-300" />
+              <span>Failed ({verificationReport.syntaxErrors.length})</span>
             </span>
           ) : runtimeError ? (
             <span
-              className="flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-xs font-medium border border-red-800/80 bg-red-950/50 text-red-300"
+              className="flex items-center gap-1.5 px-2 py-1 rounded-md text-[11px] font-mono border border-zinc-700 bg-[#181214] text-zinc-200"
               title="Sandbox threw runtime error"
             >
-              <AlertTriangle className="w-3.5 h-3.5 text-red-400" />
-              <span>⚠️ Runtime Error</span>
+              <AlertTriangle className="w-3 h-3 text-zinc-300" />
+              <span>Runtime Error</span>
             </span>
           ) : null}
 
-          {/* Run Verification Button */}
           {onRunVerification && (
             <button
               type="button"
@@ -466,87 +460,97 @@ export function LotAgentIDE({
                 onRunVerification();
               }}
               disabled={verificationReport?.status === "running"}
-              className="flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-xs font-medium border border-blue-800/60 bg-blue-950/40 text-blue-300 hover:bg-blue-900/50 disabled:opacity-40 transition"
+              className="flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-medium border border-zinc-800 bg-[#111114] text-zinc-200 hover:bg-zinc-800 hover:text-white disabled:opacity-40 transition"
               title="Run automated syntax, typecheck, and sandbox verification"
             >
-              <ShieldCheck className="w-3.5 h-3.5 text-blue-400" />
-              <span>Run Verification</span>
+              <ShieldCheck className="w-3 h-3" />
+              <span>Verify</span>
             </button>
           )}
 
-          {/* 1-Click Rollback Controls: Revert Turn */}
           {onRollback && (
             <button
               type="button"
               onClick={() => onRollback()}
               disabled={!canRollback}
-              className="flex items-center gap-1 px-2.5 py-1 rounded-xl text-xs font-medium border border-neutral-700 bg-neutral-900 text-neutral-300 hover:text-white hover:bg-neutral-800 disabled:opacity-40 transition"
+              className="flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium border border-zinc-800 bg-[#111114] text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800 disabled:opacity-35 transition"
               title="1-Click Rollback: revert all workspace changes made in the last turn"
             >
               <RotateCcw className="w-3 h-3" />
-              <span>⏮ Revert Turn</span>
+              <span className="hidden xl:inline">Revert</span>
             </button>
           )}
 
-          {/* Hands-Free Self-Healing Toggle */}
           <button
             type="button"
             onClick={() => setAutoHealEnabled(!autoHealEnabled)}
-            className={`flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-xs font-medium border transition ${
+            className={`flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium border transition ${
               autoHealEnabled
-                ? "border-emerald-700/60 bg-emerald-950/40 text-emerald-300"
-                : "border-neutral-800 bg-neutral-900 text-neutral-400"
+                ? "border-zinc-700 bg-zinc-900 text-zinc-200"
+                : "border-zinc-800/80 bg-[#09090b] text-zinc-500"
             }`}
             title="Auto-detect runtime exceptions and synthesize surgical fix patches"
           >
-            <span
-              className={`h-2 w-2 rounded-full ${
-                autoHealEnabled ? "bg-emerald-400" : "bg-neutral-600"
-              }`}
-            />
-            <span>Auto-Heal {autoHealEnabled ? "ON" : "OFF"}</span>
+            <Sparkles className="w-3 h-3" />
+            <span className="hidden xl:inline">Heal {autoHealEnabled ? "ON" : "OFF"}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowGitHubDrawer((prev) => !prev)}
+            className={`flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium border transition ${
+              showGitHubDrawer
+                ? "border-zinc-600 bg-zinc-800 text-zinc-100"
+                : "border-zinc-800 bg-[#111114] text-zinc-400 hover:text-zinc-100"
+            }`}
+            title="Import GitHub Repo, Configure Token, or Export ZIP"
+          >
+            <GitBranchGlyph />
+            <span className="hidden xl:inline">GitHub</span>
           </button>
 
           {onClose && (
             <button
               type="button"
               onClick={onClose}
-              className="p-1 rounded-lg text-neutral-400 hover:text-white hover:bg-neutral-800 transition"
+              className="p-1 rounded-md text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800 transition"
               title="Close Workspace"
             >
-              <X className="w-4 h-4" />
+              <X className="w-3.5 h-3.5" />
             </button>
           )}
         </div>
       </div>
 
-      {/* GitHub 1-Click Repo Importer, Push & ZIP Exporter Bar */}
-      <GitHubWorkspaceBar
-        files={files}
-        activeFilePath={activeFile}
-        onRepoImported={(importedFiles, autoPrompt) => {
-          Object.entries(importedFiles).forEach(([path, fileObj]) => {
-            onUpdateFile?.(path, fileObj.content);
-          });
-          onTriggerAutoHeal?.(autoPrompt);
-        }}
-      />
+      {/* Collapsible GitHub Repo Importer, Push & ZIP Exporter Drawer */}
+      {showGitHubDrawer && (
+        <GitHubWorkspaceBar
+          files={files}
+          activeFilePath={activeFile}
+          onRepoImported={(importedFiles, autoPrompt) => {
+            Object.entries(importedFiles).forEach(([path, fileObj]) => {
+              onUpdateFile?.(path, fileObj.content);
+            });
+            onTriggerAutoHeal?.(autoPrompt);
+          }}
+        />
+      )}
 
       {/* Live Execution Plan Bar */}
       {planSteps.length > 0 && (
-        <div className="px-4 py-2 bg-neutral-900/50 border-b border-neutral-800 flex flex-wrap gap-2.5 shrink-0">
+        <div className="px-3 py-1.5 bg-[#0c0c0f] border-b border-zinc-800/80 flex flex-wrap gap-2.5 shrink-0">
           {planSteps.map((step) => (
             <div
               key={step.id}
-              className="flex items-center gap-1.5 text-xs text-neutral-300"
+              className="flex items-center gap-1.5 text-[11px] font-mono text-zinc-300"
             >
               <span
                 className={
                   step.status === "done"
-                    ? "text-emerald-400"
+                    ? "text-zinc-100"
                     : step.status === "error"
-                    ? "text-red-400"
-                    : "text-blue-400 animate-spin"
+                    ? "text-zinc-400"
+                    : "text-zinc-400 animate-spin"
                 }
               >
                 {step.status === "done"
@@ -564,12 +568,11 @@ export function LotAgentIDE({
       {/* Verification Syntax Error Banner */}
       {verificationReport?.status === "failed" &&
         verificationReport.syntaxErrors.length > 0 && (
-          <div className="flex items-center justify-between px-4 py-2 bg-red-950/80 border-b border-red-800 text-xs text-red-200 shrink-0">
+          <div className="flex items-center justify-between px-3 py-2 bg-[#161113] border-b border-zinc-800 text-xs text-zinc-200 shrink-0">
             <div className="flex items-center gap-2 truncate">
-              <AlertTriangle className="w-4 h-4 text-red-400 shrink-0" />
-              <span className="truncate">
-                Verification errors in {verificationReport.syntaxErrors.length}{" "}
-                location(s):{" "}
+              <AlertTriangle className="w-3.5 h-3.5 text-zinc-300 shrink-0" />
+              <span className="truncate font-mono text-[11px]">
+                Verification errors ({verificationReport.syntaxErrors.length}):{" "}
                 {verificationReport.syntaxErrors
                   .map((e) => `${e.file}${e.line ? `:${e.line}` : ""}`)
                   .join(", ")}
@@ -590,19 +593,19 @@ export function LotAgentIDE({
                   `\nApply a surgical <lotDiff> patch to fix these errors immediately.`;
                 onTriggerAutoHeal?.(prompt);
               }}
-              className="ml-3 px-2.5 py-1 rounded-lg bg-white text-black font-semibold shrink-0 hover:bg-neutral-200 disabled:opacity-40 transition"
+              className="ml-3 px-2.5 py-1 rounded-md bg-zinc-100 text-zinc-950 font-medium shrink-0 hover:bg-white disabled:opacity-40 transition"
             >
-              ⚡ Auto-Heal Fix
+              Auto-Heal
             </button>
           </div>
         )}
 
       {/* Runtime Error Alert Banner */}
       {runtimeError && (
-        <div className="flex items-center justify-between px-4 py-2 bg-red-950/80 border-b border-red-800 text-xs text-red-200 shrink-0">
+        <div className="flex items-center justify-between px-3 py-2 bg-[#161113] border-b border-zinc-800 text-xs text-zinc-200 shrink-0">
           <div className="flex items-center gap-2 truncate">
-            <AlertTriangle className="w-4 h-4 text-red-400 shrink-0" />
-            <span className="truncate">{runtimeError}</span>
+            <AlertTriangle className="w-3.5 h-3.5 text-zinc-300 shrink-0" />
+            <span className="truncate font-mono text-[11px]">{runtimeError}</span>
           </div>
           <button
             type="button"
@@ -612,9 +615,9 @@ export function LotAgentIDE({
                 `Fix this error in ${activeFile} using <lotDiff>:\n${runtimeError}`
               )
             }
-            className="ml-3 px-2.5 py-1 rounded-lg bg-white text-black font-semibold shrink-0 hover:bg-neutral-200 disabled:opacity-40 transition"
+            className="ml-3 px-2.5 py-1 rounded-md bg-zinc-100 text-zinc-950 font-medium shrink-0 hover:bg-white disabled:opacity-40 transition"
           >
-            ⚡ Patch Now
+            Patch Now
           </button>
         </div>
       )}
@@ -668,24 +671,25 @@ export function LotAgentIDE({
               onTriggerAutoHeal={onTriggerAutoHeal}
             />
           ) : viewMode === "preview" && sandboxHtml ? (
-            <div className="flex-1 flex flex-col min-h-0 bg-neutral-950">
-              <div className="flex items-center justify-between px-3 py-1.5 border-b border-neutral-800 bg-neutral-900 text-[11px] font-mono text-neutral-400 shrink-0">
+            <div className="flex-1 flex flex-col min-h-0 bg-[#09090b]">
+              <div className="flex items-center justify-between px-3 py-1.5 border-b border-zinc-800/80 bg-[#0c0c0f] text-[11px] font-mono text-zinc-400 shrink-0">
                 <div className="flex items-center gap-2 truncate">
-                  <span>Sandboxed Runtime Viewport</span>
+                  <span className="h-1.5 w-1.5 rounded-full bg-zinc-300 shrink-0" />
+                  <span className="text-zinc-300">Runtime Viewport</span>
                   {previewBundle.mode !== "empty" && (
-                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-neutral-800 text-neutral-300 border border-neutral-700">
-                      {previewBundle.mode === "react-tsx" ? "TSX Bundle" : "HTML Bundle"} · {previewBundle.includedFiles.length} file(s)
+                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-zinc-900 text-zinc-400 border border-zinc-800">
+                      {previewBundle.mode === "react-tsx" ? "TSX" : "HTML"} · {previewBundle.includedFiles.length} file(s)
                     </span>
                   )}
                 </div>
-                <div className="flex items-center gap-1.5 shrink-0">
+                <div className="flex items-center gap-1 shrink-0 bg-[#09090b] p-0.5 rounded-md border border-zinc-800/80">
                   <button
                     type="button"
                     onClick={() => setPreviewTarget("web")}
-                    className={`px-2 py-0.5 rounded border ${
+                    className={`px-2 py-0.5 rounded text-[11px] transition ${
                       previewTarget === "web"
-                        ? "bg-neutral-800 text-white border-neutral-700"
-                        : "border-transparent text-neutral-400 hover:text-white"
+                        ? "bg-zinc-800 text-zinc-100 font-medium"
+                        : "text-zinc-500 hover:text-zinc-200"
                     }`}
                   >
                     Web
@@ -693,20 +697,20 @@ export function LotAgentIDE({
                   <button
                     type="button"
                     onClick={() => setPreviewTarget("android")}
-                    className={`px-2 py-0.5 rounded border ${
+                    className={`px-2 py-0.5 rounded text-[11px] transition ${
                       previewTarget === "android"
-                        ? "bg-neutral-800 text-white border-neutral-700"
-                        : "border-transparent text-neutral-400 hover:text-white"
+                        ? "bg-zinc-800 text-zinc-100 font-medium"
+                        : "text-zinc-500 hover:text-zinc-200"
                     }`}
                   >
-                    Android
+                    Mobile
                   </button>
                 </div>
               </div>
               <div
                 className={`flex-1 min-h-0 flex ${
                   previewTarget === "android"
-                    ? "items-center justify-center p-4 bg-black"
+                    ? "items-center justify-center p-4 bg-[#050507]"
                     : ""
                 }`}
               >
@@ -716,35 +720,65 @@ export function LotAgentIDE({
                   sandbox="allow-scripts allow-forms allow-modals"
                   className={
                     previewTarget === "android"
-                      ? `w-[360px] max-w-full h-[640px] max-h-full rounded-[24px] border border-neutral-700 ${
-                          previewBundle.mode === "html" ? "bg-white" : "bg-[#0B0E14]"
+                      ? `w-[360px] max-w-full h-[640px] max-h-full rounded-[24px] border border-zinc-800 ${
+                          previewBundle.mode === "html" ? "bg-white" : "bg-[#09090b]"
                         }`
                       : `flex-1 w-full h-full border-0 ${
-                          previewBundle.mode === "html" ? "bg-white" : "bg-[#0B0E14]"
+                          previewBundle.mode === "html" ? "bg-white" : "bg-[#09090b]"
                         }`
                   }
                 />
               </div>
             </div>
           ) : filePaths.length === 0 && viewMode === "code" ? (
-            <div className="flex-1 flex flex-col items-center justify-center p-8 text-center text-neutral-400">
-              <Code2 className="w-10 h-10 text-neutral-600 mb-3" />
-              <p className="text-sm font-medium text-neutral-200 mb-1">
-                LOT Super-Agent Workspace
+            <div className="flex-1 flex flex-col items-center justify-center p-8 text-center text-zinc-400 bg-[#09090b]">
+              <Code2 className="w-8 h-8 text-zinc-500 mb-3" />
+              <p className="text-sm font-medium text-zinc-100 mb-1">
+                LOT Workspace Ready
               </p>
-              <p className="text-xs text-neutral-500 max-w-sm">
-                Paste any public or private GitHub repository above to import
-                and edit code in 0ms, or switch to Preview for Web &amp;
-                Android sandboxes.
+              <p className="text-xs text-zinc-500 max-w-sm mb-5">
+                Start with a runnable template, run a /code prompt in chat, or import a repository from the GitHub drawer.
               </p>
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                {onUpdateFile && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onUpdateFile(
+                          "App.tsx",
+                          `import React, { useState } from "react";\n\nexport default function App() {\n  const [count, setCount] = useState(0);\n  return (\n    <div style={{ fontFamily: "system-ui, sans-serif", padding: 28, background: "#09090b", color: "#fafafa", minHeight: "100vh" }}>\n      <h1 style={{ fontSize: 18, marginBottom: 8 }}>Interactive React Starter</h1>\n      <p style={{ fontSize: 13, color: "#a1a1aa", marginBottom: 16 }}>Count: {count}</p>\n      <button onClick={() => setCount(c => c + 1)} style={{ padding: "8px 14px", borderRadius: 6, border: "none", background: "#fafafa", color: "#09090b", fontWeight: 600, cursor: "pointer" }}>Increment</button>\n    </div>\n  );\n}\n`
+                        );
+                        setActiveFile("App.tsx");
+                      }}
+                      className="px-3 py-1.5 rounded-md border border-zinc-800 bg-[#111114] text-xs font-medium text-zinc-200 hover:bg-zinc-800 transition"
+                    >
+                      New React Starter
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onUpdateFile(
+                          "index.html",
+                          `<!DOCTYPE html>\n<html><body style="font-family:system-ui,sans-serif;background:#09090b;color:#fafafa;padding:28px;"><h2>HTML Starter</h2><p style="color:#a1a1aa;">Ready for instant live preview.</p></body></html>`
+                        );
+                        setActiveFile("index.html");
+                      }}
+                      className="px-3 py-1.5 rounded-md border border-zinc-800 bg-[#111114] text-xs font-medium text-zinc-200 hover:bg-zinc-800 transition"
+                    >
+                      New HTML File
+                    </button>
+                  </>
+                )}
+              </div>
             </div>
           ) : viewMode === "diff" ? (
-            <div className="flex-1 flex flex-col overflow-hidden bg-neutral-950 font-mono text-xs">
-              {/* Diff Header with Accept All and Reject All Controls */}
-              <div className="flex items-center justify-between px-4 py-2 bg-neutral-900/90 border-b border-neutral-800 shrink-0">
+            <div className="flex-1 flex flex-col overflow-hidden bg-[#09090b] font-mono text-xs">
+              {/* Diff Header with Monochrome Accept All and Reject All Controls */}
+              <div className="flex items-center justify-between px-4 py-2 bg-[#0c0c0f] border-b border-zinc-800/80 shrink-0">
                 <div className="flex items-center gap-2">
-                  <GitCompare className="w-4 h-4 text-emerald-400" />
-                  <span className="font-semibold text-neutral-200">
+                  <GitCompare className="w-4 h-4 text-zinc-300" />
+                  <span className="font-semibold text-zinc-200">
                     Surgical Diffs ({normalizedHunks.length} hunk
                     {normalizedHunks.length !== 1 ? "s" : ""})
                   </span>
@@ -755,7 +789,7 @@ export function LotAgentIDE({
                     <button
                       type="button"
                       onClick={handleAcceptAll}
-                      className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-medium transition active:scale-95 border border-emerald-500/40"
+                      className="flex items-center gap-1 px-2.5 py-1 rounded-md bg-zinc-100 hover:bg-white text-zinc-950 font-medium transition active:scale-95"
                       title="Accept all diff hunks across workspace"
                     >
                       <CheckCheck className="w-3.5 h-3.5" />
@@ -764,7 +798,7 @@ export function LotAgentIDE({
                     <button
                       type="button"
                       onClick={handleRejectAll}
-                      className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-neutral-800 hover:bg-rose-900/60 text-neutral-300 hover:text-rose-200 border border-neutral-700 transition active:scale-95"
+                      className="flex items-center gap-1 px-2.5 py-1 rounded-md bg-zinc-900 hover:bg-zinc-800 text-zinc-300 hover:text-zinc-100 border border-zinc-700 transition active:scale-95"
                       title="Reject all diff hunks across workspace"
                     >
                       <X className="w-3.5 h-3.5" />
@@ -777,7 +811,7 @@ export function LotAgentIDE({
               {/* Hunk Review List */}
               <div className="flex-1 p-4 overflow-y-auto space-y-4 custom-scrollbar">
                 {normalizedHunks.length === 0 ? (
-                  <div className="text-neutral-500 text-center py-12">
+                  <div className="text-zinc-500 text-center py-12">
                     No surgical diff hunks applied yet in this turn.
                   </div>
                 ) : (
@@ -791,34 +825,34 @@ export function LotAgentIDE({
                     return (
                       <div
                         key={hunk.id}
-                        className={`rounded-xl border overflow-hidden transition-all ${
+                        className={`rounded-lg border overflow-hidden transition-all ${
                           isAccepted
-                            ? "border-emerald-800/80 bg-emerald-950/10"
+                            ? "border-zinc-600 bg-[#111114]"
                             : isRejected
-                            ? "border-rose-800/80 bg-rose-950/10 opacity-60"
-                            : "border-neutral-800 bg-neutral-900/40"
+                            ? "border-zinc-800 bg-[#0c0c0f] opacity-60"
+                            : "border-zinc-800 bg-[#111114]"
                         }`}
                       >
                         {/* Hunk Header */}
-                        <div className="flex items-center justify-between px-3 py-2 bg-neutral-900 border-b border-neutral-800 text-neutral-300">
+                        <div className="flex items-center justify-between px-3 py-2 bg-[#111114] border-b border-zinc-800 text-zinc-300">
                           <div className="flex items-center gap-2 min-w-0">
-                            <span className="font-semibold text-neutral-100 truncate">
+                            <span className="font-semibold text-zinc-100 truncate">
                               {hunk.filePath}
                             </span>
-                            <span className="text-[10px] px-2 py-0.5 rounded-full bg-neutral-800 text-neutral-400 border border-neutral-700">
+                            <span className="text-[10px] px-2 py-0.5 rounded bg-zinc-900 text-zinc-400 border border-zinc-800">
                               Hunk #{hunk.hunkIndex + 1}
                             </span>
                             {isAccepted ? (
-                              <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-950 text-emerald-300 border border-emerald-800 font-medium">
-                                ✓ Accepted
+                              <span className="text-[10px] px-2 py-0.5 rounded bg-zinc-800 text-zinc-100 border border-zinc-700 font-medium">
+                                Accepted
                               </span>
                             ) : isRejected ? (
-                              <span className="text-[10px] px-2 py-0.5 rounded-full bg-rose-950 text-rose-300 border border-rose-800 font-medium">
-                                ✗ Rejected
+                              <span className="text-[10px] px-2 py-0.5 rounded bg-zinc-900 text-zinc-500 border border-zinc-800 font-medium">
+                                Rejected
                               </span>
                             ) : (
-                              <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-950/60 text-amber-300 border border-amber-800/60 font-medium">
-                                ● Pending Review
+                              <span className="text-[10px] px-2 py-0.5 rounded bg-zinc-900 text-zinc-300 border border-zinc-800 font-medium">
+                                Pending Review
                               </span>
                             )}
                           </div>
@@ -828,10 +862,10 @@ export function LotAgentIDE({
                               type="button"
                               onClick={() => handleAcceptHunk(hunk)}
                               disabled={isAccepted}
-                              className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium transition ${
+                              className={`flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-medium transition ${
                                 isAccepted
-                                  ? "bg-emerald-950 text-emerald-300 border border-emerald-800"
-                                  : "bg-emerald-600 hover:bg-emerald-500 text-white border border-emerald-500/40"
+                                  ? "bg-zinc-800 text-zinc-300 border border-zinc-700"
+                                  : "bg-zinc-100 hover:bg-white text-zinc-950"
                               }`}
                               title="Accept this hunk"
                             >
@@ -842,10 +876,10 @@ export function LotAgentIDE({
                               type="button"
                               onClick={() => handleRejectHunk(hunk)}
                               disabled={isRejected}
-                              className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium transition ${
+                              className={`flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-medium transition ${
                                 isRejected
-                                  ? "bg-rose-950 text-rose-300 border border-rose-800"
-                                  : "bg-neutral-800 hover:bg-rose-900/60 text-neutral-300 hover:text-rose-200 border border-neutral-700"
+                                  ? "bg-zinc-900 text-zinc-500 border border-zinc-800"
+                                  : "bg-zinc-900 hover:bg-zinc-800 text-zinc-300 hover:text-zinc-100 border border-zinc-700"
                               }`}
                               title="Reject this hunk"
                             >
@@ -855,20 +889,20 @@ export function LotAgentIDE({
                           </div>
                         </div>
 
-                        {/* Surgical Hunk Body with line numbers and red/green highlights */}
-                        <div className="p-2 bg-black font-mono text-[11px] space-y-0.5 overflow-x-auto divide-y divide-neutral-900/30">
+                        {/* Surgical Hunk Body (Restrained Monochrome Diff Contrast) */}
+                        <div className="p-2 bg-black font-mono text-[11px] space-y-0.5 overflow-x-auto divide-y divide-zinc-900/40">
                           {hunk.removedLines.map((line, rIdx) => (
                             <div
                               key={`r-${rIdx}`}
-                              className="flex items-stretch px-2 py-0.5 leading-relaxed bg-rose-950/30 text-rose-300 border-l-2 border-rose-500 line-through opacity-80"
+                              className="flex items-stretch px-2 py-0.5 leading-relaxed bg-zinc-950 text-zinc-500 border-l-2 border-zinc-600 line-through"
                             >
-                              <div className="w-8 text-right pr-2 text-neutral-600 select-none text-[10px] shrink-0 font-sans">
+                              <div className="w-8 text-right pr-2 text-zinc-600 select-none text-[10px] shrink-0 font-sans">
                                 {rIdx + 1}
                               </div>
-                              <div className="w-4 text-center select-none shrink-0 font-bold text-rose-400">
+                              <div className="w-4 text-center select-none shrink-0 font-bold text-zinc-500">
                                 -
                               </div>
-                              <pre className="whitespace-pre overflow-x-auto flex-1 font-mono text-[11px] text-rose-200">
+                              <pre className="whitespace-pre overflow-x-auto flex-1 font-mono text-[11px] text-zinc-500">
                                 {line || " "}
                               </pre>
                             </div>
@@ -877,15 +911,15 @@ export function LotAgentIDE({
                           {hunk.addedLines.map((line, aIdx) => (
                             <div
                               key={`a-${aIdx}`}
-                              className="flex items-stretch px-2 py-0.5 leading-relaxed bg-emerald-950/30 text-emerald-200 border-l-2 border-emerald-500"
+                              className="flex items-stretch px-2 py-0.5 leading-relaxed bg-zinc-900/70 text-zinc-100 border-l-2 border-zinc-200"
                             >
-                              <div className="w-8 text-right pr-2 text-neutral-600 select-none text-[10px] shrink-0 font-sans">
+                              <div className="w-8 text-right pr-2 text-zinc-600 select-none text-[10px] shrink-0 font-sans">
                                 {aIdx + 1}
                               </div>
-                              <div className="w-4 text-center select-none shrink-0 font-bold text-emerald-400">
+                              <div className="w-4 text-center select-none shrink-0 font-bold text-zinc-200">
                                 +
                               </div>
-                              <pre className="whitespace-pre overflow-x-auto flex-1 font-mono text-[11px] text-emerald-100">
+                              <pre className="whitespace-pre overflow-x-auto flex-1 font-mono text-[11px] text-zinc-100">
                                 {line || " "}
                               </pre>
                             </div>
@@ -900,10 +934,10 @@ export function LotAgentIDE({
           ) : (
             <div className="flex-1 flex flex-col overflow-hidden min-h-0">
               {/* Code View Header with 1-Click Rollback File Button */}
-              <div className="flex items-center justify-between px-3 py-1.5 bg-neutral-900 border-b border-neutral-800 text-xs text-neutral-400 shrink-0">
+              <div className="flex items-center justify-between px-3 py-1.5 bg-[#0c0c0f] border-b border-zinc-800/80 text-xs text-zinc-400 shrink-0">
                 <span className="truncate">
                   Editing:{" "}
-                  <span className="font-mono text-white font-medium">
+                  <span className="font-mono text-zinc-100 font-medium">
                     {activeFile}
                   </span>
                 </span>
@@ -912,11 +946,11 @@ export function LotAgentIDE({
                     type="button"
                     onClick={() => onRollback(activeFile)}
                     disabled={!canRollback}
-                    className="flex items-center gap-1 px-2.5 py-0.5 rounded-lg border border-neutral-700 bg-neutral-800 text-neutral-300 hover:text-white hover:bg-neutral-700 disabled:opacity-40 transition"
+                    className="flex items-center gap-1 px-2 py-0.5 rounded-md border border-zinc-800 bg-zinc-900 text-zinc-300 hover:text-zinc-100 hover:bg-zinc-800 disabled:opacity-35 transition"
                     title={`1-Click Rollback: restore previous version of ${activeFile}`}
                   >
                     <RotateCcw className="w-3 h-3" />
-                    <span>⏮ Rollback File</span>
+                    <span>Rollback File</span>
                   </button>
                 )}
               </div>
@@ -925,30 +959,30 @@ export function LotAgentIDE({
                 value={currentFileObj?.content || ""}
                 onChange={(e) => onUpdateFile?.(activeFile, e.target.value)}
                 spellCheck={false}
-                className="flex-1 w-full bg-neutral-950 p-4 font-mono text-xs leading-relaxed text-neutral-100 outline-none resize-none custom-scrollbar"
+                className="flex-1 w-full bg-[#09090b] p-4 font-mono text-xs leading-relaxed text-zinc-100 outline-none resize-none custom-scrollbar"
               />
             </div>
           )}
 
           {/* Integrated Console Output Bar */}
           {consoleLogs.length > 0 && (
-            <div className="h-28 border-t border-neutral-800 bg-black p-2.5 font-mono text-[11px] text-neutral-300 overflow-y-auto shrink-0">
-              <div className="flex justify-between text-[10px] uppercase text-neutral-500 mb-1">
+            <div className="h-28 border-t border-zinc-800/80 bg-black p-2.5 font-mono text-[11px] text-zinc-300 overflow-y-auto shrink-0">
+              <div className="flex justify-between text-[10px] uppercase text-zinc-500 mb-1">
                 <span className="flex items-center gap-1.5">
-                  <Terminal className="w-3 h-3 text-emerald-400" />
+                  <Terminal className="w-3 h-3 text-zinc-300" />
                   <span>Sandbox Console</span>
                 </span>
                 <button
                   type="button"
                   onClick={() => setConsoleLogs([])}
-                  className="hover:text-white flex items-center gap-1 text-[10px]"
+                  className="hover:text-zinc-100 flex items-center gap-1 text-[10px]"
                 >
                   <Trash2 className="w-3 h-3" />
                   <span>Clear</span>
                 </button>
               </div>
               {consoleLogs.map((log, i) => (
-                <div key={i} className="text-emerald-400 leading-tight">
+                <div key={i} className="text-zinc-200 leading-tight">
                   &gt; {log}
                 </div>
               ))}

@@ -27,46 +27,110 @@ export const DEFAULT_WEB_SANDBOX_HTML = `<!DOCTYPE html>
 <html>
 <head><meta charset="utf-8" />
 <style>
-  html, body { margin: 0; min-height: 100%; font-family: system-ui, sans-serif; background: #0B0E14; color: #F3F6FA; }
-  .wrap { padding: 28px; }
-  h1 { font-size: 20px; margin: 0 0 8px; }
-  p { font-size: 13px; color: #8490A3; margin: 0 0 20px; }
-  .stats { display: flex; gap: 24px; border-top: 1px solid rgba(255,255,255,0.1); padding-top: 16px; }
-  .val { font-size: 24px; font-weight: 600; color: #F3F6FA; }
-  .lbl { font-size: 11px; color: #8490A3; }
-  button { margin-top: 20px; background: #F3F6FA; color: #0B0E14; border: none; padding: 8px 16px; border-radius: 6px; font-weight: 600; cursor: pointer; }
+  *, *::before, *::after { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    min-height: 100%;
+    font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Inter", system-ui, sans-serif;
+    background-color: #09090b;
+    background-image: radial-gradient(rgba(255,255,255,0.06) 1px, transparent 1px);
+    background-size: 20px 20px;
+    color: #fafafa;
+    -webkit-font-smoothing: antialiased;
+  }
+  .shell { max-width: 560px; margin: 40px auto; padding: 0 24px; }
+  .card {
+    background: #111114;
+    border: 1px solid rgba(255,255,255,0.08);
+    border-radius: 12px;
+    padding: 24px;
+  }
+  .eyebrow {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 11px;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: #a1a1aa;
+    margin-bottom: 14px;
+  }
+  .dot { width: 6px; height: 6px; border-radius: 999px; background: #e4e4e7; }
+  h1 { font-size: 18px; font-weight: 600; letter-spacing: -0.02em; margin: 0 0 8px; color: #fafafa; }
+  p { font-size: 13px; line-height: 1.55; color: #a1a1aa; margin: 0 0 20px; }
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 1px;
+    background: rgba(255,255,255,0.08);
+    border: 1px solid rgba(255,255,255,0.08);
+    border-radius: 8px;
+    overflow: hidden;
+    margin-bottom: 20px;
+  }
+  .cell { background: #0c0c0f; padding: 12px 14px; }
+  .val { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 15px; font-weight: 600; color: #fafafa; font-variant-numeric: tabular-nums; }
+  .lbl { font-size: 11px; color: #71717a; margin-top: 2px; }
+  .actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  button {
+    background: #fafafa;
+    color: #09090b;
+    border: 1px solid #fafafa;
+    padding: 8px 14px;
+    border-radius: 7px;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: opacity 0.15s ease;
+  }
+  button:hover { opacity: 0.9; }
+  .hint { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; color: #71717a; }
 </style></head>
-<body><div class="wrap">
-  <h1>LOT Web Sandbox</h1>
-  <p>Live sandboxed Web preview for generated HTML, CSS, JS, and React apps.</p>
-  <div class="stats">
-    <div><div class="val" id="clicks">0</div><div class="lbl">Interactions</div></div>
-    <div><div class="val">0ms</div><div class="lbl">Cold Boot</div></div>
+<body><div class="shell"><div class="card">
+  <div class="eyebrow"><span class="dot"></span><span>Isolated Browser Runtime</span></div>
+  <h1>LOT Sandbox Ready</h1>
+  <p>Zero-cold-boot execution frame for HTML, CSS, JavaScript, TypeScript, and React components with live console telemetry.</p>
+  <div class="grid">
+    <div class="cell"><div class="val" id="clicks">0</div><div class="lbl">Events</div></div>
+    <div class="cell"><div class="val">0ms</div><div class="lbl">Cold Boot</div></div>
+    <div class="cell"><div class="val">ES2022</div><div class="lbl">Runtime</div></div>
   </div>
-  <button onclick="var el=document.getElementById('clicks');el.textContent=Number(el.textContent)+1;">Test Interaction</button>
-</div></body></html>`;
+  <div class="actions">
+    <button onclick="var el=document.getElementById('clicks');var next=Number(el.textContent)+1;el.textContent=next;console.log('Sandbox event #'+next+' dispatched OK');">Ping Runtime</button>
+    <span class="hint">Type /code in chat or edit files</span>
+  </div>
+</div></div></body></html>`;
 
 export const DEFAULT_ANDROID_SANDBOX_HTML = `<!DOCTYPE html>
 <html>
 <head><meta charset="utf-8" />
 <style>
-  html, body { margin: 0; min-height: 100%; font-family: system-ui, sans-serif; background: #0B0E14; color: #F3F6FA; }
-  .phone { padding: 18px; }
-  .bar { display: flex; justify-content: space-between; font-size: 11px; color: #8490A3; margin-bottom: 18px; }
-  h2 { font-size: 18px; margin: 0 0 6px; }
-  p { font-size: 12px; color: #8490A3; margin: 0 0 18px; line-height: 1.5; }
-  .row { padding: 12px 0; border-top: 1px solid rgba(255,255,255,0.09); display: flex; justify-content: space-between; font-size: 13px; }
-  .ok { color: #E4E4E7; font-family: monospace; }
-  button { width: 100%; margin-top: 20px; padding: 10px; background: #F3F6FA; color: #0B0E14; border: none; border-radius: 8px; font-weight: 600; cursor: pointer; }
+  *, *::before, *::after { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    min-height: 100%;
+    font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Inter", system-ui, sans-serif;
+    background: #09090b;
+    color: #fafafa;
+    -webkit-font-smoothing: antialiased;
+  }
+  .phone { padding: 20px 18px; }
+  .bar { display: flex; justify-content: space-between; font-family: ui-monospace, monospace; font-size: 11px; color: #71717a; margin-bottom: 20px; }
+  h2 { font-size: 17px; font-weight: 600; letter-spacing: -0.02em; margin: 0 0 6px; color: #fafafa; }
+  p { font-size: 12px; color: #a1a1aa; margin: 0 0 18px; line-height: 1.5; }
+  .row { padding: 11px 0; border-top: 1px solid rgba(255,255,255,0.08); display: flex; justify-content: space-between; font-size: 12px; color: #a1a1aa; }
+  .ok { color: #fafafa; font-family: ui-monospace, monospace; }
+  button { width: 100%; margin-top: 18px; padding: 10px; background: #fafafa; color: #09090b; border: none; border-radius: 8px; font-size: 12px; font-weight: 600; cursor: pointer; }
 </style></head>
 <body><div class="phone">
-  <div class="bar"><span>9:41</span><span>Android Preview (360x640)</span></div>
-  <h2>LOT Mobile Sandbox</h2>
-  <p>Live mobile Android viewport inside sandboxed iframe.</p>
-  <div class="row"><span>Runtime Status</span><span class="ok">READY</span></div>
-  <div class="row"><span>Viewport Scale</span><span class="ok">360x640</span></div>
-  <div class="row"><span>Tap Count</span><span class="ok" id="taps">0</span></div>
-  <button onclick="var el=document.getElementById('taps');el.textContent=Number(el.textContent)+1;">Tap Mobile Action</button>
+  <div class="bar"><span>09:41</span><span>360 × 640</span></div>
+  <h2>Mobile Sandbox Ready</h2>
+  <p>Sandboxed responsive mobile viewport for generated web & React UIs.</p>
+  <div class="row"><span>Runtime</span><span class="ok">READY</span></div>
+  <div class="row"><span>Viewport</span><span class="ok">360x640</span></div>
+  <div class="row"><span>Events</span><span class="ok" id="taps">0</span></div>
+  <button onclick="var el=document.getElementById('taps');var next=Number(el.textContent)+1;el.textContent=next;console.log('Mobile touch #'+next);">Test Touch Event</button>
 </div></body></html>`;
 
 export function buildErrorBridgeScript(): string {

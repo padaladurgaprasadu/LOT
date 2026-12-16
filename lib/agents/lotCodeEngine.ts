@@ -1986,6 +1986,7 @@ export class LotCodeEngine {
     let success = false;
     let malformedStreak = 0;
     let iterations = 0;
+    let traceRegatherCount = 0;
     let latestVerification: DiffVerificationSummary | undefined;
 
     const executeReadOnlyAction = async (
@@ -2497,7 +2498,31 @@ export class LotCodeEngine {
 
               if (!stagedVerification.syntaxOk) {
                 emit({ type: "error", message: `Syntax check failed for ${canonical}: ${stagedVerification.errors.join("; ")}` });
-                observation = `Pre-write syntax check failed for ${canonical}: ${stagedVerification.errors.join("; ")}`;
+                observation = `Pre-write syntax check failed for ${canonical}: ${stagedVerification.errors.join("; ")}. Inspect file syntax/imports via read_file or search_code and apply a corrected edit.`;
+                break;
+              }
+
+              // Stage-5 Superior AAG Loop: on non-syntax trace failure (typecheck/lint/tests),
+              // re-enter Context Gather with extracted symbols/files before surfacing a broken patch.
+              if (
+                stagedVerification.status === "failed" &&
+                traceRegatherCount < 1 &&
+                i + 1 < maxIterations &&
+                Date.now() - startTime < totalBudgetMs * 0.8
+              ) {
+                traceRegatherCount++;
+                const errText = stagedVerification.errors.join(" | ");
+                const symbolRefs = Array.from(errText.matchAll(/'([A-Za-z_][A-Za-z0-9_]{1,40})'/g))
+                  .map((m) => m[1])
+                  .slice(0, 4);
+                const refHint = symbolRefs.length > 0 ? ` (check symbols: ${symbolRefs.join(", ")})` : "";
+                emit({
+                  type: "thought",
+                  message: `Trace-driven re-gather: verification failed on ${canonical}; gathering cross-file context${refHint} before re-patching.`,
+                });
+                observation = `VERIFICATION FAILED for ${canonical}: ${stagedVerification.errors
+                  .slice(0, 4)
+                  .join("; ")}. Trace re-gather triggered: inspect callers/types with search_code or read_file${refHint}, then emit a fixed patch.`;
                 break;
               }
             }

@@ -35,25 +35,25 @@ const StageBadge: React.FC<StageItemProps> = ({ label, ok, status }) => {
 
   return (
     <div
-      className={`flex items-center justify-between px-3 py-2 rounded-xl border text-xs ${
+      className={`flex items-center justify-between px-3 py-2 rounded-lg border text-xs ${
         isRunning
-          ? "border-amber-800/80 bg-amber-950/40 text-amber-300"
+          ? "border-zinc-700 bg-zinc-900/90 text-zinc-200"
           : isUnverified
-          ? "border-neutral-800 bg-neutral-900/50 text-neutral-400"
+          ? "border-zinc-800/80 bg-[#111114] text-zinc-400"
           : ok
-          ? "border-emerald-800/80 bg-emerald-950/40 text-emerald-300"
-          : "border-red-800/80 bg-red-950/40 text-red-300"
+          ? "border-zinc-700 bg-[#141418] text-zinc-100"
+          : "border-zinc-700 bg-[#181214] text-zinc-200"
       }`}
     >
       <span className="font-medium">{label}</span>
       {isRunning ? (
-        <RotateCw className="w-3.5 h-3.5 animate-spin text-amber-400" />
+        <RotateCw className="w-3.5 h-3.5 animate-spin text-zinc-300" />
       ) : isUnverified ? (
-        <span className="text-[10px] text-neutral-500">Pending</span>
+        <span className="text-[10px] text-zinc-500">Pending</span>
       ) : ok ? (
-        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
+        <CheckCircle2 className="w-3.5 h-3.5 text-zinc-100" />
       ) : (
-        <AlertTriangle className="w-3.5 h-3.5 text-red-400" />
+        <AlertTriangle className="w-3.5 h-3.5 text-zinc-300" />
       )}
     </div>
   );
@@ -97,18 +97,18 @@ export const VerificationPanel: React.FC<VerificationPanelProps> = ({
   };
 
   return (
-    <div className="flex-1 flex flex-col overflow-hidden bg-neutral-950 text-neutral-100 font-mono text-xs">
+    <div className="flex-1 flex flex-col overflow-hidden bg-[#09090b] text-zinc-100 font-mono text-xs">
       {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 bg-neutral-900/90 border-b border-neutral-800 shrink-0">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 bg-[#0c0c0f] border-b border-zinc-800/80 shrink-0">
         <div className="flex items-center gap-2">
-          <ShieldCheck className="w-4 h-4 text-neutral-300" />
-          <span className="font-semibold text-neutral-200">
+          <ShieldCheck className="w-4 h-4 text-zinc-300" />
+          <span className="font-semibold text-zinc-200">
             3-Stage Verification
           </span>
           {fallbackUsed && (
             <span
               data-testid="fallback-used-badge"
-              className="text-[10px] px-2 py-0.5 rounded-full border border-amber-800/80 bg-amber-950/50 text-amber-300 font-medium"
+              className="text-[10px] px-2 py-0.5 rounded-md border border-zinc-700 bg-zinc-900 text-zinc-300 font-medium"
               title="Model pool fell back to degraded sovereign/fallback execution"
             >
               Fallback Degraded
@@ -122,7 +122,7 @@ export const VerificationPanel: React.FC<VerificationPanelProps> = ({
               type="button"
               onClick={() => onRunVerification()}
               disabled={isRunning}
-              className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-neutral-700 bg-neutral-800 hover:bg-neutral-700 text-neutral-200 disabled:opacity-40 transition"
+              className="flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-zinc-700 bg-zinc-900 hover:bg-zinc-800 text-zinc-200 disabled:opacity-40 transition"
             >
               <ShieldCheck className="w-3.5 h-3.5" />
               <span>{isRunning ? "Verifying..." : "Run Checks"}</span>
@@ -134,7 +134,7 @@ export const VerificationPanel: React.FC<VerificationPanelProps> = ({
               type="button"
               onClick={handleAutoHealClick}
               disabled={!canAutoHeal}
-              className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white text-black font-semibold hover:bg-neutral-200 disabled:opacity-40 transition"
+              className="flex items-center gap-1 px-2.5 py-1 rounded-md bg-zinc-100 text-zinc-950 font-semibold hover:bg-white disabled:opacity-40 transition"
               title={
                 autoHealAttempts >= maxAutoHealAttempts
                   ? `Auto-heal limit reached (${autoHealAttempts}/${maxAutoHealAttempts})`
@@ -154,6 +154,35 @@ export const VerificationPanel: React.FC<VerificationPanelProps> = ({
 
       {/* Body */}
       <div className="flex-1 overflow-y-auto p-4 space-y-4 custom-scrollbar">
+        {/* 6-Stage Autonomous Coding Architecture Strip */}
+        <div className="rounded-lg border border-zinc-800/80 bg-[#111114] p-3 space-y-2">
+          <div className="flex items-center justify-between text-[10px] uppercase tracking-wider text-zinc-500">
+            <span>LOT Closed-Loop Coding Architecture</span>
+            <span>6 Stages</span>
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-6 gap-1.5 text-[10px]">
+            {[
+              "01 Skills + AST",
+              "02 Context Compress",
+              "03 Plan & Diff",
+              "04 Trace Re-Gather",
+              "05 Staged Verify",
+              "06 Skill Distill",
+            ].map((stage, idx) => (
+              <div
+                key={stage}
+                className={`px-2 py-1.5 rounded border text-center truncate ${
+                  idx === 4 && status === "passed"
+                    ? "border-zinc-600 bg-zinc-800/80 text-zinc-100 font-medium"
+                    : "border-zinc-800 bg-[#09090b] text-zinc-400"
+                }`}
+              >
+                {stage}
+              </div>
+            ))}
+          </div>
+        </div>
+
         {/* 3 Stage Grid */}
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
           <StageBadge
@@ -175,18 +204,10 @@ export const VerificationPanel: React.FC<VerificationPanelProps> = ({
 
         {/* Summary Metrics */}
         {verification && (
-          <div className="flex items-center justify-between px-3 py-2 rounded-xl border border-neutral-800 bg-neutral-900/40 text-[11px] text-neutral-400">
+          <div className="flex items-center justify-between px-3 py-2 rounded-lg border border-zinc-800/80 bg-[#111114] text-[11px] text-zinc-400">
             <span>
               Status:{" "}
-              <span
-                className={
-                  verification.status === "passed"
-                    ? "text-emerald-300 font-semibold"
-                    : verification.status === "failed"
-                    ? "text-red-300 font-semibold"
-                    : "text-amber-300 font-semibold"
-                }
-              >
+              <span className="text-zinc-100 font-semibold">
                 {verification.status.toUpperCase()}
               </span>
             </span>
@@ -196,12 +217,12 @@ export const VerificationPanel: React.FC<VerificationPanelProps> = ({
 
         {/* Errors */}
         {errors.length > 0 && (
-          <div className="rounded-xl border border-red-800/80 bg-red-950/30 p-3 space-y-1.5">
-            <div className="flex items-center gap-1.5 text-red-300 font-semibold">
-              <AlertTriangle className="w-3.5 h-3.5" />
+          <div className="rounded-lg border border-zinc-700 bg-[#161113] p-3 space-y-1.5">
+            <div className="flex items-center gap-1.5 text-zinc-200 font-semibold">
+              <AlertTriangle className="w-3.5 h-3.5 text-zinc-300" />
               <span>Verification Diagnostics ({errors.length})</span>
             </div>
-            <ul className="space-y-1 text-[11px] text-red-200 list-disc pl-4">
+            <ul className="space-y-1 text-[11px] text-zinc-300 list-disc pl-4">
               {errors.map((err, i) => (
                 <li key={i} className="break-words">
                   {err}
@@ -215,24 +236,24 @@ export const VerificationPanel: React.FC<VerificationPanelProps> = ({
         {(stdout || stderr) && (
           <div className="space-y-2.5">
             {stdout && (
-              <div className="rounded-xl border border-neutral-800 bg-black p-3 space-y-1.5">
-                <div className="flex items-center gap-1.5 text-[10px] uppercase text-neutral-500">
-                  <Terminal className="w-3 h-3 text-emerald-400" />
+              <div className="rounded-lg border border-zinc-800 bg-black p-3 space-y-1.5">
+                <div className="flex items-center gap-1.5 text-[10px] uppercase text-zinc-500">
+                  <Terminal className="w-3 h-3 text-zinc-400" />
                   <span>Sandbox stdout</span>
                 </div>
-                <pre className="whitespace-pre-wrap break-words text-[11px] text-emerald-300 max-h-48 overflow-y-auto">
+                <pre className="whitespace-pre-wrap break-words text-[11px] text-zinc-200 max-h-48 overflow-y-auto">
                   {stdout}
                 </pre>
               </div>
             )}
 
             {stderr && (
-              <div className="rounded-xl border border-red-800/70 bg-black p-3 space-y-1.5">
-                <div className="flex items-center gap-1.5 text-[10px] uppercase text-red-400">
-                  <Terminal className="w-3 h-3 text-red-400" />
+              <div className="rounded-lg border border-zinc-700 bg-black p-3 space-y-1.5">
+                <div className="flex items-center gap-1.5 text-[10px] uppercase text-zinc-400">
+                  <Terminal className="w-3 h-3 text-zinc-300" />
                   <span>Sandbox stderr</span>
                 </div>
-                <pre className="whitespace-pre-wrap break-words text-[11px] text-red-300 max-h-48 overflow-y-auto">
+                <pre className="whitespace-pre-wrap break-words text-[11px] text-zinc-300 max-h-48 overflow-y-auto">
                   {stderr}
                 </pre>
               </div>
@@ -241,7 +262,7 @@ export const VerificationPanel: React.FC<VerificationPanelProps> = ({
         )}
 
         {!verification && !stdout && !stderr && (
-          <div className="text-neutral-500 text-center py-8">
+          <div className="text-zinc-500 text-center py-8">
             Run verification to execute syntax, typecheck, and sandbox checks across workspace files.
           </div>
         )}

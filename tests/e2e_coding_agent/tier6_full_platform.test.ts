@@ -1130,6 +1130,99 @@ registerTest({
   },
 });
 
+registerTest({
+  id: "T6-14",
+  tier: TIER_6,
+  feature: "Monochrome Sandbox UI & Trace-Driven Re-Gather Coding Loop",
+  description:
+    "LotAgentIDE/VerificationPanel/AgentTimeline/GitHubWorkspaceBar enforce monochrome obsidian chrome (zero candy pills/emojis) and LotCodeEngine triggers Trace Re-Gather before surfacing failed patches",
+  fn: async () => {
+    const fsMod = await import("node:fs");
+    const pathMod = await import("node:path");
+    const { LotCodeEngine } = await import("@/lib/agents/lotCodeEngine");
+    const { VirtualWorkspace } = await import("@/lib/workspace/virtualWorkspace");
+
+    // 1. Monochrome chrome boundary across IDE/Sandbox UI components
+    const uiFiles = [
+      "components/LotAgentIDE.tsx",
+      "components/GitHubWorkspaceBar.tsx",
+      "components/ide/VerificationPanel.tsx",
+      "components/ide/AgentTimeline.tsx",
+    ];
+    const forbiddenChrome = [
+      "bg-emerald-",
+      "text-emerald-",
+      "border-emerald-",
+      "bg-blue-",
+      "text-blue-",
+      "border-blue-",
+      "bg-amber-",
+      "text-amber-",
+      "border-amber-",
+      "🔑",
+      "📦",
+      "⚡",
+    ];
+    for (const rel of uiFiles) {
+      const src = fsMod.readFileSync(pathMod.resolve(process.cwd(), rel), "utf8");
+      for (const token of forbiddenChrome) {
+        assert(!src.includes(token), `${rel} contains non-monochrome token "${token}"`);
+      }
+    }
+
+    // 2. LotCodeEngine Trace-Driven Context Re-Gather on non-syntax test failure
+    const ws = new VirtualWorkspace({
+      "src/types.ts": "export const expectedGreeting = 'hello-verified';\n",
+      "src/app.ts": "export const greet = () => 'old';\n",
+    });
+    const events: any[] = [];
+    let turn = 0;
+    const res = await LotCodeEngine.runTask({
+      prompt: "Update greet() in src/app.ts so verification passes.",
+      mode: "act",
+      workspace: ws,
+      autoApply: false,
+      runVerification: true,
+      verificationOptions: {
+        skipLintTypecheck: true,
+        maxAttempts: 1,
+        runTests: async (_fp, code) =>
+          code.includes("hello-verified")
+            ? { ok: true, errors: [] }
+            : { ok: false, errors: ["Expected 'hello-verified' from 'src/types.ts'"] },
+      },
+      complete: async () => {
+        turn++;
+        if (turn === 1) {
+          return `<thought>Read src/app.ts first.</thought><action name="read_file" path="src/app.ts"></action>`;
+        }
+        if (turn === 2) {
+          return `<thought>Try initial patch.</thought><action name="edit_file" path="src/app.ts">export const greet = () => 'wrong';</action>`;
+        }
+        if (turn === 3) {
+          return `<thought>Trace failed — read src/types.ts for expected value.</thought><action name="read_file" path="src/types.ts"></action>`;
+        }
+        if (turn === 4) {
+          return `<thought>Apply verified fix.</thought><action name="edit_file" path="src/app.ts">export const greet = () => 'hello-verified';</action>`;
+        }
+        return `<thought>Finished.</thought><action name="finish">Updated src/app.ts with verified greeting.</action>`;
+      },
+      onEvent: (ev) => events.push(ev),
+    });
+
+    assertTrue(
+      events.some(
+        (e) =>
+          e.type === "thought" &&
+          String(e.message || "").toLowerCase().includes("trace-driven re-gather")
+      ),
+      "LotCodeEngine must emit trace-driven re-gather thought when verification fails"
+    );
+    assertEqual(res.verification?.status, "passed", "Final verification after trace re-gather must pass");
+    assertEqual(res.generatedDiffs.length, 1, "Only the re-verified diff should be staged for HITL review");
+  },
+});
+
 // Support standalone execution: `npx tsx tests/e2e_coding_agent/tier6_full_platform.test.ts`
 const invokedDirectly =
   typeof process !== "undefined" &&
