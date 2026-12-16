@@ -71,3 +71,65 @@ export const entityHeroCache = new FastLRUCache<{
 }>(500, 24 * 60 * 60 * 1000); // 24hr TTL for places and people
 
 export const generalQueryCache = new FastLRUCache<string>(200, 10 * 60 * 1000); // 10 min TTL
+
+const distributedFallbackCache = new FastLRUCache<unknown>(400, 5 * 60 * 1000);
+
+function getRedisRestCreds(): { url: string; token: string } | null {
+  const url = (process.env.UPSTASH_REDIS_REST_URL || process.env.KV_REST_API_URL || "")
+    .trim()
+    .replace(/\/+$/, "");
+  const token = (process.env.UPSTASH_REDIS_REST_TOKEN || process.env.KV_REST_API_TOKEN || "").trim();
+  return url && token ? { url, token } : null;
+}
+
+/**
+ * Tiered cache lookup: checks fast in-memory LRU first, then Upstash Redis REST (when configured).
+ * Always fails open in <= 900ms so offline/serverless calls never block on cache reads.
+ */
+export async function getDistributedJsonCache<T>(key: string): Promise<T | null> {
+  const local = distributedFallbackCache.get(key) as T | null;
+  if (local !== null) return local;
+
+  const creds = getRedisRestCreds();
+  if (!creds) return null;
+
+  try {
+    const res = await fetch(`${creds.url}/get/${encodeURIComponent(key)}`, {
+      method: "GET",
+      headers: { Authorization: `Bearer ${creds.token}` },
+      signal: AbortSignal.timeout(900),
+    });
+    if (!res.ok) return null;
+    const payload = await res.json();
+    if (typeof payload?.result !== "string" || !payload.result) return null;
+    const parsed = JSON.parse(payload.result) as T;
+    distributedFallbackCache.set(key, parsed, 3 * 60 * 1000);
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export async function setDistributedJsonCache<T>(
+  key: string,
+  value: T,
+  ttlSec = 180
+): Promise<void> {
+  distributedFallbackCache.set(key, value, ttlSec * 1000);
+  const creds = getRedisRestCreds();
+  if (!creds) return;
+
+  try {
+    await fetch(`${creds.url}/set/${encodeURIComponent(key)}?EX=${Math.max(10, Math.floor(ttlSec))}`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${creds.token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(JSON.stringify(value)),
+      signal: AbortSignal.timeout(900),
+    });
+  } catch {
+    // Non-fatal cache write error
+  }
+}

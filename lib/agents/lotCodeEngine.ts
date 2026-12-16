@@ -27,6 +27,7 @@ import { evaluateTwoStage } from "../agent/hitlGate";
 import { discoverInstructions } from "../agent/instructionDiscovery";
 import { StagedOverlayWorkspace } from "../agent/stagedOverlay";
 import { buildFastInfiniteContext } from "../contextManager";
+import { compressToolObservation } from "../intelligence/contextCompressor";
 import {
   DiffVerificationSummary,
   executeSelfHealingLoop,
@@ -182,6 +183,7 @@ export interface LotCodeRunConfig {
   maxIterations?: number;
   totalBudgetMs?: number;
   mcpConfig?: McpRuntimeConfig;
+  learnedHints?: string[];
   complete?: (messages: ChatMessage[]) => Promise<string>;
 }
 
@@ -1917,8 +1919,17 @@ export class LotCodeEngine {
     const {
       formattedMap: rawRepoMap,
       rankedFiles,
-      speculativeHints,
+      speculativeHints: repoSpeculativeHints,
     } = await buildSpeculativeRepoContext(config.prompt, config.targetFiles, fileList, ws);
+
+    const learnedSkillBlock =
+      Array.isArray(config.learnedHints) && config.learnedHints.length > 0
+        ? `VERIFIED CODING SKILLS FROM PRIOR SESSIONS:\n${config.learnedHints
+            .slice(0, 4)
+            .map((rule, idx) => `${idx + 1}. ${String(rule).slice(0, 240)}`)
+            .join("\n")}`
+        : "";
+    const speculativeHints = [learnedSkillBlock, repoSpeculativeHints].filter(Boolean).join("\n\n");
 
     const repoMap = clip(rawRepoMap, 4000);
     const displayedFiles =
@@ -2063,7 +2074,11 @@ export class LotCodeEngine {
           message: msg,
         });
         const formatted = formatSearchCodeObservation(q, searchRes);
-        return prefixLabel ? `${label}search_code("${q}"):\n${formatted}` : formatted;
+        const compressedObs =
+          formatted.length > 2600
+            ? compressToolObservation(formatted, q, 2600).text
+            : formatted;
+        return prefixLabel ? `${label}search_code("${q}"):\n${compressedObs}` : compressedObs;
       } catch (batchErr: any) {
         const errMsg = batchErr?.message || "Read-only tool call failed";
         if (!prefixLabel) {

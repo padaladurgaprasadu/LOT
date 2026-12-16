@@ -1414,8 +1414,10 @@ export default function Home() {
             })),
             files: currentAgentFiles,
             mode: "act",
+            runVerification: true,
             streamEvents: true,
             useReactEngine: true,
+            learnedSkills: selectRelevantSkills(getStoredLearnedSkills(), content, 3),
             mcpConfig,
           }
         : {
@@ -2349,6 +2351,22 @@ export default function Home() {
               autoHealAttempts={autoHealAttempts}
               maxAutoHealAttempts={2}
               onHitlResolved={(requestId, decision) => {
+                if (decision === "approve") {
+                  const lastUserTask =
+                    [...(activeConversation?.messages || [])]
+                      .reverse()
+                      .find((m) => m.role === "user" && m.content.trim().length > 0)?.content ||
+                    "Coding task";
+                  const touched = Object.keys(ideSession.files || {}).slice(0, 5).join(", ");
+                  const verifiedStatus = ideSession.verification?.status === "passed";
+                  void recordVerifiedLearning({
+                    taskSummary: lastUserTask.slice(0, 180),
+                    verifiedSolution: `Approved coding diff (${touched || "workspace"}) cleanly.${
+                      verifiedStatus ? " Verification passed with 0 errors." : ""
+                    }`,
+                    signal: verifiedStatus ? "TestsPassed" : "UserThumbsUp",
+                  });
+                }
                 updateIdeSession((prev) => ({
                   ...prev,
                   pendingHitl:

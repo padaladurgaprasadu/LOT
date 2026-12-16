@@ -25,6 +25,8 @@ import { LotAgentMode, LOT_MODES } from "@/lib/agent/modes";
 import type { DiffVerificationSummary } from "@/lib/agent/selfHealingLoop";
 import { generateUnifiedDiff, validateSyntaxPreWrite } from "@/lib/agent/tools";
 import { rollbackManager } from "@/lib/diff/rollbackManager";
+import { validateMcpServerUrl } from "@/lib/mcp/mcpClient";
+import type { McpRuntimeConfig } from "@/lib/mcp/mcpRegistry";
 import { enforceStrictApiSecurity } from "@/lib/platform/security";
 import { createAgentWorkspace } from "@/lib/workspace";
 
@@ -70,7 +72,38 @@ export async function POST(req: Request) {
       runVerification,
       useNativeTools,
       useReactEngine,
+      mcpConfig,
+      learnedSkills,
+      learnedHints: rawLearnedHints,
     } = body as Record<string, any>;
+
+    if (
+      mcpConfig !== undefined &&
+      (mcpConfig === null || typeof mcpConfig !== "object" || Array.isArray(mcpConfig))
+    ) {
+      return NextResponse.json({ error: "mcpConfig must be an object" }, { status: 400 });
+    }
+    if (mcpConfig && Array.isArray((mcpConfig as McpRuntimeConfig).customServers)) {
+      for (const srv of (mcpConfig as McpRuntimeConfig).customServers || []) {
+        if (srv && srv.enabled !== false && typeof srv.url === "string") {
+          const check = validateMcpServerUrl(srv.url);
+          if (!check.valid) {
+            return NextResponse.json({ error: check.reason }, { status: 400 });
+          }
+        }
+      }
+    }
+
+    const learnedHints: string[] = [
+      ...(Array.isArray(rawLearnedHints)
+        ? rawLearnedHints.filter((h): h is string => typeof h === "string" && h.trim().length > 0)
+        : []),
+      ...(Array.isArray(learnedSkills)
+        ? learnedSkills
+            .map((s) => (s && typeof s.rule === "string" ? s.rule.trim() : ""))
+            .filter(Boolean)
+        : []),
+    ].slice(0, 6);
 
     if (!Array.isArray(messages)) {
       return NextResponse.json({ error: "messages must be an array" }, { status: 400 });
@@ -155,6 +188,8 @@ export async function POST(req: Request) {
                 approvalToken: typeof approvalToken === "string" ? approvalToken : undefined,
                 runVerification: typeof runVerification === "boolean" ? runVerification : undefined,
                 useNativeTools: typeof useNativeTools === "boolean" ? useNativeTools : true,
+                mcpConfig: mcpConfig as McpRuntimeConfig | undefined,
+                learnedHints: learnedHints.length > 0 ? learnedHints : undefined,
                 maxIterations: 8,
                 totalBudgetMs: 38000,
                 onStreamEvent: (ev: CodingStreamEvent) => {

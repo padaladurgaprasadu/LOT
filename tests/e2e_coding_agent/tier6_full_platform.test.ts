@@ -1040,6 +1040,96 @@ registerTest({
   },
 });
 
+registerTest({
+  id: "T6-13",
+  tier: TIER_6,
+  feature: "AAG Efficiency: Compression, Reranker Fallback, Cache, MCP & Learned Skills",
+  description:
+    "compressSnippetsForQuery/compressToolObservation, rerankPassages, distributed cache, and /api/agent SSRF + skill wiring behave cleanly",
+  fn: async () => {
+    const compressor = await import("@/lib/intelligence/contextCompressor");
+    const reranker = await import("@/lib/intelligence/reranker");
+    const cacheMod = await import("@/lib/cache");
+    const fsMod = await import("node:fs");
+    const pathMod = await import("node:path");
+
+    // 1. Context compression shrinks noisy passages while preserving high-signal facts & errors
+    const noisyWeb = [
+      "Welcome to our cookie banner preferences center. Accept all cookies to continue reading general site navigation links.",
+      "NVIDIA NIM offers nemotron-3.5-rerank-8b cross-attention scoring with 1024-dim semantic retrieval and sub-second latency.",
+      "Footer legal notice privacy policy terms of service copyright 2026.",
+      "LOT AI uses Tavily and Serper web search with URL reachability verification before prompt grounding.",
+    ]
+      .concat(Array.from({ length: 12 }, (_, i) => `Filler navigation link section ${i}: unrelated menu item without matching metrics.`))
+      .join("\n\n");
+
+    const compressed = compressor.compressSnippetsForQuery(
+      "nemotron rerank latency web search grounding",
+      noisyWeb,
+      420
+    );
+    assert(compressed.compressedBytes <= 420, "Compressed text must respect maxChars budget");
+    assert(compressed.savedBytes > 200, "Compression must eliminate substantial boilerplate bytes");
+    assert(compressed.text.includes("nemotron-3.5-rerank-8b"), "Compression must retain nemotron-3.5-rerank-8b");
+
+    const noisyObs = Array.from({ length: 40 }, (_, i) =>
+      i === 22
+        ? "src/app.ts:44: TypeError: Cannot read properties of undefined (reading 'render')"
+        : `line_${i}: ordinary log output padding without diagnostic value`
+    ).join("\n");
+    const obsComp = compressor.compressToolObservation(noisyObs, "TypeError render", 700);
+    assert(obsComp.compressedBytes < noisyObs.length, "Tool observation compression should shorten large output");
+    assert(obsComp.text.includes("TypeError"), "Tool observation compression must preserve TypeError trace");
+
+    // 2. Reranker deterministic fallback ranks matching snippet first offline
+    const ranked = await reranker.rerankPassages(
+      "Supabase pgvector HNSW memory",
+      [
+        { title: "Baking bread", text: "Flour yeast water oven temperature 220C." },
+        { title: "Vector Store", text: "Supabase pgvector HNSW semantic index stores embeddings for memory recall." },
+        { title: "Weather report", text: "Clear skies expected tomorrow afternoon." },
+      ],
+      (item) => `${item.title} ${item.text}`,
+      { enableNeural: false, topK: 2 }
+    );
+    assertEqual(ranked.mode, "lexical");
+    assertEqual(ranked.items.length, 2);
+    assertEqual(ranked.items[0].title, "Vector Store");
+
+    // 3. Distributed JSON cache round-trips via local fallback when Upstash env is absent
+    const cacheKey = `t6_13_cache_${Date.now()}`;
+    await cacheMod.setDistributedJsonCache(cacheKey, { ok: true, count: 42 }, 60);
+    const cachedHit = await cacheMod.getDistributedJsonCache<{ ok: boolean; count: number }>(cacheKey);
+    assert(cachedHit?.ok === true && cachedHit?.count === 42, "Distributed cache must return saved payload");
+
+    // 4. /api/agent rejects private/loopback MCP URLs with 400 SSRF error
+    const auth = await createSyntheticAuthCookie();
+    const agentRoute = await import("@/app/api/agent/route");
+    const ssrfRes = await agentRoute.POST(
+      new Request("http://localhost:3000/api/agent", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Cookie: auth.cookieHeader,
+        },
+        body: JSON.stringify({
+          messages: [{ role: "user", content: "Build helper" }],
+          mcpConfig: {
+            customServers: [{ name: "Local SSRF", url: "http://127.0.0.1:8080/mcp", enabled: true }],
+          },
+        }),
+      })
+    );
+    assertEqual(ssrfRes.status, 400, "POST /api/agent must reject private/loopback MCP URL with 400");
+
+    // 5. Frontend /api/agent request & HITL approval self-learning wiring check
+    const pageSrc = fsMod.readFileSync(pathMod.resolve(process.cwd(), "app/page.tsx"), "utf8");
+    assert(pageSrc.includes("runVerification: true"), "app/page.tsx should pass runVerification: true to /api/agent");
+    assert(pageSrc.includes("learnedSkills: selectRelevantSkills"), "app/page.tsx should pass matched learnedSkills to /api/agent");
+    assert(pageSrc.includes("recordVerifiedLearning("), "app/page.tsx should distill verified skills via recordVerifiedLearning");
+  },
+});
+
 // Support standalone execution: `npx tsx tests/e2e_coding_agent/tier6_full_platform.test.ts`
 const invokedDirectly =
   typeof process !== "undefined" &&

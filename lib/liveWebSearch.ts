@@ -16,6 +16,9 @@ import {
   sanitizeUntrustedWebText,
   verifyAndDeduplicateSources,
 } from './intelligence/policyGuard';
+import { getDistributedJsonCache, setDistributedJsonCache } from './cache';
+import { compressSnippetsForQuery } from './intelligence/contextCompressor';
+import { rerankPassages } from './intelligence/reranker';
 
 export interface LiveSource {
   title: string;
@@ -579,10 +582,19 @@ export async function executeInstantWebSearch(
   options: SearchOptions = {}
 ): Promise<SearchOutput> {
   const focus = options.focus || 'all';
-  const cacheKey = `${focus}:${query.trim().toLowerCase()}`;
+  const cacheKey = `lot:web:${focus}:${query.trim().toLowerCase()}`;
   const cached = searchCache.get(cacheKey);
   if (cached && cached.expires > Date.now()) {
     return { ...cached.data, provider: 'cache' };
+  }
+
+  const distributedCached = await getDistributedJsonCache<SearchOutput>(cacheKey);
+  if (distributedCached && Array.isArray(distributedCached.sources) && distributedCached.sources.length > 0) {
+    searchCache.set(cacheKey, {
+      expires: Date.now() + 3 * 60 * 1000,
+      data: distributedCached,
+    });
+    return { ...distributedCached, provider: 'cache' };
   }
 
   let rawSources: LiveSource[] = [];
@@ -655,15 +667,22 @@ export async function executeInstantWebSearch(
   }
 
   // Strictly probe & deduplicate URLs so broken 404/dead links never reach the LLM or UI
-  const sources = await verifyAndDeduplicateSources(query, rawSources, 5);
+  const dedupedSources = await verifyAndDeduplicateSources(query, rawSources, 6);
+  const reranked = await rerankPassages(
+    query,
+    dedupedSources,
+    (s) => `${s.title} ${s.snippet}`,
+    { topK: 5, timeoutMs: 1200 }
+  );
+  const sources = reranked.items;
 
   const contextPrompt =
     sources.length > 0
       ? sources
-          .map(
-            (s, i) =>
-              `[${i + 1}] ${s.title}${s.publishedDate ? ` (${s.publishedDate})` : ''}\nURL: ${s.url}\nExtract: ${s.snippet}`
-          )
+          .map((s, i) => {
+            const compressed = compressSnippetsForQuery(query, s.snippet, 420);
+            return `[${i + 1}] ${s.title}${s.publishedDate ? ` (${s.publishedDate})` : ''}\nURL: ${s.url}\nExtract: ${compressed.text}`;
+          })
           .join('\n\n')
       : '';
 
@@ -674,6 +693,7 @@ export async function executeInstantWebSearch(
       expires: Date.now() + 3 * 60 * 1000, // 3-minute freshness cache
       data: result,
     });
+    void setDistributedJsonCache(cacheKey, result, isTickerQuery ? 90 : 300);
   }
 
   return result;

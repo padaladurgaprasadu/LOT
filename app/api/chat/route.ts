@@ -60,6 +60,7 @@ import {
   sanitizeUntrustedWebText,
   verifyAndDeduplicateSources,
 } from "@/lib/intelligence/policyGuard";
+import { compressSnippetsForQuery } from "@/lib/intelligence/contextCompressor";
 import {
   chunkText,
   classifyFile,
@@ -469,9 +470,12 @@ export async function POST(req: Request): Promise<Response> {
                 const extractedMap = new Map(extracted.map((p) => [p.url, p.content]));
                 verifiedWebSources = verifiedWebSources.map((s) => {
                   const full = extractedMap.get(s.url);
-                  return full
-                    ? { ...s, snippet: `${s.snippet}\n\n[Extracted Page Details]:\n${full}`.slice(0, 2600) }
-                    : s;
+                  if (!full) return s;
+                  const compactExtract = compressSnippetsForQuery(query, full, 1600).text;
+                  return {
+                    ...s,
+                    snippet: `${s.snippet}\n\n[Extracted Page Details]:\n${compactExtract}`.slice(0, 2200),
+                  };
                 });
               } catch {}
             }
