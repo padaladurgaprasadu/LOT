@@ -17,8 +17,8 @@ export const VERIFIED_NIM_MODELS = {
   CODING_FLASH: "minimaxai/minimax-m3.1-flash",
   // Agentic terminal & long-horizon coding (33B MoE, 262K ctx, 70.9% SWE-bench)
   CODING_TERMINAL: "poolside/laguna-xs-2.1",
-  // Flagship 1T/52B MoE multimodal + Structured Output backup
-  FLAGSHIP_BACKUP: "mistralai/mistral-large-4-1t-a52b",
+  // Flagship backup on active NIM catalog
+  FLAGSHIP_BACKUP: "nvidia/nemotron-3.5-super-vl-120b-a12b",
   // Retrieval / Grounding Free Endpoints
   EMBED_8B: "nvidia/nemotron-3.5-embed-8b",
   RERANK_8B: "nvidia/nemotron-3.5-rerank-8b",
@@ -28,23 +28,22 @@ export const VERIFIED_NIM_MODELS = {
 export const NIM_EVERYDAY_CANDIDATES = [
   VERIFIED_NIM_MODELS.EVERYDAY_FAST,
   VERIFIED_NIM_MODELS.TOOLS_MULTIMODAL,
-  VERIFIED_NIM_MODELS.CODING_FLASH,
   VERIFIED_NIM_MODELS.DEEP_ULTRA,
+  VERIFIED_NIM_MODELS.CODING_FLASH,
 ] as const;
 
 export const NIM_DEEP_CANDIDATES = [
   VERIFIED_NIM_MODELS.DEEP_ULTRA,
   VERIFIED_NIM_MODELS.TOOLS_MULTIMODAL,
-  VERIFIED_NIM_MODELS.FLAGSHIP_BACKUP,
   VERIFIED_NIM_MODELS.EVERYDAY_FAST,
 ] as const;
 
 export const NIM_CODING_CANDIDATES = [
+  VERIFIED_NIM_MODELS.CODING_TERMINAL,
   VERIFIED_NIM_MODELS.TOOLS_MULTIMODAL,
+  VERIFIED_NIM_MODELS.EVERYDAY_FAST,
   VERIFIED_NIM_MODELS.DEEP_ULTRA,
   VERIFIED_NIM_MODELS.CODING_FLASH,
-  VERIFIED_NIM_MODELS.CODING_TERMINAL,
-  VERIFIED_NIM_MODELS.FLAGSHIP_BACKUP,
 ] as const;
 
 export function getNimApiKeyPool(): string[] {

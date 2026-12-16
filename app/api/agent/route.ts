@@ -191,8 +191,8 @@ export async function POST(req: Request) {
                 mcpConfig: mcpConfig as McpRuntimeConfig | undefined,
                 learnedHints: learnedHints.length > 0 ? learnedHints : undefined,
                 sessionId: typeof body.sessionId === "string" ? body.sessionId : transactionId,
-                maxIterations: 8,
-                totalBudgetMs: 38000,
+                maxIterations: 10,
+                totalBudgetMs: 90000,
                 onStreamEvent: (ev: CodingStreamEvent) => {
                   if (ev.type === "done") {
                     bufferedDoneEvent = ev;
@@ -216,11 +216,21 @@ export async function POST(req: Request) {
               const hasDiffs = result.generatedDiffs.length > 0;
               const isReadOnlyMode = !LOT_MODES[resolvedMode].allowFileWrite;
               const canCompleteWithReact =
-                (hasDiffs && (result.success || !reactErrorMessage)) ||
-                (isReadOnlyMode && result.success && !reactErrorMessage);
+                hasDiffs || (isReadOnlyMode && result.success && !reactErrorMessage);
 
               if (canCompleteWithReact) {
                 reactHandled = true;
+                if (!result.success) {
+                  sendFrame({
+                    type: "plan_step",
+                    step: {
+                      id: "step-execute",
+                      label: "Analyze files & synthesize verified changes",
+                      status: "done",
+                    },
+                    timestamp: Date.now(),
+                  } satisfies CodingStreamEvent);
+                }
                 if (result.summary) {
                   sendFrame({ delta: `\n${result.summary}\n` });
                 }
@@ -245,6 +255,15 @@ export async function POST(req: Request) {
 
             if (!reactHandled) {
               reactFallbackTriggered = true;
+              sendFrame({
+                type: "plan_step",
+                step: {
+                  id: "step-execute",
+                  label: "Analyze files & synthesize verified changes",
+                  status: "done",
+                },
+                timestamp: Date.now(),
+              } satisfies CodingStreamEvent);
               await rollbackManager.rollbackTransactionAsync(transactionId, workspace).catch(() => {});
             }
           }

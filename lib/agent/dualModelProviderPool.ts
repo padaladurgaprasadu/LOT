@@ -140,7 +140,7 @@ export const DEFAULT_ARCHITECT_CASCADE: ModelCandidate[] = [
   },
   {
     provider: "nvidia",
-    model: "deepseek-ai/deepseek-v3",
+    model: VERIFIED_NIM_MODELS.TOOLS_MULTIMODAL,
     role: "architect",
     priority: 3,
     baseUrl: `${NIM_BASE_URL}/chat/completions`,
@@ -148,7 +148,7 @@ export const DEFAULT_ARCHITECT_CASCADE: ModelCandidate[] = [
   },
   {
     provider: "nvidia",
-    model: VERIFIED_NIM_MODELS.TOOLS_MULTIMODAL,
+    model: VERIFIED_NIM_MODELS.EVERYDAY_FAST,
     role: "architect",
     priority: 4,
     baseUrl: `${NIM_BASE_URL}/chat/completions`,
@@ -214,7 +214,7 @@ export const DEFAULT_EDITOR_CASCADE: ModelCandidate[] = [
   },
   {
     provider: "nvidia",
-    model: "qwen/qwen3-coder-480b-a35b-instruct",
+    model: VERIFIED_NIM_MODELS.CODING_TERMINAL,
     role: "editor",
     priority: 3,
     baseUrl: `${NIM_BASE_URL}/chat/completions`,
@@ -222,7 +222,7 @@ export const DEFAULT_EDITOR_CASCADE: ModelCandidate[] = [
   },
   {
     provider: "nvidia",
-    model: VERIFIED_NIM_MODELS.CODING_FLASH,
+    model: VERIFIED_NIM_MODELS.TOOLS_MULTIMODAL,
     role: "editor",
     priority: 4,
     baseUrl: `${NIM_BASE_URL}/chat/completions`,
@@ -230,7 +230,7 @@ export const DEFAULT_EDITOR_CASCADE: ModelCandidate[] = [
   },
   {
     provider: "nvidia",
-    model: VERIFIED_NIM_MODELS.CODING_TERMINAL,
+    model: VERIFIED_NIM_MODELS.EVERYDAY_FAST,
     role: "editor",
     priority: 5,
     baseUrl: `${NIM_BASE_URL}/chat/completions`,
@@ -372,8 +372,8 @@ export class DualModelProviderPool {
     this.circuitBreaker = new CircuitBreakerRegistry();
     this.apiKeys = { ...(options?.apiKeys || {}) };
     this.baseUrls = { ...(options?.baseUrls || {}) };
-    this.ttftTimeoutMs = options?.ttftTimeoutMs ?? 4500;
-    this.requestTimeoutMs = options?.requestTimeoutMs ?? 30000;
+    this.ttftTimeoutMs = options?.ttftTimeoutMs ?? 14000;
+    this.requestTimeoutMs = options?.requestTimeoutMs ?? 45000;
     this.fetchFn = options?.fetchFn ?? (typeof fetch !== "undefined" ? fetch.bind(globalThis) : (null as any));
   }
 
@@ -505,7 +505,11 @@ export class DualModelProviderPool {
         }
         lastError = err;
         const statusCode = err?.status || (err?.message?.includes("429") ? 429 : 500);
-        this.circuitBreaker.recordFailure(candidate.provider, statusCode);
+        // Model-level 400/404/410 should only skip this candidate rather than tripping
+        // the provider-wide circuit breaker for all remaining healthy models.
+        if (statusCode !== 400 && statusCode !== 404 && statusCode !== 410) {
+          this.circuitBreaker.recordFailure(candidate.provider, statusCode);
+        }
         // Cascade to next candidate
       }
     }
@@ -571,7 +575,7 @@ export class DualModelProviderPool {
       model: candidate.model,
       messages,
       temperature: candidate.role === "architect" ? 0.2 : 0.0,
-      max_tokens: 4096,
+      max_tokens: 6144,
       stream: true,
     };
     if (candidate.provider === "huggingface" && callbacks?.reasoningEffort) {
@@ -696,6 +700,12 @@ export class DualModelProviderPool {
         }
       }
     } catch (streamErr: any) {
+      if (
+        firstTokenReceived &&
+        /<(?:lotFile|lotDiff)\s+path=["'][^"']+["'][^>]*>[\s\S]+<\/(?:lotFile|lotDiff)>/i.test(fullContent)
+      ) {
+        return { content: fullContent, reasoning: fullReasoning || undefined };
+      }
       if (!firstTokenReceived && !callbacks?.signal?.aborted && abortController.signal.aborted) {
         const timeoutErr: any = new Error(
           `TTFT timeout (${this.ttftTimeoutMs}ms) exceeded for ${candidate.provider}:${candidate.model}`

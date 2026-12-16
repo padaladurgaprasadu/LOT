@@ -1289,46 +1289,117 @@ function parseOptionalBool(val?: string): boolean | undefined {
   return undefined;
 }
 
-function parseSingleToolCallPayload(rawJson: string, thought: string): ParsedAction | null {
+function repairRelaxedJson(rawJson: string): Record<string, any> | null {
+  const trimmed = rawJson.trim();
+  if (!trimmed) return null;
   try {
-    const payload = JSON.parse(rawJson.trim());
-    const args = (payload.args || payload.arguments || payload.input || {}) as Record<string, any>;
-    const name = String(payload.toolName || payload.name || "").trim().toLowerCase();
-    if (!name) return null;
-    return {
-      thought,
-      name,
-      path: args.path,
-      query: args.query,
-      search: args.search,
-      replace: args.replace,
-      patch: args.patch,
-      content: args.content,
-      startLine: args.startLine,
-      endLine: args.endLine,
-      maxResults: args.maxResults,
-      includeRepoMap: args.includeRepoMap,
-      isRegex: args.isRegex,
-      caseSensitive: args.caseSensitive,
-      command: args.command,
-      cwd: args.cwd,
-      timeoutMs: args.timeoutMs,
-      maxOutputBytes: args.maxOutputBytes,
-      role: args.role,
-      targetFiles: Array.isArray(args.targetFiles) ? args.targetFiles : undefined,
-      maxIterations: args.maxIterations,
-      rawArgs: args && typeof args === "object" && !Array.isArray(args) ? args : {},
-      body: String(args.content ?? args.patch ?? args.prompt ?? payload.body ?? ""),
-      parsed: true,
-    };
+    const parsed = JSON.parse(trimmed);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? (parsed as Record<string, any>)
+      : null;
   } catch {
-    return null;
+    let out = "";
+    let inString = false;
+    let escaped = false;
+    for (let i = 0; i < trimmed.length; i++) {
+      const ch = trimmed[i];
+      if (escaped) {
+        out += ch;
+        escaped = false;
+        continue;
+      }
+      if (ch === "\\" && inString) {
+        out += ch;
+        escaped = true;
+        continue;
+      }
+      if (ch === "\"") {
+        inString = !inString;
+        out += ch;
+        continue;
+      }
+      if (inString) {
+        if (ch === "\n") {
+          out += "\\n";
+          continue;
+        }
+        if (ch === "\r") {
+          out += "\\r";
+          continue;
+        }
+        if (ch === "\t") {
+          out += "\\t";
+          continue;
+        }
+      }
+      out += ch;
+    }
+    const noTrailingComma = out.replace(/,\s*([}\]])/g, "$1");
+    try {
+      const parsed = JSON.parse(noTrailingComma);
+      return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+        ? (parsed as Record<string, any>)
+        : null;
+    } catch {
+      return null;
+    }
   }
+}
+
+export function stripInternalAgentMarkup(text: string): string {
+  return String(text || "")
+    .replace(/<(?:thought|thinking|think)>[\s\S]*?(?:<\/(?:thought|thinking|think)>|$)/gi, "")
+    .replace(/<\/(?:thought|thinking|think)>/gi, "")
+    .replace(/<tool_call>[\s\S]*?(?:<\/tool_call>|$)/gi, "")
+    .replace(/<\/tool_call>/gi, "")
+    .replace(/<action\b[^>]*>[\s\S]*?(?:<\/action>|$)/gi, "")
+    .replace(/<\/action>/gi, "")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+function parseSingleToolCallPayload(rawJson: string, thought: string): ParsedAction | null {
+  const payload = repairRelaxedJson(rawJson);
+  if (!payload) return null;
+  const args = (payload.args || payload.arguments || payload.input || {}) as Record<string, any>;
+  const name = String(payload.toolName || payload.name || "").trim().toLowerCase();
+  if (!name) return null;
+  return {
+    thought,
+    name,
+    path: args.path,
+    query: args.query,
+    search: args.search,
+    replace: args.replace,
+    patch: args.patch,
+    content: args.content,
+    startLine: args.startLine,
+    endLine: args.endLine,
+    maxResults: args.maxResults,
+    includeRepoMap: args.includeRepoMap,
+    isRegex: args.isRegex,
+    caseSensitive: args.caseSensitive,
+    command: args.command,
+    cwd: args.cwd,
+    timeoutMs: args.timeoutMs,
+    maxOutputBytes: args.maxOutputBytes,
+    role: args.role,
+    targetFiles: Array.isArray(args.targetFiles) ? args.targetFiles : undefined,
+    maxIterations: args.maxIterations,
+    rawArgs: args && typeof args === "object" && !Array.isArray(args) ? args : {},
+    body: String(args.content ?? args.patch ?? args.prompt ?? payload.body ?? ""),
+    parsed: true,
+  };
 }
 
 function parseSingleXmlAction(attrs: string, rawBody: string, thought: string): ParsedAction {
   const body = (rawBody || "").replace(/^\n/, "").replace(/\n\s*$/, "");
-  const name = (extractAttr(attrs, "name") || "").trim().toLowerCase();
+  const rawName = (extractAttr(attrs, "name") || "").trim();
+  if (rawName.startsWith("{")) {
+    const unwrapped = parseSingleToolCallPayload(rawName, thought);
+    if (unwrapped) return unwrapped;
+  }
+  const name = rawName.toLowerCase();
   const targetFilesAttr =
     extractAttr(attrs, "targetFiles") ?? extractAttr(attrs, "target_files") ?? extractAttr(attrs, "files");
 
@@ -1388,14 +1459,14 @@ function parseSingleXmlAction(attrs: string, rawBody: string, thought: string): 
   };
 }
 
-function parseActions(reply: string): ParsedAction[] {
-  const thoughtMatch = reply.match(/<thought>([\s\S]*?)<\/thought>/i);
+export function parseActions(reply: string): ParsedAction[] {
+  const thoughtMatch = reply.match(/<(?:thought|thinking)>([\s\S]*?)<\/(?:thought|thinking)>/i);
   const thought = thoughtMatch ? thoughtMatch[1].trim() : "";
 
   const results: ParsedAction[] = [];
 
-  // 1. Collect all structured <tool_call>{...}</tool_call> blocks
-  const toolCallGlobal = /<tool_call>([\s\S]*?)<\/tool_call>/gi;
+  // 1. Collect all structured <tool_call>{...}</tool_call> blocks (or unclosed trailing block at EOF)
+  const toolCallGlobal = /<tool_call>([\s\S]*?)(?:<\/tool_call>|$)/gi;
   let tcMatch: RegExpExecArray | null;
   while ((tcMatch = toolCallGlobal.exec(reply)) !== null) {
     const parsed = parseSingleToolCallPayload(tcMatch[1], results.length === 0 ? thought : "");
@@ -1415,7 +1486,12 @@ function parseActions(reply: string): ParsedAction[] {
     return results;
   }
 
-  return [{ thought, name: "finish", body: reply.replace(/<\/?thought>/gi, "").trim(), parsed: false }];
+  const hasUnparsedToolMarkup = /<(?:tool_call|action)\b/i.test(reply);
+  if (hasUnparsedToolMarkup) {
+    return [{ thought, name: "malformed", body: stripInternalAgentMarkup(reply), parsed: false }];
+  }
+
+  return [{ thought, name: "finish", body: stripInternalAgentMarkup(reply), parsed: false }];
 }
 
 function parseAction(reply: string): ParsedAction {
@@ -1660,8 +1736,8 @@ export class LotCodeEngine {
     const modeConfig = LOT_MODES[config.mode] || LOT_MODES.act;
     const allowWrite = modeConfig.allowFileWrite;
     const autoApply = config.autoApply ?? config.mode === "auto";
-    const maxIterations = Math.max(1, Math.min(config.maxIterations ?? 8, 16));
-    const totalBudgetMs = config.totalBudgetMs ?? 55000;
+    const maxIterations = Math.max(1, Math.min(config.maxIterations ?? 10, 16));
+    const totalBudgetMs = config.totalBudgetMs ?? 90000;
 
     let mcpRouteMap = new Map<string, McpToolRouteEntry>();
     let mcpOpenAiTools: OpenAIMcpToolDefinition[] = [];
@@ -1685,16 +1761,16 @@ export class LotCodeEngine {
     });
 
     let nativeFallbackFlag = false;
-    const defaultPerCallTimeoutMs = Math.min(12000, Math.max(4000, totalBudgetMs));
+    const defaultPerCallTimeoutMs = Math.min(28000, Math.max(8000, totalBudgetMs));
     const complete =
       config.complete ??
       (config.useNativeTools
         ? createLotCodeCompleteAdapter({
             extraTools: mcpOpenAiTools,
             temperature: 0.2,
-            maxTokens: 3072,
+            maxTokens: 4096,
             timeoutMs: defaultPerCallTimeoutMs,
-            totalTimeoutMs: Math.min(32000, totalBudgetMs),
+            totalTimeoutMs: Math.min(48000, totalBudgetMs),
             sessionId: resolvedSessionId,
             reasoningEffort: preTriage.recommendedEffort,
             hfToken: resolvedHfToken,
@@ -1981,9 +2057,14 @@ export class LotCodeEngine {
         ? `\n\nThe user points you at these files first: ${config.targetFiles.join(", ")}.`
         : "";
 
-    const modeHint = !allowWrite
-      ? `\n\nMODE CONSTRAINT: Active mode is "${config.mode}" (read-only). Do NOT call run_bash or edit_file. Use only read_file, search_code, spawn_subagent (researcher or security_auditor), and finish.`
-      : "";
+    const virtualWorkspaceRule =
+      ws.mode === "virtual" || fileList.length === 0
+        ? `\n\nWORKSPACE RULE: Virtual workspace creates parent directories automatically when calling edit_file — NEVER call run_bash with "mkdir" or shell setup commands, and NEVER call run_bash or spawn_subagent to check whether newly created files exist (staged edits are already tracked and visible via read_file/list_files). Write complete, runnable code directly using edit_file. When creating multiple independent new files (such as index.html, style.css, and script.js), batch their edit_file calls together cleanly and ensure every requested file (including JS logic like script.js) is created before calling finish.`
+        : "";
+    const modeHint =
+      (!allowWrite
+        ? `\n\nMODE CONSTRAINT: Active mode is "${config.mode}" (read-only). Do NOT call run_bash or edit_file. Use only read_file, search_code, query_graph, spawn_subagent (researcher or security_auditor), and finish.`
+        : "") + virtualWorkspaceRule;
 
     const mcpHint =
       mcpOpenAiTools.length > 0
@@ -2029,6 +2110,7 @@ export class LotCodeEngine {
     let traceRegatherCount = 0;
     const failuresByFile = new Map<string, number>();
     const alreadyRolledBackFiles = new Set<string>();
+    const stagedFileContents = new Map<string, string>();
     let latestVerification: DiffVerificationSummary | undefined;
 
     const executeReadOnlyAction = async (
@@ -2059,7 +2141,9 @@ export class LotCodeEngine {
 
       try {
         if (normalizedBatchTool === "list_files") {
-          const files = await ws.listFiles();
+          const diskFiles = await ws.listFiles();
+          const mergedSet = new Set([...diskFiles, ...stagedFileContents.keys()]);
+          const files = Array.from(mergedSet).sort();
           const summaryMsg = `${files.length} file(s)`;
           emit({
             type: "tool_result",
@@ -2069,10 +2153,33 @@ export class LotCodeEngine {
             outputSummary: summaryMsg,
             message: summaryMsg,
           });
-          return `${label}list_files:\n${files.length ? files.join("\n") : "(workspace is empty)"}`;
+          return `${label}list_files:\n${files.length ? files.map((f) => (stagedFileContents.has(f) && !diskFiles.includes(f) ? `${f} (staged awaiting approval)` : f)).join("\n") : "(workspace is empty)"}`;
         }
         if (normalizedBatchTool === "read_file") {
           const fp = act.path || "";
+          const canonicalFp = normalizeToolPath(fp, ws.mode);
+          const stagedContent = stagedFileContents.get(canonicalFp);
+          if (stagedContent !== undefined) {
+            const allLines = stagedContent.split(/\r?\n/);
+            const sLine = Math.max(1, act.startLine ?? 1);
+            const eLine = Math.min(allLines.length, act.endLine ?? allLines.length);
+            const sliced = allLines
+              .slice(sLine - 1, eLine)
+              .map((line, idx) => `${sLine + idx} | ${line}`)
+              .join("\n");
+            readFiles.add(canonicalFp);
+            const msg = `Read ${canonicalFp} (staged, ${allLines.length} lines)`;
+            emit({
+              type: "tool_result",
+              callId,
+              toolName: "read_file",
+              ok: true,
+              outputSummary: msg,
+              message: msg,
+            });
+            const obs = clip(sliced, clipLimit);
+            return prefixLabel ? `${label}read_file(${fp}):\n${obs}` : obs;
+          }
           const readRes = await readFileTool(
             { path: fp, startLine: act.startLine, endLine: act.endLine },
             toolCtx
@@ -2095,7 +2202,7 @@ export class LotCodeEngine {
         }
         if (normalizedBatchTool === "query_graph") {
           const target = act.path || act.query || "";
-          const wsFiles = await ws.getWorkspaceFiles();
+          const wsFiles = { ...(await ws.getWorkspaceFiles()), ...Object.fromEntries(stagedFileContents) };
           const structured: Record<string, { path: string; content: string }> = {};
           for (const [p, content] of Object.entries(wsFiles)) {
             structured[p] = { path: p, content };
@@ -2206,7 +2313,12 @@ export class LotCodeEngine {
       if (!primaryAction.parsed) {
         malformedStreak++;
         if (malformedStreak >= 2 || primaryAction.name === "finish") {
-          summary = primaryAction.body || "Finished.";
+          const cleanFallback = stripInternalAgentMarkup(primaryAction.body);
+          summary =
+            cleanFallback ||
+            (generatedDiffs.length > 0
+              ? `Prepared ${generatedDiffs.length} workspace file change(s). Review diffs and preview in LOT CODE.`
+              : "Finished.");
           success = true;
           emit({
             type: "plan_step",
@@ -2218,7 +2330,7 @@ export class LotCodeEngine {
         }
         history.push({
           role: "user",
-          content: "<observation>Your reply had no valid <action>. Reply with an action in English using the required format.</observation>",
+          content: "<observation>Your previous tool call/action block had malformed JSON or XML and could not be executed. Re-emit a valid JSON tool call or valid XML <action name=\"...\"> block with properly escaped strings.</observation>",
         });
         continue;
       }
@@ -2282,7 +2394,7 @@ export class LotCodeEngine {
         if (!action.parsed) continue;
 
         if (action.name === "finish") {
-          summary = action.body || "Task complete.";
+          summary = stripInternalAgentMarkup(action.body) || "Task complete.";
           success = true;
           emit({
             type: "plan_step",
@@ -2468,14 +2580,16 @@ export class LotCodeEngine {
           // Stage 2 requires confirmation in `act` mode when `autoApply === false`: stage diff without mutating disk
           if (hitlDecision.decision === "REQUIRE_CONFIRMATION") {
             const canonical = normalizeToolPath(targetPath, ws.mode);
-            const existedBefore = await ws.fileExists(canonical);
-            if (existedBefore && !readFiles.has(canonical)) {
+            const existedOnDisk = await ws.fileExists(canonical);
+            const stagedExisting = stagedFileContents.get(canonical);
+            const existedBefore = existedOnDisk || stagedExisting !== undefined;
+            if (existedOnDisk && stagedExisting === undefined && !readFiles.has(canonical)) {
               const errMsg = `Read-before-edit required: call read_file on "${canonical}" before editing an existing file.`;
               emit({ type: "error", message: errMsg });
               observation = errMsg;
               break;
             }
-            const originalContent = existedBefore ? ((await ws.readFile(canonical)) ?? "") : "";
+            const originalContent = stagedExisting ?? (existedOnDisk ? ((await ws.readFile(canonical)) ?? "") : "");
             const proposed = computeProposedEditContent(originalContent, existedBefore, canonical, editPayload);
             if (!proposed.ok) {
               emit({ type: "error", message: `Could not prepare diff for ${canonical}: ${proposed.error}` });
@@ -2686,6 +2800,8 @@ export class LotCodeEngine {
               snapshotId: stagedSnap.id,
               verification: stagedVerification,
             });
+            stagedFileContents.set(canonical, finalContent);
+            readFiles.add(canonical);
             emit({
               type: "diff_generated",
               message: `Prepared change to ${canonical} — awaiting your approval`,
@@ -2703,10 +2819,10 @@ export class LotCodeEngine {
             });
             observation =
               stagedVerification.status === "passed"
-                ? `Prepared verified diff for ${canonical} (requires approval before writing to workspace).`
+                ? `Staged ${canonical} cleanly (${finalContent.length} chars, verification=passed, awaiting Stage-2 user approval). It is already saved in session diffs and visible to read_file/list_files — do NOT re-create ${canonical} or check it via bash; proceed directly to create any remaining files (e.g. script.js) or call finish.`
                 : stagedVerification.status === "unverified"
-                  ? `Prepared unverified diff for ${canonical} (requires approval before writing to workspace).`
-                  : `Prepared diff for ${canonical} with verification failures (${stagedVerification.errors.join("; ")}); requires approval before writing to workspace.`;
+                  ? `Staged ${canonical} (${finalContent.length} chars, syntax check passed, awaiting Stage-2 user approval). Proceed directly to any remaining files or call finish.`
+                  : `Staged diff for ${canonical} with verification failures (${stagedVerification.errors.join("; ")}); fix or request approval.`;
             break;
           }
 

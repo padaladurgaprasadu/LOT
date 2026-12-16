@@ -1938,11 +1938,27 @@ export default function Home() {
         return next;
       });
 
-      // Ensure final legacy markup files are parsed into workspace if structured events were absent
-      if (!receivedStructuredCodingEvents && /<lot(?:Plan|File|Diff)\b/i.test(streamedRaw)) {
-        updateIdeSession(
-          (prev) => applyLegacyMarkupToSession(prev, streamedRaw).nextState
-        );
+      // Ensure final legacy markup files are parsed into workspace if structured events missed any streamed files
+      if (/<lot(?:Plan|File|Diff)\b/i.test(streamedRaw)) {
+        updateIdeSession((prev) => {
+          if (!receivedStructuredCodingEvents) {
+            return applyLegacyMarkupToSession(prev, streamedRaw).nextState;
+          }
+          const parsedLegacy = applyLegacyMarkupToSession(prev, streamedRaw).nextState;
+          let addedMissing = false;
+          const mergedFiles = { ...prev.files };
+          const mergedDiffs = { ...prev.fileDiffs };
+          for (const [p, file] of Object.entries(parsedLegacy.files)) {
+            if (!mergedFiles[p] && !mergedDiffs[p]) {
+              mergedFiles[p] = file;
+              if (parsedLegacy.fileDiffs[p]) mergedDiffs[p] = parsedLegacy.fileDiffs[p];
+              addedMissing = true;
+            }
+          }
+          return addedMissing
+            ? { ...prev, files: mergedFiles, fileDiffs: mergedDiffs }
+            : prev;
+        });
         setIsAgentWorkspaceOpen(true);
       }
 

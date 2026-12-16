@@ -1335,6 +1335,160 @@ registerTest({
   },
 });
 
+registerTest({
+  id: "T6-16",
+  tier: TIER_6,
+  description: "Regression guard: diff_hunk + diff_generated never duplicate new HTML files & malformed <tool_call> never leaks into chat",
+  fn: async () => {
+    const diffStateMod = await loadContractModule<typeof import("@/lib/ide/diffState")>("lib/ide/diffState.ts");
+    const engineMod = await loadContractModule<typeof import("@/lib/agents/lotCodeEngine")>("lib/agents/lotCodeEngine.ts");
+    const cleanMod = await loadContractModule<typeof import("@/components/cleanModelOutput")>("components/cleanModelOutput.ts");
+    const wsMod = await loadContractModule<typeof import("@/lib/workspace")>("lib/workspace/index.ts");
+
+    // 1. diff_hunk followed by diff_generated on a brand-new index.html must keep exactly 1 copy of <!DOCTYPE html>
+    const sampleHtml = "<!DOCTYPE html><html><head><title>Pomodoro</title></head><body><h1>25:00</h1></body></html>";
+    let session = diffStateMod.createInitialIdeSessionState({});
+    session = diffStateMod.beginIdeTransaction(session, "Pomodoro app", "tx-t6-16");
+
+    const sharedHunk = {
+      id: "hunk-index.html-0",
+      filePath: "index.html",
+      hunkIndex: 0,
+      searchBlock: "",
+      replaceBlock: sampleHtml,
+      confidence: 1,
+      status: "pending" as const,
+    };
+
+    session = diffStateMod.applyCodingStreamEvent(session, {
+      type: "diff_hunk",
+      message: "Staged hunk #1 for index.html",
+      patch: {
+        filePath: "index.html",
+        operation: "create",
+        hunks: [sharedHunk],
+        baseContent: "",
+        proposedContent: sampleHtml,
+        unifiedDiff: "",
+        requiresApproval: true,
+        applied: false,
+        snapshotId: "snap-t6-16",
+      },
+      hunk: sharedHunk,
+    });
+
+    session = diffStateMod.applyCodingStreamEvent(session, {
+      type: "diff_generated",
+      message: "Prepared change to index.html",
+      diffBlock: {
+        filePath: "index.html",
+        diff: "",
+        newContent: sampleHtml,
+        requiresApproval: true,
+        applied: false,
+        hunks: [sharedHunk],
+        snapshotId: "snap-t6-16",
+      },
+    });
+
+    const htmlContent = session.files["index.html"]?.content || "";
+    const doctypeCount = (htmlContent.match(/<!DOCTYPE html>/gi) || []).length;
+    assertEqual(doctypeCount, 1, `Expected 1 <!DOCTYPE html>, got ${doctypeCount}`);
+    assertEqual(htmlContent, sampleHtml, "diff_generated must not duplicate diff_hunk content");
+
+    // 2. parseActions recovers unescaped newlines inside <tool_call> and mismatched </thinking>
+    const relaxedPayload =
+      `<thought>Creating script.js</thinking>` +
+      `<tool_call>{"id":"call-1","toolName":"edit_file","args":{"path":"script.js","content":"const s = 1500;\nconsole.log(s);"}}</tool_call>`;
+    const parsedRelaxed = engineMod.parseActions(relaxedPayload);
+    assertEqual(parsedRelaxed.length, 1);
+    assertEqual(parsedRelaxed[0].parsed, true);
+    assertEqual(parsedRelaxed[0].name, "edit_file");
+    assertEqual(parsedRelaxed[0].path, "script.js");
+
+    // 3. Truly broken <tool_call> marks action as malformed (not finish) so engine retries instead of leaking raw markup
+    const brokenPayload = `<thought>Oops</thinking><tool_call>{"id":"call-2","toolName":"edit_file","args":{"path":"script.js"</tool_call>`;
+    const parsedBroken = engineMod.parseActions(brokenPayload);
+    assertEqual(parsedBroken[0].parsed, false);
+    assert(parsedBroken[0].name !== "finish", "Unparsed <tool_call> must not return finish");
+    assertEqual(parsedBroken[0].body, "", "Stripped fallback must contain zero <tool_call> markup");
+
+    // 4. End-to-end LotCodeEngine retry on broken <tool_call> succeeds on script.js and never leaks markup into summary
+    const ws = await wsMod.createAgentWorkspace({ mode: "virtual", initialFiles: {} });
+    let callCount = 0;
+    try {
+      const res = await engineMod.LotCodeEngine.runTask({
+        prompt: "Build timer script",
+        mode: "act",
+        workspace: ws,
+        complete: async () => {
+          callCount++;
+          if (callCount === 1) {
+            return `<thought>Trying edit</thinking><tool_call>{"id":"bad","toolName":"edit_file","args":{"path":"script.js"</tool_call>`;
+          }
+          if (callCount === 2) {
+            return `<tool_call>{"id":"good","toolName":"edit_file","args":{"path":"script.js","content":"export const timerSeconds = 1500;\\n"}}</tool_call>`;
+          }
+          return `<thought>Done</thinking><action name="finish">Created script.js cleanly.</action>`;
+        },
+        autoApply: true,
+        maxIterations: 5,
+        runVerification: false,
+      });
+      assert(callCount >= 2, "Engine must retry after malformed <tool_call>");
+      assertNotIncludes(res.summary, "<tool_call>");
+      assertNotIncludes(res.summary, "</thinking>");
+      assertIncludes(res.finalFiles["script.js"] || "", "timerSeconds = 1500");
+    } finally {
+      await ws.destroy?.();
+    }
+
+    // 5. Client cleanModelOutput strips stray <tool_call> and </thinking> markup
+    const cleaned = cleanMod.cleanModelOutput(
+      `<thought>Internal</thinking><tool_call>{"id":"x","toolName":"edit_file","args":{"path":"script.js"}}</tool_call>\nCreated script.js cleanly.`,
+      "Build Pomodoro app"
+    );
+    assertNotIncludes(cleaned.cleanMarkdown, "<tool_call>");
+    assertNotIncludes(cleaned.cleanMarkdown, "</thinking>");
+    assertIncludes(cleaned.cleanMarkdown, "Created script.js cleanly.");
+
+    // 6. Stage-2 staged edits (REQUIRE_CONFIRMATION) are immediately visible to list_files & read_file in subsequent turns
+    const wsStaged = await wsMod.createAgentWorkspace({ mode: "virtual", initialFiles: {} });
+    let turnIdx = 0;
+    let observedListAndRead = "";
+    try {
+      const stagedRes = await engineMod.LotCodeEngine.runTask({
+        prompt: "Create index.html and script.js",
+        mode: "act",
+        autoApply: false,
+        workspace: wsStaged,
+        runVerification: false,
+        maxIterations: 5,
+        complete: async (msgs) => {
+          turnIdx++;
+          if (turnIdx === 1) {
+            return `<tool_call>{"id":"s1","toolName":"edit_file","args":{"path":"index.html","content":"<!DOCTYPE html><html></html>"}}</tool_call>`;
+          }
+          if (turnIdx === 2) {
+            return `<action name="list_files"></action>\n<action name="read_file" path="index.html"></action>`;
+          }
+          if (turnIdx === 3) {
+            observedListAndRead = String(msgs[msgs.length - 1]?.content || "");
+            return `<tool_call>{"id":"s2","toolName":"edit_file","args":{"path":"script.js","content":"const ok = true;"}}</tool_call>`;
+          }
+          return `<action name="finish">Created both files cleanly.</action>`;
+        },
+      });
+      assertIncludes(observedListAndRead, "index.html (staged awaiting approval)");
+      assertIncludes(observedListAndRead, "<!DOCTYPE html><html></html>");
+      assertEqual(stagedRes.generatedDiffs.length, 2, "Expected staged index.html and script.js diffs");
+      assert(stagedRes.generatedDiffs.some((d) => d.filePath === "script.js"), "script.js diff must be generated");
+    } finally {
+      await wsStaged.destroy?.();
+    }
+  },
+});
+
 // Support standalone execution: `npx tsx tests/e2e_coding_agent/tier6_full_platform.test.ts`
 const invokedDirectly =
   typeof process !== "undefined" &&

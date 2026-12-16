@@ -73,10 +73,10 @@ export const DEFAULT_NATIVE_STREAM_TIMEOUT_MS = 14_000;
 export const DEFAULT_NATIVE_CASCADE_BUDGET_MS = 32_000;
 
 export const LOW_LATENCY_NATIVE_CODING_MODELS = [
-  VERIFIED_NIM_MODELS.CODING_FLASH,
-  VERIFIED_NIM_MODELS.TOOLS_MULTIMODAL,
-  VERIFIED_NIM_MODELS.DEEP_ULTRA,
   VERIFIED_NIM_MODELS.CODING_TERMINAL,
+  VERIFIED_NIM_MODELS.TOOLS_MULTIMODAL,
+  VERIFIED_NIM_MODELS.EVERYDAY_FAST,
+  VERIFIED_NIM_MODELS.DEEP_ULTRA,
 ] as const;
 
 export interface NativeToolRequestOptions {
@@ -119,6 +119,46 @@ export interface NativeToolCompletionResult {
   fallbackReason?: string;
 }
 
+function escapeUnescapedControlCharsInJsonStrings(raw: string): string {
+  let out = "";
+  let inString = false;
+  let escaped = false;
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i];
+    if (escaped) {
+      out += ch;
+      escaped = false;
+      continue;
+    }
+    if (ch === "\\" && inString) {
+      out += ch;
+      escaped = true;
+      continue;
+    }
+    if (ch === "\"") {
+      inString = !inString;
+      out += ch;
+      continue;
+    }
+    if (inString) {
+      if (ch === "\n") {
+        out += "\\n";
+        continue;
+      }
+      if (ch === "\r") {
+        out += "\\r";
+        continue;
+      }
+      if (ch === "\t") {
+        out += "\\t";
+        continue;
+      }
+    }
+    out += ch;
+  }
+  return out.replace(/,\s*([}\]])/g, "$1");
+}
+
 function safeParseToolArgs(raw: string): Record<string, unknown> {
   if (!raw || !raw.trim()) return {};
   try {
@@ -127,7 +167,15 @@ function safeParseToolArgs(raw: string): Record<string, unknown> {
       ? (parsed as Record<string, unknown>)
       : {};
   } catch {
-    return {};
+    try {
+      const repaired = escapeUnescapedControlCharsInJsonStrings(raw.trim());
+      const parsed = JSON.parse(repaired);
+      return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+        ? (parsed as Record<string, unknown>)
+        : {};
+    } catch {
+      return {};
+    }
   }
 }
 

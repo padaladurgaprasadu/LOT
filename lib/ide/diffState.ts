@@ -214,7 +214,14 @@ function recomputeFileFromRecord(
     }
 
     if (hunk.searchBlock === "" && content !== "") {
-      content = `${content}\n${hunk.replaceBlock}`;
+      if (
+        (record.operation === "create" && activeHunks.length === 1) ||
+        (record.proposedContent !== undefined && record.proposedContent === hunk.replaceBlock)
+      ) {
+        content = hunk.replaceBlock;
+      } else {
+        content = `${content}\n${hunk.replaceBlock}`;
+      }
       continue;
     }
 
@@ -343,7 +350,7 @@ export function applyCodingStreamEvent(
     case "diff_hunk": {
       const filePath = event.patch.filePath || event.hunk.filePath;
       const nextBaseFiles = { ...state.baseFiles };
-      if (!nextBaseFiles[filePath] && state.files[filePath]) {
+      if (!nextBaseFiles[filePath] && state.files[filePath] && !state.fileDiffs[filePath]) {
         nextBaseFiles[filePath] = { ...state.files[filePath] };
       }
 
@@ -414,11 +421,13 @@ export function applyCodingStreamEvent(
       const { diffBlock } = event;
       const filePath = diffBlock.filePath;
       const nextBaseFiles = { ...state.baseFiles };
-      if (!nextBaseFiles[filePath] && state.files[filePath]) {
+      if (!nextBaseFiles[filePath] && state.files[filePath] && !state.fileDiffs[filePath]) {
         nextBaseFiles[filePath] = { ...state.files[filePath] };
       }
 
-      const existedBefore = Boolean(nextBaseFiles[filePath]);
+      const existedBefore =
+        Boolean(nextBaseFiles[filePath]) ||
+        state.fileDiffs[filePath]?.operation === "modify";
       const baseContent =
         nextBaseFiles[filePath]?.content ??
         state.fileDiffs[filePath]?.baseContent ??
@@ -902,7 +911,7 @@ export function applyLegacyMarkupToSession(
     const filePath = diffMatch[1].trim();
     const diffBody = diffMatch[2];
     const nextBaseFiles = { ...nextState.baseFiles };
-    if (!nextBaseFiles[filePath] && nextState.files[filePath]) {
+    if (!nextBaseFiles[filePath] && nextState.files[filePath] && !nextState.fileDiffs[filePath]) {
       nextBaseFiles[filePath] = { ...nextState.files[filePath] };
     }
     const baseContent = nextBaseFiles[filePath]?.content ?? "";

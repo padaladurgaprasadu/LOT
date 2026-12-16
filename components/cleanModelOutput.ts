@@ -85,9 +85,12 @@ export function cleanModelOutput(
 
   try {
     let text = safeRaw
-      .replace(/<think>[\s\S]*?<\/think>/gi, "")
-      .replace(/<think>[\s\S]*/gi, "")
-      .replace(/^[\s\S]*?<\/think>\s*/i, "")
+      .replace(/<(?:thought|thinking|think)>[\s\S]*?(?:<\/(?:thought|thinking|think)>|$)/gi, "")
+      .replace(/<\/(?:thought|thinking|think)>/gi, "")
+      .replace(/<tool_call>[\s\S]*?(?:<\/tool_call>|$)/gi, "")
+      .replace(/<\/tool_call>/gi, "")
+      .replace(/<action\b[^>]*>[\s\S]*?(?:<\/action>|$)/gi, "")
+      .replace(/<\/action>/gi, "")
       .trim();
 
     // Strip leaked internal instruction monologue at the very start of non-code responses
