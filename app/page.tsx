@@ -1304,16 +1304,20 @@ export default function Home() {
         Object.keys(currentAgentFiles).length > 0 &&
         !hasExplicitNonCodingIntent &&
         !likelyWebQuery;
+      const isWorkspaceArtifactPrompt =
+        /\b(build|create|code|make|develop|implement|write|generate|refactor|debug)\s+(?:a|an|the|my|this|that|some)?\s*(?:[a-z0-9._-]+\s+){0,5}?\b(app|web\s*app|game|tool|timer|stopwatch|calculator|dashboard|site|website|ui|component|page|project|form|card|modal|table|chart|widget)\b/i.test(
+          content
+        );
+      const isWorkspaceScopedCodeEdit =
+        /\b(refactor|debug)\b/i.test(content) &&
+        (/\b[a-z0-9_/-]+\.(?:tsx?|jsx?|css|html?|py|json|md)\b/i.test(content) ||
+          /\b(?:in|for|across)\s+(?:the|this|my|our)\s+(?:repo|workspace|codebase|project|app|file)\b/i.test(content));
       const isCodingAgentQuery =
         isAutoHealTurn ||
         hasCoderPrefix ||
         hasCodingMarkup ||
         (!hasExplicitNonCodingIntent &&
-          (/\b(build|create|code|make|develop|implement|write|generate|refactor|debug)\s+(?:a|an|the|my|this|that|some)?\s*(?:[a-z0-9._-]+\s+){0,4}?\b(app|web\s*app|game|tool|timer|calculator|dashboard|site|website|ui|component|page|project|button|helper|hook|function|class|script|module|service|endpoint|form|card|modal|table|chart|widget|unit\s*test)\b/i.test(
-            content
-          ) ||
-            /^\s*(?:refactor|debug)\b/i.test(content) ||
-            isFollowUpEdit));
+          (isWorkspaceArtifactPrompt || isWorkspaceScopedCodeEdit || isFollowUpEdit));
 
       if (isAutoHealTurn) {
         setAutoHealAttempts((prev) => prev + 1);
@@ -1743,6 +1747,19 @@ export default function Home() {
                 setIsAgentWorkspaceOpen(true);
               }
               if (data.type === "verification" && data.verification) {
+                const seenErrKeys = new Set<string>();
+                const parsedErrors: Array<{ file: string; line?: number; message: string }> = [];
+                for (const rawMsg of data.verification.errors || []) {
+                  const msg = String(rawMsg || "").trim();
+                  if (!msg) continue;
+                  const locMatch = msg.match(/\(([^():\s]+):(\d+)(?::\d+)?\)/);
+                  const file = data.filePath || locMatch?.[1] || "workspace";
+                  const line = locMatch ? Number(locMatch[2]) : undefined;
+                  const dedupeKey = `${file}:${line ?? ""}:${msg}`;
+                  if (seenErrKeys.has(dedupeKey)) continue;
+                  seenErrKeys.add(dedupeKey);
+                  parsedErrors.push({ file, line, message: msg });
+                }
                 setVerificationReport({
                   status:
                     data.verification.status === "passed"
@@ -1755,12 +1772,7 @@ export default function Home() {
                     (data.verification.syntaxOk ? 1 : 0) +
                     (data.verification.lintTypecheckOk ? 1 : 0) +
                     (data.verification.testsOk ? 1 : 0),
-                  syntaxErrors: (data.verification.errors || []).map(
-                    (msg: string) => ({
-                      file: data.filePath || "workspace",
-                      message: msg,
-                    })
-                  ),
+                  syntaxErrors: parsedErrors,
                   runtimeErrors: data.stderr ? [data.stderr] : [],
                   timestamp: Date.now(),
                 });

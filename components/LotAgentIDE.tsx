@@ -574,8 +574,12 @@ export function LotAgentIDE({
               <span className="truncate font-mono text-[11px]">
                 Verification errors ({verificationReport.syntaxErrors.length}):{" "}
                 {verificationReport.syntaxErrors
-                  .map((e) => `${e.file}${e.line ? `:${e.line}` : ""}`)
-                  .join(", ")}
+                  .slice(0, 2)
+                  .map((e) => `${e.file}${e.line ? `:${e.line}` : ""}${e.message ? ` — ${e.message.slice(0, 60)}` : ""}`)
+                  .join("; ")}
+                {verificationReport.syntaxErrors.length > 2
+                  ? ` (+${verificationReport.syntaxErrors.length - 2} more)`
+                  : ""}
               </span>
             </div>
             <button

@@ -757,8 +757,11 @@ export function createLotCodeCompleteAdapter(options?: {
     });
 
     if (res.toolCalls.length > 0) {
-      const thoughtPrefix = res.content.trim()
-        ? `<thought>${res.content.trim()}</thought>\n`
+      const cleanedThought = res.content
+        .replace(/<\/?(?:thought|thinking|think)>/gi, "")
+        .trim();
+      const thoughtPrefix = cleanedThought
+        ? `<thought>${cleanedThought}</thought>\n`
         : "";
       const serializedCalls = res.toolCalls
         .map((tc) =>

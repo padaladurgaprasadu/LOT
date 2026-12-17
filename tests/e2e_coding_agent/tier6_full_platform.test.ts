@@ -1688,6 +1688,81 @@ registerTest({
   },
 });
 
+registerTest({
+  id: "T6-19",
+  tier: TIER_6,
+  description: "Live QA fixes: inline code Q&A does not hijack into LOT CODE, nested <thought> stripped, unbalanced ** fixed, verification errors deduplicated",
+  fn: async () => {
+    const engineMod = await loadContractModule<typeof import("@/lib/agents/lotCodeEngine")>("lib/agents/lotCodeEngine.ts");
+    const nativeMod = await loadContractModule<typeof import("@/lib/agent/nativeToolClient")>("lib/agent/nativeToolClient.ts");
+    const cleanMod = await loadContractModule<typeof import("@/components/cleanModelOutput")>("components/cleanModelOutput.ts");
+    const pageSrc = readRepoFile("app/page.tsx");
+    const ideSrc = readRepoFile("components/LotAgentIDE.tsx");
+    const repairSrc = readRepoFile("lib/agent/repairRunner.ts");
+
+    // 1. Intent hijack guard: plain "Write a clean TypeScript binary search function..." stays in /api/chat
+    assertIncludes(pageSrc, "isWorkspaceArtifactPrompt");
+    assertIncludes(pageSrc, "isWorkspaceScopedCodeEdit");
+    const artifactRegex =
+      /\b(build|create|code|make|develop|implement|write|generate|refactor|debug)\s+(?:a|an|the|my|this|that|some)?\s*(?:[a-z0-9._-]+\s+){0,5}?\b(app|web\s*app|game|tool|timer|stopwatch|calculator|dashboard|site|website|ui|component|page|project|form|card|modal|table|chart|widget)\b/i;
+    assertEqual(
+      artifactRegex.test("Write a clean TypeScript binary search function handling duplicates and empty arrays."),
+      false,
+      "Standalone TS function prompt must not match IDE artifact builder"
+    );
+    assertEqual(
+      artifactRegex.test("Build a clean dark-themed interactive stopwatch app in HTML/CSS/JS"),
+      true,
+      "Full stopwatch app prompt must still route to IDE builder"
+    );
+
+    // 2. Nested <thought> tags do not leak into trace thoughts
+    const parsedNested = engineMod.parseActions(
+      `<thought><thought>index.html created cleanly.</thought></thought>\n<tool_call>{"id":"1","toolName":"finish","args":{}}</tool_call>`
+    );
+    assertEqual(parsedNested[0].thought, "index.html created cleanly.");
+    assertNotIncludes(parsedNested[0].thought, "<thought>");
+
+    await withClearedEnv(["HF_TOKEN", "HUGGINGFACE_API_KEY", "HF_API_KEY", ...NIM_ENV_KEYS, "DEEPSEEK_API_KEY", "GROQ_API_KEY", "OPENROUTER_API_KEY"], async () => {
+      const adapter = nativeMod.createLotCodeCompleteAdapter({
+        hfToken: "hf_test",
+        fetchFn: (async () =>
+          new Response(
+            JSON.stringify({
+              choices: [
+                {
+                  message: {
+                    content: "<thought>Inner thought</thought>",
+                    tool_calls: [{ id: "c1", type: "function", function: { name: "finish", arguments: "{}" } }],
+                  },
+                  finish_reason: "tool_calls",
+                },
+              ],
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } }
+          )) as typeof fetch,
+      });
+      const out = await adapter([{ role: "user", content: "hi" }]);
+      assertEqual((out.match(/<thought>/g) || []).length, 1, "Adapter must not double-wrap <thought>");
+    });
+
+    // 3. cleanModelOutput repairs unbalanced trailing ** while keeping balanced **bold** & code blocks
+    const cleaned = cleanMod.cleanModelOutput(
+      "Bitcoin (BTC): $45,344 USD** [1]\n**Balanced:** ok\n```ts\nconst x = '**keep**';\n```",
+      "BTC price"
+    );
+    assertNotIncludes(cleaned.cleanMarkdown, "USD**");
+    assertIncludes(cleaned.cleanMarkdown, "$45,344 USD [1]");
+    assertIncludes(cleaned.cleanMarkdown, "**Balanced:**");
+    assertIncludes(cleaned.cleanMarkdown, "'**keep**'");
+
+    // 4. Verification error parsing & TS strict guidance checks
+    assertIncludes(pageSrc, "seenErrKeys");
+    assertIncludes(ideSrc, "slice(0, 2)");
+    assertIncludes(repairSrc, "TS2339, TS7006, TS2345");
+  },
+});
+
 // Support standalone execution: `npx tsx tests/e2e_coding_agent/tier6_full_platform.test.ts`
 const invokedDirectly =
   typeof process !== "undefined" &&

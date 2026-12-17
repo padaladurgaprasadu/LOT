@@ -30,6 +30,21 @@ const HINGLISH_PROSE_TOKEN_RE =
 
 const INDIC_PROSE_CHAR_RE = /[\u0900-\u0D7F]+/g;
 
+function stripUnbalancedBoldTokens(prose: string): string {
+  return prose
+    .split("\n")
+    .map((line) => {
+      const matches = line.match(/\*\*/g);
+      if (!matches || matches.length % 2 === 0) return line;
+      // Remove a trailing dangling `**` left after prices/units/headings when unbalanced on the line
+      if (/\*\*(?=\s*(?:\[\d+\]|\s*$|[,.;:!?)]|$))/.test(line)) {
+        return line.replace(/\*\*(?=\s*(?:\[\d+\]|\s*$|[,.;:!?)]|$))/, "");
+      }
+      return line.replace(/\*\*/, "");
+    })
+    .join("\n");
+}
+
 function sanitizeNonCodeProse(text: string): string {
   const parts = text.split(/(```[\s\S]*?```)/g);
   return parts
@@ -43,6 +58,7 @@ function sanitizeNonCodeProse(text: string): string {
         .replace(WATERMARK_TOKEN_RE, "LOT AI")
         .replace(/\bby\s+by\s+LOT\s+AI\b/gi, "by LOT AI")
         .replace(INDIC_PROSE_CHAR_RE, "");
+      out = stripUnbalancedBoldTokens(out);
 
       if (HINGLISH_PROSE_TOKEN_RE.test(out)) {
         out = out.replace(HINGLISH_PROSE_TOKEN_RE, "").replace(/\s{2,}/g, " ");

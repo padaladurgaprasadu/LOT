@@ -115,6 +115,7 @@ export function createBoundedRepairCallback(
           "Rules:\n" +
           "- Every SEARCH block must match the current file lines accurately.\n" +
           "- Make the smallest surgical change that fixes the reported errors.\n" +
+          "- For TypeScript strict errors (TS2339, TS7006, TS2345), add explicit array/generic types (e.g., `readonly T[]` or `number[]`) and return types instead of implicit `{}` or untyped parameters.\n" +
           "- Do not include commentary, placeholders, or TODO comments.",
       },
       {

@@ -1469,7 +1469,9 @@ function parseSingleXmlAction(attrs: string, rawBody: string, thought: string): 
 
 export function parseActions(reply: string): ParsedAction[] {
   const thoughtMatch = reply.match(/<(?:thought|thinking)>([\s\S]*?)<\/(?:thought|thinking)>/i);
-  const thought = thoughtMatch ? thoughtMatch[1].trim() : "";
+  const thought = thoughtMatch
+    ? thoughtMatch[1].replace(/<\/?(?:thought|thinking|think)>/gi, "").trim()
+    : "";
 
   const results: ParsedAction[] = [];
 
@@ -2343,8 +2345,11 @@ export class LotCodeEngine {
 
       const actions = parseActions(reply);
       const primaryAction = actions[0];
-      actionThoughtForTurn = primaryAction.thought;
-      if (primaryAction.thought) emit({ type: "thought", message: primaryAction.thought });
+      const cleanTurnThought = primaryAction.thought
+        .replace(/<\/?(?:thought|thinking|think)>/gi, "")
+        .trim();
+      actionThoughtForTurn = cleanTurnThought;
+      if (cleanTurnThought) emit({ type: "thought", message: cleanTurnThought });
       history.push({ role: "assistant", content: reply });
 
       if (!primaryAction.parsed) {
