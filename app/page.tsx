@@ -31,9 +31,23 @@ import {
   toLotAgentIdeDiffs,
 } from "@/lib/ide/diffState";
 import { LotUser, getLocalUser, setLocalUser, supabase, isSupabaseConfigured, extractFirstName, getAuthHeaders } from "@/lib/authClient";
-import { saveChatSession, deleteChatSession, getAllChatSessions } from "@/lib/chatStorage";
+import {
+  saveChatSession,
+  deleteChatSession,
+  getAllChatSessions,
+  getActiveSessionId,
+  setActiveSessionId,
+  clearAllChatSessions,
+  isTabSessionExplicitlyCleared,
+} from "@/lib/chatStorage";
 import { extractMermaidAndDiagramToIr } from "@/lib/diagrams/diagramVerifier";
-import { pushSessionToCloud, deleteSessionFromCloud, syncAllSessionsWithCloudDetailed, isValidSupabaseUuid } from "@/lib/cloudSync";
+import {
+  pushSessionToCloud,
+  deleteSessionFromCloud,
+  syncAllSessionsWithCloudDetailed,
+  isValidSupabaseUuid,
+  mergeChatSessions,
+} from "@/lib/cloudSync";
 import { subscribeCrossDeviceSync } from "@/lib/lotSyncClient";
 import { LearnedSkill, selectRelevantSkills } from "@/lib/scannerEngine";
 import {
@@ -44,8 +58,6 @@ import {
   setStoredUserProfile,
   getStoredConversations,
   setStoredConversations,
-  getStoredCurrentConvId,
-  setStoredCurrentConvId,
   getStoredProjects,
   setStoredProjects,
   getStoredTasks,
@@ -124,6 +136,9 @@ export default function Home() {
   );
   const ideSessionRef = useRef<IdeAgentSessionState>(ideSession);
   const activeConvIdRef = useRef<string | null>(null);
+  const conversationsRef = useRef<Conversation[]>([]);
+  const streamingConvIdRef = useRef<string | null>(null);
+  const persistSeqRef = useRef<Map<string, number>>(new Map());
   const persistIdeToStorage = useCallback(
     (convId: string | null, state: IdeAgentSessionState) => {
       if (typeof window === "undefined" || !convId) return;
@@ -495,16 +510,19 @@ export default function Home() {
       });
 
     const storedConvs = getStoredConversations();
-    const storedConvId = getStoredCurrentConvId();
+    const storedConvId = getActiveSessionId();
+    const tabExplicitlyCleared = isTabSessionExplicitlyCleared();
     const storedTasks = getStoredTasks();
     const storedProjects = getStoredProjects();
     const storedDraft = getInputDraft(storedConvId);
 
+    conversationsRef.current = storedConvs;
     setConversations(storedConvs);
     setTasks(storedTasks);
     setProjects(storedProjects);
     if (storedDraft) setInputDraft(storedDraft);
 
+    let resolvedInitialId = false;
     if (typeof window !== "undefined") {
       const savedPrompt = localStorage.getItem("lot_custom_prompt_v1");
       if (savedPrompt) setCustomPrompt(savedPrompt);
@@ -519,7 +537,10 @@ export default function Home() {
           if (decoded?.id) {
             const existingMatch = storedConvs.find((c) => c.id === decoded.id);
             if (existingMatch) {
+              activeConvIdRef.current = existingMatch.id;
               setActiveConvId(existingMatch.id);
+              setActiveSessionId(existingMatch.id);
+              resolvedInitialId = true;
             } else if (Array.isArray(decoded.messages) && decoded.messages.length > 0) {
               const importedConv: Conversation = {
                 id: `shared_${decoded.id}`,
@@ -535,52 +556,115 @@ export default function Home() {
                 })),
               };
               const merged = [importedConv, ...storedConvs];
+              conversationsRef.current = merged;
               setConversations(merged);
               setStoredConversations(merged);
+              activeConvIdRef.current = importedConv.id;
               setActiveConvId(importedConv.id);
+              setActiveSessionId(importedConv.id);
+              resolvedInitialId = true;
             }
           }
         } catch {}
-      } else if (storedConvId && storedConvs.some((c) => c.id === storedConvId)) {
-        setActiveConvId(storedConvId);
-      } else if (storedConvs.length > 0) {
-        setActiveConvId(storedConvs[0].id);
       }
-    } else if (storedConvId && storedConvs.some((c) => c.id === storedConvId)) {
-      setActiveConvId(storedConvId);
-    } else if (storedConvs.length > 0) {
-      setActiveConvId(storedConvs[0].id);
     }
 
-    // Hydrate richer/fuller chat sessions from IndexedDB when localStorage was compacted
+    if (!resolvedInitialId && storedConvId && storedConvs.some((c) => c.id === storedConvId)) {
+      activeConvIdRef.current = storedConvId;
+      setActiveConvId(storedConvId);
+    }
+
+    // Hydrate richer/fuller chat sessions from IndexedDB before selecting any fallback conversation
     getAllChatSessions()
       .then((idbSessions) => {
-        if (!isMounted || !Array.isArray(idbSessions) || idbSessions.length === 0) return;
-        setConversations((prev) => {
+        if (!isMounted) return;
+        const map = new Map<string, Conversation>();
+        for (const c of idbSessions || []) {
+          if (c?.id) map.set(c.id, c as Conversation);
+        }
+        for (const c of conversationsRef.current) {
+          if (!c?.id) continue;
+          const prev = map.get(c.id);
+          if (!prev || (c.updatedAt || 0) > (prev.updatedAt || 0)) {
+            map.set(c.id, c);
+          }
+        }
+        const merged = Array.from(map.values()).sort(
+          (a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)
+        );
+        conversationsRef.current = merged;
+        setConversations(merged);
+
+        if (!activeConvIdRef.current && !tabExplicitlyCleared) {
+          if (storedConvId && merged.some((c) => c.id === storedConvId)) {
+            activeConvIdRef.current = storedConvId;
+            setActiveConvId(storedConvId);
+          } else if (merged.length > 0) {
+            activeConvIdRef.current = merged[0].id;
+            setActiveConvId(merged[0].id);
+            setActiveSessionId(merged[0].id);
+          }
+        }
+      })
+      .catch(() => {
+        if (!isMounted) return;
+        if (!activeConvIdRef.current && !tabExplicitlyCleared && storedConvs.length > 0) {
+          activeConvIdRef.current = storedConvs[0].id;
+          setActiveConvId(storedConvs[0].id);
+          setActiveSessionId(storedConvs[0].id);
+        }
+      });
+
+    // Cross-tab storage listener: refresh non-streaming conversations from IndexedDB when another tab writes
+    const handleCrossTabStorage = (ev: StorageEvent) => {
+      if (!isMounted || ev.key !== "lot_conversations_v1" || isLoadingRef.current) return;
+      getAllChatSessions()
+        .then((idbSessions) => {
+          if (!isMounted || isLoadingRef.current || !Array.isArray(idbSessions)) return;
           const map = new Map<string, Conversation>();
           for (const c of idbSessions) {
             if (c?.id) map.set(c.id, c as Conversation);
           }
-          for (const c of prev) {
-            if (c?.id && !map.has(c.id)) map.set(c.id, c);
+          for (const c of conversationsRef.current) {
+            if (!c?.id) continue;
+            const remote = map.get(c.id);
+            if (!remote) {
+              map.set(c.id, c);
+            } else {
+              map.set(c.id, mergeChatSessions(c as any, remote as any) as Conversation);
+            }
           }
-          return Array.from(map.values()).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
-        });
-      })
-      .catch(() => {});
+          const next = Array.from(map.values()).sort(
+            (a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)
+          );
+          conversationsRef.current = next;
+          setConversations(next);
+        })
+        .catch(() => {});
+    };
+    if (typeof window !== "undefined") {
+      window.addEventListener("storage", handleCrossTabStorage);
+    }
 
     return () => {
       isMounted = false;
       supaSubscription?.unsubscribe();
+      if (typeof window !== "undefined") {
+        window.removeEventListener("storage", handleCrossTabStorage);
+      }
     };
   }, []);
 
   const persistConversationSnapshot = useCallback((session?: Conversation | null) => {
     if (!session?.id) return;
+    const nextSeq = (persistSeqRef.current.get(session.id) || 0) + 1;
+    persistSeqRef.current.set(session.id, nextSeq);
+
     saveChatSession(session as any);
     const activeUid = userIdRef.current;
     if (isValidSupabaseUuid(activeUid)) {
       pushSessionToCloud(session as any, activeUid).then((res) => {
+        if ((persistSeqRef.current.get(session.id) || 0) !== nextSeq) return;
         if (res.ok) {
           setSyncStatus("synced");
           setSyncError(null);
@@ -592,45 +676,84 @@ export default function Home() {
     }
   }, []);
 
-  const runCloudSyncForUser = useCallback((uid?: string | null) => {
-    if (!isValidSupabaseUuid(uid)) return;
-    setSyncStatus("syncing");
-    syncAllSessionsWithCloudDetailed(uid).then((result) => {
-      if (result.ok) {
-        setSyncStatus("synced");
-        setSyncError(null);
-      } else if (result.error === "Sign-in session not ready") {
-        setSyncStatus("idle");
-        setSyncError(null);
-      } else {
-        setSyncStatus("error");
-        setSyncError(result.error || "Cloud sync failed");
+  const updateConversations = useCallback(
+    (
+      updater: (prev: Conversation[]) => Conversation[],
+      options?: { persistId?: string | null; syncLocalStorage?: boolean }
+    ): Conversation[] => {
+      const next = updater(conversationsRef.current);
+      conversationsRef.current = next;
+      setConversations(next);
+      if (options?.syncLocalStorage !== false) {
+        setStoredConversations(next);
       }
+      if (options?.persistId) {
+        const target = next.find((c) => c.id === options.persistId);
+        if (target) {
+          persistConversationSnapshot(target);
+        }
+      }
+      return next;
+    },
+    [persistConversationSnapshot]
+  );
 
-      if (!result.ok && result.sessions.length === 0) return;
-
-      setConversations((prev) => {
-        const synced = result.sessions;
-        const changed =
-          prev.length !== synced.length ||
-          synced.some((s, idx) => {
-            const p = prev[idx];
-            if (!p || p.id !== s.id || p.title !== s.title || p.updatedAt !== s.updatedAt) {
-              return true;
-            }
-            const pMsgs = p.messages || [];
-            const sMsgs = s.messages || [];
-            if (pMsgs.length !== sMsgs.length) return true;
-            const pLast = pMsgs[pMsgs.length - 1];
-            const sLast = sMsgs[sMsgs.length - 1];
-            return (pLast?.content?.length || 0) !== (sLast?.content?.length || 0);
-          });
-        if (!changed) return prev;
-        setStoredConversations(synced as any);
-        return synced as any;
-      });
+  const hasConversationsDiff = useCallback((prev: Conversation[], synced: Conversation[]): boolean => {
+    if (prev.length !== synced.length) return true;
+    return synced.some((s, idx) => {
+      const p = prev[idx];
+      if (!p || p.id !== s.id || p.title !== s.title || p.updatedAt !== s.updatedAt) {
+        return true;
+      }
+      const pMsgs = p.messages || [];
+      const sMsgs = s.messages || [];
+      if (pMsgs.length !== sMsgs.length) return true;
+      for (let i = 0; i < sMsgs.length; i++) {
+        const pm = pMsgs[i];
+        const sm = sMsgs[i];
+        if (
+          !pm ||
+          pm.id !== sm.id ||
+          pm.content !== sm.content ||
+          (pm.reasoning || "") !== (sm.reasoning || "") ||
+          (pm.heroImage?.imageUrl || "") !== (sm.heroImage?.imageUrl || "")
+        ) {
+          return true;
+        }
+      }
+      return false;
     });
   }, []);
+
+  const runCloudSyncForUser = useCallback(
+    (uid?: string | null) => {
+      if (!isValidSupabaseUuid(uid) || isLoadingRef.current) return;
+      setSyncStatus("syncing");
+      syncAllSessionsWithCloudDetailed(uid).then((result) => {
+        if (result.ok) {
+          setSyncStatus("synced");
+          setSyncError(null);
+        } else if (result.error === "Sign-in session not ready") {
+          setSyncStatus("idle");
+          setSyncError(null);
+        } else {
+          setSyncStatus("error");
+          setSyncError(result.error || "Cloud sync failed");
+        }
+
+        if (!result.ok && result.sessions.length === 0) return;
+        // Re-check streaming state when async sync finishes so active generation is never overwritten
+        if (isLoadingRef.current || streamingConvIdRef.current) return;
+
+        const synced = result.sessions as Conversation[];
+        if (!hasConversationsDiff(conversationsRef.current, synced)) return;
+        conversationsRef.current = synced;
+        setConversations(synced);
+        setStoredConversations(synced);
+      });
+    },
+    [hasConversationsDiff]
+  );
 
   // Trigger two-way local-first cloud sync + live Realtime WebSocket + tab-focus + periodic active-tab sync
   useEffect(() => {
@@ -662,6 +785,13 @@ export default function Home() {
     const unsubscribeRealtime = subscribeCrossDeviceSync(user.id, {
       onSessionUpsert: (snapshot) => {
         if (!isMounted || !snapshot?.id) return;
+        // Never overwrite an actively streaming conversation with Realtime echoes
+        if (
+          isLoadingRef.current &&
+          (snapshot.id === activeConvIdRef.current || snapshot.id === streamingConvIdRef.current)
+        ) {
+          return;
+        }
         const incomingConv: Conversation = {
           id: snapshot.id,
           title: snapshot.title || "New Chat",
@@ -670,28 +800,30 @@ export default function Home() {
           summary: snapshot.rolling_summary || "",
           updatedAt: Number(snapshot.updated_at) || Date.now(),
           createdAt: Number(snapshot.updated_at) || Date.now(),
+          projectId: `user_${user.id}`,
           modelId: selectedModel,
         };
-        saveChatSession(incomingConv as any);
-        setConversations((prev) => {
-          const existing = prev.find((c) => c.id === incomingConv.id);
-          if (existing && existing.updatedAt >= incomingConv.updatedAt) {
-            return prev;
-          }
-          const filtered = prev.filter((c) => c.id !== incomingConv.id);
-          const next = [incomingConv, ...filtered].sort((a, b) => b.updatedAt - a.updatedAt);
-          setStoredConversations(next);
-          return next;
+        const existing = conversationsRef.current.find((c) => c.id === incomingConv.id);
+        if (existing && existing.updatedAt > incomingConv.updatedAt) {
+          return;
+        }
+        const merged = existing
+          ? (mergeChatSessions(existing as any, incomingConv as any) as Conversation)
+          : incomingConv;
+        if (existing && !hasConversationsDiff([existing], [merged])) {
+          return;
+        }
+        saveChatSession(merged as any);
+        updateConversations((prev) => {
+          const filtered = prev.filter((c) => c.id !== merged.id);
+          return [merged, ...filtered].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
         });
       },
       onSessionDelete: (deletedId) => {
         if (!isMounted || !deletedId) return;
+        if (isLoadingRef.current && deletedId === streamingConvIdRef.current) return;
         deleteChatSession(deletedId);
-        setConversations((prev) => {
-          const next = prev.filter((c) => c.id !== deletedId);
-          setStoredConversations(next);
-          return next;
-        });
+        updateConversations((prev) => prev.filter((c) => c.id !== deletedId));
       },
     });
 
@@ -705,7 +837,7 @@ export default function Home() {
         document.removeEventListener("visibilitychange", handleVisibilityOrFocus);
       }
     };
-  }, [user?.id, selectedModel, runCloudSyncForUser]);
+  }, [user?.id, selectedModel, runCloudSyncForUser, updateConversations, hasConversationsDiff]);
 
   // Switch mode handler: updates conversational mode
   const handleSelectMode = (newMode: LotOsMode) => {
@@ -732,9 +864,18 @@ export default function Home() {
 
   // Conversations operations
   const handleSelectConversation = (id: string) => {
+    if (abortControllerRef.current && activeConvIdRef.current !== id) {
+      abortControllerRef.current.abort();
+      abortControllerRef.current = null;
+      isLoadingRef.current = false;
+      setIsLoading(false);
+      streamingConvIdRef.current = null;
+    }
+    queuedFollowUpRef.current = null;
+    setQueuedFollowUp(null);
     activeConvIdRef.current = id;
     setActiveConvId(id);
-    setStoredCurrentConvId(id);
+    setActiveSessionId(id);
     const restored = restoreIdeFromStorage(id);
     ideSessionRef.current = restored;
     setIdeSession(restored);
@@ -747,11 +888,22 @@ export default function Home() {
   };
 
   const handleNewChat = () => {
+    const prevConvId = activeConvIdRef.current;
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+      abortControllerRef.current = null;
+    }
+    isLoadingRef.current = false;
+    setIsLoading(false);
+    streamingConvIdRef.current = null;
+    queuedFollowUpRef.current = null;
+    setQueuedFollowUp(null);
+    activeConvIdRef.current = null;
     setActiveConvId(null);
-    setStoredCurrentConvId(null);
+    setActiveSessionId(null);
     setSidebarOpen(false);
     setEditingMessageId(null);
-    clearInputDraft(activeConvId);
+    clearInputDraft(prevConvId);
     setInputDraft("");
     updateIdeSession(() => createInitialIdeSessionState());
     setVerificationReport(null);
@@ -759,28 +911,32 @@ export default function Home() {
   };
 
   const handleDeleteConversation = (id: string) => {
-    const updated = conversations.filter((c) => c.id !== id);
-    setConversations(updated);
-    setStoredConversations(updated);
+    if (abortControllerRef.current && streamingConvIdRef.current === id) {
+      abortControllerRef.current.abort();
+      abortControllerRef.current = null;
+      isLoadingRef.current = false;
+      setIsLoading(false);
+      streamingConvIdRef.current = null;
+    }
+    const updated = updateConversations((prev) => prev.filter((c) => c.id !== id));
     deleteChatSession(id);
     deleteSessionFromCloud(id, user?.id);
-    if (activeConvId === id) {
+    if (activeConvIdRef.current === id) {
       const nextId = updated.length > 0 ? updated[0].id : null;
+      activeConvIdRef.current = nextId;
       setActiveConvId(nextId);
-      setStoredCurrentConvId(nextId);
+      setActiveSessionId(nextId);
     }
   };
 
   const handleRenameConversation = (id: string, newTitle: string) => {
-    const updated = conversations.map((c) =>
-      c.id === id ? { ...c, title: newTitle, updatedAt: Date.now() } : c
+    updateConversations(
+      (prev) =>
+        prev.map((c) =>
+          c.id === id ? { ...c, title: newTitle, updatedAt: Date.now() } : c
+        ),
+      { persistId: id }
     );
-    setConversations(updated);
-    setStoredConversations(updated);
-    const renamed = updated.find((c) => c.id === id);
-    if (renamed) {
-      persistConversationSnapshot(renamed);
-    }
   };
 
   const handleUpdateModel = (modelId: string) => {
@@ -810,18 +966,19 @@ export default function Home() {
       migrated.forEach((c) => {
         saveChatSession(c as any);
       });
-      setConversations((prev) => {
-        if (migrated.length === 0) return prev;
-        const map = new Map<string, Conversation>();
-        for (const c of prev) map.set(c.id, c);
-        for (const c of migrated) {
-          const existing = map.get(c.id);
-          if (!existing || (c.updatedAt || 0) >= (existing.updatedAt || 0)) {
-            map.set(c.id, c);
+      if (migrated.length > 0) {
+        updateConversations((prev) => {
+          const map = new Map<string, Conversation>();
+          for (const c of prev) map.set(c.id, c);
+          for (const c of migrated) {
+            const existing = map.get(c.id);
+            if (!existing || (c.updatedAt || 0) >= (existing.updatedAt || 0)) {
+              map.set(c.id, c);
+            }
           }
-        }
-        return Array.from(map.values()).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
-      });
+          return Array.from(map.values()).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+        });
+      }
       if (isValidSupabaseUuid(profile.id)) {
         userIdRef.current = profile.id;
         runCloudSyncForUser(profile.id);
@@ -918,10 +1075,11 @@ export default function Home() {
   };
 
   const handleSelectProject = (projectId: string) => {
-    const projConvs = conversations.filter((c) => c.projectId === projectId);
+    const projConvs = conversationsRef.current.filter((c) => c.projectId === projectId);
     if (projConvs.length > 0) {
+      activeConvIdRef.current = projConvs[0].id;
       setActiveConvId(projConvs[0].id);
-      setStoredCurrentConvId(projConvs[0].id);
+      setActiveSessionId(projConvs[0].id);
     } else {
       handleNewChat();
     }
@@ -997,6 +1155,7 @@ export default function Home() {
       abortControllerRef.current.abort();
       abortControllerRef.current = null;
     }
+    streamingConvIdRef.current = null;
     isLoadingRef.current = false;
     setIsLoading(false);
   };
@@ -1073,7 +1232,7 @@ export default function Home() {
     const activeFocus = overrideFocus || searchFocus;
     const activeEditId = editingMessageId;
     setEditingMessageId(null);
-    clearInputDraft(activeConvId);
+    clearInputDraft(activeConvIdRef.current);
     setInputDraft("");
 
     // Instant client + cloud save for `/remember <fact>` command
@@ -1092,8 +1251,9 @@ export default function Home() {
           )
           .catch(() => {});
       }
+      const prevConvId = activeConvIdRef.current;
       const confirmConvId =
-        activeConvId ||
+        prevConvId ||
         `conv_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
       const userMsg: Message = {
         id: nextMessageId(),
@@ -1107,31 +1267,34 @@ export default function Home() {
         content: `Saved to LOT Portable Memory:\n\n> ${fact}\n\nI will keep this context active across your sessions. You can inspect or edit saved memories anytime in **Settings**.`,
         timestamp: Date.now(),
       };
-      setConversations((prev) => {
-        const exists = prev.some((c) => c.id === confirmConvId);
-        const next = exists
-          ? prev.map((c) =>
-              c.id === confirmConvId
-                ? { ...c, updatedAt: Date.now(), messages: [...c.messages, userMsg, ackMsg] }
-                : c
-            )
-          : [
-              {
-                id: confirmConvId,
-                title: `Memory: ${fact.slice(0, 28)}`,
-                messages: [userMsg, ackMsg],
-                createdAt: Date.now(),
-                updatedAt: Date.now(),
-                modelId: selectedModel,
-              },
-              ...prev,
-            ];
-        setStoredConversations(next);
-        return next;
-      });
-      if (!activeConvId) {
+      updateConversations(
+        (prev) => {
+          const exists = prev.some((c) => c.id === confirmConvId);
+          return exists
+            ? prev.map((c) =>
+                c.id === confirmConvId
+                  ? { ...c, updatedAt: Date.now(), messages: [...c.messages, userMsg, ackMsg] }
+                  : c
+              )
+            : [
+                {
+                  id: confirmConvId,
+                  title: `Memory: ${fact.slice(0, 28)}`,
+                  messages: [userMsg, ackMsg],
+                  createdAt: Date.now(),
+                  updatedAt: Date.now(),
+                  projectId: userIdRef.current ? `user_${userIdRef.current}` : "guest",
+                  modelId: selectedModel,
+                },
+                ...prev,
+              ];
+        },
+        { persistId: confirmConvId }
+      );
+      if (!prevConvId) {
+        activeConvIdRef.current = confirmConvId;
         setActiveConvId(confirmConvId);
-        setStoredCurrentConvId(confirmConvId);
+        setActiveSessionId(confirmConvId);
       }
       return;
     }
@@ -1144,8 +1307,11 @@ export default function Home() {
       addStoredMemory(inlineRemember[1].trim());
     }
 
-    let targetConvId = activeConvId;
-    let currentConv = activeConversation;
+    // Always read activeConvIdRef.current rather than stale closure state
+    let targetConvId = activeConvIdRef.current;
+    let currentConv = targetConvId
+      ? conversationsRef.current.find((c) => c.id === targetConvId) || null
+      : null;
 
     if (!currentConv) {
       const generatedTitle =
@@ -1156,18 +1322,15 @@ export default function Home() {
         messages: [],
         createdAt: Date.now(),
         updatedAt: Date.now(),
+        projectId: userIdRef.current ? `user_${userIdRef.current}` : "guest",
         modelId: selectedModel,
       };
       targetConvId = newConv.id;
       currentConv = newConv;
       activeConvIdRef.current = newConv.id;
       setActiveConvId(newConv.id);
-      setStoredCurrentConvId(newConv.id);
-      setConversations((prev) => {
-        const next = [newConv, ...prev];
-        setStoredConversations(next);
-        return next;
-      });
+      setActiveSessionId(newConv.id);
+      updateConversations((prev) => [newConv, ...prev]);
     }
 
     const editIndex =
@@ -1219,25 +1382,22 @@ export default function Home() {
       model: selectedModel,
     };
 
-    setConversations((prev) => {
-      const next = prev.map((c) => {
-        if (c.id !== targetConvId) return c;
-        return {
-          ...c,
-          messages: [...baseMessages, userMessage, initialAssistantMessage],
-          updatedAt: Date.now(),
-        };
-      });
-      setStoredConversations(next);
-      const sessionAfterUser = next.find((c) => c.id === targetConvId);
-      if (sessionAfterUser) {
-        queueMicrotask(() => persistConversationSnapshot(sessionAfterUser));
-      }
-      return next;
-    });
+    updateConversations(
+      (prev) =>
+        prev.map((c) => {
+          if (c.id !== targetConvId) return c;
+          return {
+            ...c,
+            messages: [...baseMessages, userMessage, initialAssistantMessage],
+            updatedAt: Date.now(),
+          };
+        }),
+      { persistId: targetConvId }
+    );
 
     isLoadingRef.current = true;
     setIsLoading(true);
+    streamingConvIdRef.current = targetConvId;
     const controller = new AbortController();
     abortControllerRef.current = controller;
 
@@ -1261,31 +1421,71 @@ export default function Home() {
         )
         .then((res) => (res.ok ? res.json() : null))
         .then((data) => {
+          if (controller.signal.aborted || activeConvIdRef.current !== targetConvId) return;
           if (data && data.hero) {
+            const targetSession = conversationsRef.current.find((c) => c.id === targetConvId);
+            const targetMsg = targetSession?.messages.find((m) => m.id === assistantMessageId);
+            if (targetMsg?.content && targetMsg.content.includes("```")) {
+              return;
+            }
             resolvedHeroData = data.hero;
-            setConversations((prev) => {
-              const next = prev.map((c) => {
-                if (c.id !== targetConvId) return c;
-                return {
-                  ...c,
-                  messages: c.messages.map((m) =>
-                    m.id === assistantMessageId ? { ...m, heroImage: data.hero } : m
-                  ),
-                };
-              });
-              setStoredConversations(next);
-              const heroSession = next.find((c) => c.id === targetConvId);
-              if (heroSession) {
-                queueMicrotask(() => persistConversationSnapshot(heroSession));
-              }
-              return next;
-            });
+            updateConversations(
+              (prev) =>
+                prev.map((c) => {
+                  if (c.id !== targetConvId) return c;
+                  return {
+                    ...c,
+                    updatedAt: Date.now(),
+                    messages: c.messages.map((m) =>
+                      m.id === assistantMessageId ? { ...m, heroImage: data.hero } : m
+                    ),
+                  };
+                }),
+              { persistId: targetConvId }
+            );
           }
         })
         .catch(() => {});
     }
 
     let pacerInterval: any = null;
+    let streamedRaw = "";
+    let incomingTokenQueue = "";
+    let displayedContent = "";
+    let pacerActive = false;
+
+    const hasProseInStreamedRaw = (raw: string): boolean => {
+      if (!raw) return false;
+      return (
+        raw
+          .replace(/\[LOT_SOURCES\][\s\S]*?(?:\[\/LOT_SOURCES\]|$)/g, "")
+          .replace(/\[DEEP_STEP\][\s\S]*?(?:\[\/DEEP_STEP\]|$)/g, "")
+          .trim().length > 0
+      );
+    };
+
+    const extractThinkAndContent = (
+      raw: string,
+      existingReasoning?: string
+    ): { content: string; reasoning: string } => {
+      const hasClosedThink = /<\/think>/i.test(raw);
+      const thinkMatch = raw.match(/<think>([\s\S]*?)(?:<\/think>|$)/i);
+      const strippedNoThink = raw
+        .replace(/<think>[\s\S]*?(?:<\/think>|$)/gi, "")
+        .replace(/<\/think>/gi, "")
+        .trim();
+      const unclosedThinkBody =
+        !hasClosedThink && !strippedNoThink && thinkMatch ? thinkMatch[1].trim() : "";
+      const reasoning = unclosedThinkBody
+        ? existingReasoning || ""
+        : thinkMatch
+        ? thinkMatch[1].trim()
+        : existingReasoning || "";
+      return {
+        content: strippedNoThink || unclosedThinkBody,
+        reasoning,
+      };
+    };
 
     try {
       const currentAgentFiles = ideSessionRef.current.files;
@@ -1479,13 +1679,16 @@ export default function Home() {
       // Fast-path handler for direct JSON responses (guarantees zero-hang on non-streaming responses)
       if (contentType.includes("application/json")) {
         const json = await response.json();
+        if (controller.signal.aborted) return;
         const jsonContent = json.message || "";
         const jsonReasoning = json.reasoning || "";
 
         if (json.hero) resolvedHeroData = json.hero;
         if (json.summary) {
-          setConversations((prev) =>
-            prev.map((c) => (c.id === targetConvId ? { ...c, summary: json.summary } : c))
+          updateConversations(
+            (prev) =>
+              prev.map((c) => (c.id === targetConvId ? { ...c, summary: json.summary } : c)),
+            { syncLocalStorage: false }
           );
         }
         if (json.actionCard) {
@@ -1508,31 +1711,28 @@ export default function Home() {
           else if (json.intent === "ACADEMIC_RESEARCH") { setActiveMode("academic"); }
         }
 
-        setConversations((prev) => {
-          const next = prev.map((c) => {
-            if (c.id !== targetConvId) return c;
-            return {
-              ...c,
-              updatedAt: Date.now(),
-              messages: c.messages.map((m) =>
-                m.id === assistantMessageId
-                  ? {
-                      ...m,
-                      content: jsonContent || "Hello! I am LOT. How can I assist you today?",
-                      reasoning: jsonReasoning,
-                      heroImage: m.heroImage || resolvedHeroData || undefined,
-                    }
-                  : m
-              ),
-            };
-          });
-          setStoredConversations(next);
-          const completedJsonSession = next.find((c) => c.id === targetConvId);
-          if (completedJsonSession) {
-            queueMicrotask(() => persistConversationSnapshot(completedJsonSession));
-          }
-          return next;
-        });
+        const allowHero = !jsonContent.includes("```");
+        updateConversations(
+          (prev) =>
+            prev.map((c) => {
+              if (c.id !== targetConvId) return c;
+              return {
+                ...c,
+                updatedAt: Date.now(),
+                messages: c.messages.map((m) =>
+                  m.id === assistantMessageId
+                    ? {
+                        ...m,
+                        content: jsonContent || "Hello! I am LOT. How can I assist you today?",
+                        reasoning: jsonReasoning,
+                        heroImage: allowHero ? m.heroImage || resolvedHeroData || undefined : undefined,
+                      }
+                    : m
+                ),
+              };
+            }),
+          { persistId: targetConvId }
+        );
 
         if (jsonContent) {
           if (/function\s+App\s*\(|export\s+default\s+function\s+App/i.test(jsonContent)) {
@@ -1548,21 +1748,22 @@ export default function Home() {
 
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
-      let streamedRaw = "";
       let buffer = "";
 
       // Smooth Pacer Queue State (Maintains smooth 25ms human reading pace, absorbs GPU token bursts)
-      let incomingTokenQueue = "";
-      let displayedContent = "";
-      let pacerActive = true;
+      pacerActive = true;
       let networkDone = false;
       let receivedStructuredCodingEvents = false;
 
       pacerInterval = setInterval(() => {
-        if (!pacerActive) return;
+        if (!pacerActive || controller.signal.aborted) {
+          clearInterval(pacerInterval);
+          pacerActive = false;
+          return;
+        }
 
         if (incomingTokenQueue.length > 0) {
-          // Dynamic step: 2 to 6 characters per tick (smoothly accelerates when buffer grows, never falls behind)
+          // Dynamic step: 2 to 8 characters per tick (smoothly accelerates when buffer grows, never falls behind)
           const step = Math.max(2, Math.min(8, Math.ceil(incomingTokenQueue.length / 15)));
           const slice = incomingTokenQueue.slice(0, step);
           incomingTokenQueue = incomingTokenQueue.slice(step);
@@ -1596,25 +1797,31 @@ export default function Home() {
           const thinkMatch = displayedContent.match(/<think>([\s\S]*?)(?:<\/think>|$)/i);
           const extractedReasoning = thinkMatch ? thinkMatch[1].trim() : "";
 
-          setConversations((prev) =>
-            prev.map((c) => {
-              if (c.id !== targetConvId) return c;
-              return {
-                ...c,
-                messages: c.messages.map((m) =>
-                  m.id === assistantMessageId
-                    ? {
-                        ...m,
-                        content: isAgentMarkup
-                          ? cleanContent
-                          : cleanContent || (extractedReasoning ? "" : displayedContent),
-                        reasoning: extractedReasoning || m.reasoning,
-                        heroImage: m.heroImage || resolvedHeroData || undefined,
-                      }
-                    : m
-                ),
-              };
-            })
+          updateConversations(
+            (prev) =>
+              prev.map((c) => {
+                if (c.id !== targetConvId) return c;
+                return {
+                  ...c,
+                  updatedAt: Date.now(),
+                  messages: c.messages.map((m) =>
+                    m.id === assistantMessageId
+                      ? {
+                          ...m,
+                          content: isAgentMarkup
+                            ? cleanContent
+                            : cleanContent || (extractedReasoning ? "" : displayedContent),
+                          reasoning: extractedReasoning || m.reasoning,
+                          heroImage:
+                            !displayedContent.includes("```")
+                              ? m.heroImage || resolvedHeroData || undefined
+                              : undefined,
+                        }
+                      : m
+                  ),
+                };
+              }),
+            { syncLocalStorage: false }
           );
         } else if (networkDone) {
           clearInterval(pacerInterval);
@@ -1659,8 +1866,10 @@ export default function Home() {
 
             // Rolling Context Summary payload from server
             if (data.summary) {
-              setConversations((prev) =>
-                prev.map((c) => (c.id === targetConvId ? { ...c, summary: data.summary } : c))
+              updateConversations(
+                (prev) =>
+                  prev.map((c) => (c.id === targetConvId ? { ...c, summary: data.summary } : c)),
+                { syncLocalStorage: false }
               );
             }
 
@@ -1682,30 +1891,8 @@ export default function Home() {
 
             // Real-time stream phase status ("searching" -> "thinking") and reasoning trace
             if (data.type === "status" && (data.phase === "searching" || data.phase === "thinking")) {
-              setConversations((prev) =>
-                prev.map((c) =>
-                  c.id !== targetConvId
-                    ? c
-                    : {
-                        ...c,
-                        messages: c.messages.map((m) =>
-                          m.id === assistantMessageId
-                            ? {
-                                ...m,
-                                streamStatus: data.phase,
-                                searchQueries: Array.isArray(data.queries) && data.queries.length > 0 ? data.queries : m.searchQueries,
-                              }
-                            : m
-                        ),
-                      }
-                )
-              );
-              continue;
-            }
-
-            if (data.type === "reasoning") {
-              if (typeof data.delta === "string" && data.delta) {
-                setConversations((prev) =>
+              updateConversations(
+                (prev) =>
                   prev.map((c) =>
                     c.id !== targetConvId
                       ? c
@@ -1713,11 +1900,40 @@ export default function Home() {
                           ...c,
                           messages: c.messages.map((m) =>
                             m.id === assistantMessageId
-                              ? { ...m, streamStatus: "thinking", reasoning: `${m.reasoning || ""}${data.delta}` }
+                              ? {
+                                  ...m,
+                                  streamStatus: data.phase,
+                                  searchQueries:
+                                    Array.isArray(data.queries) && data.queries.length > 0
+                                      ? data.queries
+                                      : m.searchQueries,
+                                }
                               : m
                           ),
                         }
-                  )
+                  ),
+                { syncLocalStorage: false }
+              );
+              continue;
+            }
+
+            if (data.type === "reasoning") {
+              if (typeof data.delta === "string" && data.delta) {
+                updateConversations(
+                  (prev) =>
+                    prev.map((c) =>
+                      c.id !== targetConvId
+                        ? c
+                        : {
+                            ...c,
+                            messages: c.messages.map((m) =>
+                              m.id === assistantMessageId
+                                ? { ...m, streamStatus: "thinking", reasoning: `${m.reasoning || ""}${data.delta}` }
+                                : m
+                            ),
+                          }
+                    ),
+                  { syncLocalStorage: false }
                 );
               }
               continue;
@@ -1790,7 +2006,7 @@ export default function Home() {
               updateIdeSession((prev) =>
                 applyCodingStreamEvent(prev, data as CodingStreamEvent)
               );
-              if (!streamedRaw && (data.summary || data.message)) {
+              if (!hasProseInStreamedRaw(streamedRaw) && (data.summary || data.message)) {
                 const summaryText = String(data.summary || data.message);
                 streamedRaw += summaryText;
                 incomingTokenQueue += summaryText;
@@ -1819,19 +2035,21 @@ export default function Home() {
                 : data.intent === "APP_PREVIEW" || data.intent === "PCB_HARDWARE" || isCodingAgentQuery
                 ? "Code & Complex"
                 : "Everyday";
-              setConversations((prev) =>
-                prev.map((c) =>
-                  c.id !== targetConvId
-                    ? c
-                    : {
-                        ...c,
-                        messages: c.messages.map((m) =>
-                          m.id === assistantMessageId
-                            ? { ...m, model: data.model, modeLabel }
-                            : m
-                        ),
-                      }
-                )
+              updateConversations(
+                (prev) =>
+                  prev.map((c) =>
+                    c.id !== targetConvId
+                      ? c
+                      : {
+                          ...c,
+                          messages: c.messages.map((m) =>
+                            m.id === assistantMessageId
+                              ? { ...m, model: data.model, modeLabel }
+                              : m
+                          ),
+                        }
+                  ),
+                { syncLocalStorage: false }
               );
             }
 
@@ -1859,7 +2077,7 @@ export default function Home() {
             const chunk =
               delta?.content ??
               (isContentEvent ? data.delta : null) ??
-              (data.message && !streamedRaw ? data.message : null);
+              (data.message && !hasProseInStreamedRaw(streamedRaw) ? data.message : null);
             if (chunk) {
               streamedRaw += chunk;
               // Push incoming network chunk into smooth pacer queue
@@ -1886,12 +2104,12 @@ export default function Home() {
         handleLines(buffer.split("\n"));
       }
 
-      // If buffer still had raw JSON message or streamedRaw is empty, parse fallback
-      if (!streamedRaw && buffer.trim()) {
+      // If buffer still had raw JSON message or streamedRaw has no prose, parse fallback
+      if (!hasProseInStreamedRaw(streamedRaw) && buffer.trim()) {
         try {
           const fallbackData = JSON.parse(buffer.trim());
           if (fallbackData.message) {
-            streamedRaw = fallbackData.message;
+            streamedRaw += fallbackData.message;
             incomingTokenQueue += fallbackData.message;
           }
         } catch {}
@@ -1901,54 +2119,53 @@ export default function Home() {
       networkDone = true;
       let drainWaitMs = 0;
       while (incomingTokenQueue.length > 0 && pacerActive && drainWaitMs < 5000) {
+        if (controller.signal.aborted) break;
         await new Promise((r) => setTimeout(r, 25));
         drainWaitMs += 25;
       }
       clearInterval(pacerInterval);
       pacerActive = false;
 
-      setConversations((prev) => {
-        const next = prev.map((c) => {
-          if (c.id !== targetConvId) return c;
-          return {
-            ...c,
-            updatedAt: Date.now(),
-            messages: c.messages.map((m) => {
-              if (m.id === assistantMessageId) {
-                const thinkMatch = streamedRaw.match(/<think>([\s\S]*?)(?:<\/think>|$)/i);
-                const finalReasoning = thinkMatch ? thinkMatch[1].trim() : m.reasoning || "";
-                const isAgentMarkup = /<lot(?:Plan|File|Diff)\b/i.test(streamedRaw);
-                const finalContent = isAgentMarkup
-                  ? applyLegacyMarkupToSession(ideSessionRef.current, streamedRaw)
-                      .cleanChatText
-                  : streamedRaw
-                      .replace(/<think>[\s\S]*?(?:<\/think>|$)/gi, "")
-                      .trim();
-                return {
-                  ...m,
-                  content:
+      if (controller.signal.aborted) {
+        return;
+      }
+
+      const isAgentMarkupFinal = /<lot(?:Plan|File|Diff)\b/i.test(streamedRaw);
+      updateConversations(
+        (prev) =>
+          prev.map((c) => {
+            if (c.id !== targetConvId) return c;
+            return {
+              ...c,
+              updatedAt: Date.now(),
+              messages: c.messages.map((m) => {
+                if (m.id === assistantMessageId) {
+                  const extracted = extractThinkAndContent(streamedRaw, m.reasoning);
+                  const finalContent = isAgentMarkupFinal
+                    ? applyLegacyMarkupToSession(ideSessionRef.current, streamedRaw).cleanChatText
+                    : extracted.content;
+                  const resolvedContent =
                     finalContent ||
-                    (isAgentMarkup
+                    (isAgentMarkupFinal
                       ? "Workspace updated. Inspect live files & preview in LOT CODE."
-                      : finalReasoning
+                      : extracted.reasoning
                       ? "(Reasoning complete)"
                       : streamedRaw) ||
-                    "Hello! I am LOT. How can I assist you today?",
-                  reasoning: finalReasoning,
-                  heroImage: m.heroImage || resolvedHeroData || undefined,
-                };
-              }
-              return m;
-            }),
-          };
-        });
-        setStoredConversations(next);
-        const completedSession = next.find((c) => c.id === targetConvId);
-        if (completedSession) {
-          queueMicrotask(() => persistConversationSnapshot(completedSession));
-        }
-        return next;
-      });
+                    "Hello! I am LOT. How can I assist you today?";
+                  const allowHero = !resolvedContent.includes("```");
+                  return {
+                    ...m,
+                    content: resolvedContent,
+                    reasoning: extracted.reasoning,
+                    heroImage: allowHero ? m.heroImage || resolvedHeroData || undefined : undefined,
+                  };
+                }
+                return m;
+              }),
+            };
+          }),
+        { persistId: targetConvId }
+      );
 
       // Ensure final legacy markup files are parsed into workspace if structured events missed any streamed files
       if (/<lot(?:Plan|File|Diff)\b/i.test(streamedRaw)) {
@@ -1975,7 +2192,7 @@ export default function Home() {
       }
 
       // Maintain active mode classification without side canvas
-      const finalClean = streamedRaw.replace(/<think>[\s\S]*?(?:<\/think>|$)/gi, "").trim();
+      const finalClean = extractThinkAndContent(streamedRaw).content;
       if (finalClean) {
         if (/function\s+App\s*\(|export\s+default\s+function\s+App/i.test(finalClean)) {
           setActiveMode("app");
@@ -1986,27 +2203,77 @@ export default function Home() {
         }
       }
     } catch (err: any) {
-      if (err.name === "AbortError") {
+      if (pacerInterval) {
+        clearInterval(pacerInterval);
+        pacerInterval = null;
+      }
+      pacerActive = false;
+
+      // Flush any buffered pacer tokens before persisting partial or error state
+      if (incomingTokenQueue.length > 0) {
+        displayedContent += incomingTokenQueue;
+        incomingTokenQueue = "";
+      }
+      const partialRaw = streamedRaw || displayedContent;
+      const extracted = extractThinkAndContent(partialRaw);
+
+      if (err?.name === "AbortError") {
         console.log("Generation stopped by user");
+        if (extracted.content || extracted.reasoning) {
+          updateConversations(
+            (prev) =>
+              prev.map((c) => {
+                if (c.id !== targetConvId) return c;
+                return {
+                  ...c,
+                  updatedAt: Date.now(),
+                  messages: c.messages.map((m) =>
+                    m.id === assistantMessageId
+                      ? {
+                          ...m,
+                          content: extracted.content || m.content,
+                          reasoning: extracted.reasoning || m.reasoning,
+                        }
+                      : m
+                  ),
+                };
+              }),
+            { persistId: targetConvId }
+          );
+        }
       } else {
-        const errorMsg = `\n\n⚠️ **Error**: ${err.message || "Failed to stream response from LOT agent."}`;
-        setConversations((prev) =>
-          prev.map((c) => {
-            if (c.id !== targetConvId) return c;
-            return {
-              ...c,
-              messages: c.messages.map((m) =>
-                m.id === assistantMessageId ? { ...m, content: m.content + errorMsg } : m
-              ),
-            };
-          })
+        const errorMsg = `\n\n⚠️ **Error**: ${err?.message || "Failed to stream response from LOT agent."}`;
+        updateConversations(
+          (prev) =>
+            prev.map((c) => {
+              if (c.id !== targetConvId) return c;
+              return {
+                ...c,
+                updatedAt: Date.now(),
+                messages: c.messages.map((m) => {
+                  if (m.id !== assistantMessageId) return m;
+                  const baseContent = extracted.content || m.content || "";
+                  return {
+                    ...m,
+                    content: baseContent + errorMsg,
+                    reasoning: extracted.reasoning || m.reasoning,
+                  };
+                }),
+              };
+            }),
+          { persistId: targetConvId }
         );
       }
     } finally {
       if (pacerInterval) clearInterval(pacerInterval);
-      isLoadingRef.current = false;
-      setIsLoading(false);
-      abortControllerRef.current = null;
+      if (abortControllerRef.current === controller || abortControllerRef.current === null) {
+        isLoadingRef.current = false;
+        setIsLoading(false);
+        abortControllerRef.current = null;
+        if (streamingConvIdRef.current === targetConvId) {
+          streamingConvIdRef.current = null;
+        }
+      }
     }
   };
 
@@ -2220,10 +2487,25 @@ export default function Home() {
   };
 
     const handleSignOut = () => {
+      if (abortControllerRef.current) {
+        abortControllerRef.current.abort();
+        abortControllerRef.current = null;
+      }
+      isLoadingRef.current = false;
+      setIsLoading(false);
+      streamingConvIdRef.current = null;
+      queuedFollowUpRef.current = null;
+      setQueuedFollowUp(null);
+
       supabase?.auth.signOut().catch(() => {});
       fetch("/api/auth/signout", { method: "POST" }).catch(() => {});
       userIdRef.current = null;
       activeConvIdRef.current = null;
+      conversationsRef.current = [];
+      setConversations([]);
+      setActiveConvId(null);
+      void clearAllChatSessions();
+
       setUser(null);
       setLocalUser(null);
       setUserProfile(DEFAULT_USER);
@@ -2312,8 +2594,9 @@ export default function Home() {
             <WorkspaceErrorBoundary
               fallbackTitle="Cognitive Stream Recovered"
               onReset={() => {
+                activeConvIdRef.current = null;
                 setActiveConvId(null);
-                setStoredCurrentConvId(null);
+                setActiveSessionId(null);
               }}
             >
               <CognitiveStream

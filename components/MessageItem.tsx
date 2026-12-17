@@ -55,16 +55,160 @@ interface MessageItemProps {
   onApplyCodePatch?: (filePath: string, content: string) => void;
 }
 
+function stripThinkOutsideCode(raw: string): string {
+  let out = "";
+  let i = 0;
+  const len = raw.length;
+
+  while (i < len) {
+    if (raw.startsWith("```", i)) {
+      const closeFence = raw.indexOf("```", i + 3);
+      if (closeFence === -1) {
+        out += raw.slice(i);
+        break;
+      }
+      out += raw.slice(i, closeFence + 3);
+      i = closeFence + 3;
+      continue;
+    }
+
+    if (raw[i] === "`") {
+      const nextTick = raw.indexOf("`", i + 1);
+      const nextNl = raw.indexOf("\n", i + 1);
+      if (nextTick !== -1 && (nextNl === -1 || nextTick < nextNl)) {
+        out += raw.slice(i, nextTick + 1);
+        i = nextTick + 1;
+        continue;
+      }
+    }
+
+    if (raw[i] === "<") {
+      const rest = raw.slice(i);
+      if (/^<think>/i.test(rest)) {
+        const afterOpen = i + "<think>".length;
+        const closeMatch = /<\/think>/i.exec(raw.slice(afterOpen));
+        if (closeMatch) {
+          i = afterOpen + closeMatch.index + closeMatch[0].length;
+          continue;
+        }
+        // Unclosed <think>: preserve body if nothing else arrived outside it
+        if (!out.trim()) {
+          i = afterOpen;
+          continue;
+        }
+        break;
+      }
+
+      if (/^<\/think>/i.test(rest)) {
+        // Orphan closing </think>: strip only if nothing meaningful followed, or drop just the tag
+        const afterClose = i + "</think>".length;
+        if (!out.includes("```") && raw.slice(afterClose).trim().length > 0 && out.length < 2000) {
+          out = "";
+        }
+        i = afterClose;
+        while (i < len && (raw[i] === " " || raw[i] === "\t" || raw[i] === "\n" || raw[i] === "\r")) {
+          if (out) break;
+          i++;
+        }
+        continue;
+      }
+    }
+
+    const nextSpecial = raw.slice(i + 1).search(/[`<]/);
+    if (nextSpecial === -1) {
+      out += raw.slice(i);
+      break;
+    }
+    out += raw.slice(i, i + 1 + nextSpecial);
+    i = i + 1 + nextSpecial;
+  }
+
+  return out.trim();
+}
+
+function splitMarkdownCodeAndProse(text: string): Array<{ isCode: boolean; text: string }> {
+  const segments: Array<{ isCode: boolean; text: string }> = [];
+  const tokenRe = /```[\s\S]*?(?:```|$)|`[^`\n]+`/g;
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+
+  while ((match = tokenRe.exec(text)) !== null) {
+    if (match.index > lastIndex) {
+      segments.push({ isCode: false, text: text.slice(lastIndex, match.index) });
+    }
+    segments.push({ isCode: true, text: match[0] });
+    lastIndex = match.index + match[0].length;
+  }
+
+  if (lastIndex < text.length) {
+    segments.push({ isCode: false, text: text.slice(lastIndex) });
+  }
+  return segments;
+}
+
+function normalizeProseSegment(prose: string): string {
+  let out = prose;
+
+  // 0b. Extract/Strip [HERO: Entity Name] tag anywhere in prose (including optional heading prefix)
+  out = out
+    .replace(/(?:^|\n)[ \t]*(?:#{1,6}[ \t]*)?\[HERO?:\s*[^\]]+\]\s*/gim, "\n")
+    .replace(/\[HERO?:\s*[^\]]+\]\s*/gim, "");
+
+  // 0. Strip opening echo heading — model sometimes starts with a heading that is
+  //    EXACTLY a generic word like "## Greeting", "## Answer", "## Response".
+  out = out.replace(
+    /^\s*#{1,6}\s+(greeting|hello|hi|hey|answer|response|result|output|introduction|summary|question|query|reply)\s*$/im,
+    ""
+  );
+
+  // 1. Expand inline headings that appear on the same line after sentence punctuation
+  out = out.replace(/([.!?])[ \t]*(#{1,6}[ \t]+[^\n]+)/g, "$1\n\n$2\n\n");
+
+  // 2. Convert Setext H1 (Title followed immediately by === underline, no blank line) -> "## Title"
+  out = out.replace(
+    /(?:^|\n)([^#\s>\-*+|`][^\n=]*?)[ \t]*\n[ \t]*={3,}[ \t]*(?=\n|$)/g,
+    "\n\n## $1\n\n"
+  );
+
+  // 3. Convert Setext H2 (Title followed immediately by --- underline, no blank line, not sentence/HR) -> "### Title"
+  out = out.replace(
+    /(?:^|\n)(?![ \t]*(?:#|>|[-*+]\s|\d+\.\s|\|))([^\n]*?[^\s.\-!?])[ \t]*\n[ \t]*-{3,}[ \t]*(?=\n|$)/g,
+    "\n\n### $1\n\n"
+  );
+
+  // 4. Expand standalone bold section labels (e.g. "**Key Highlights:**" followed by newline)
+  out = out.replace(
+    /(?:^|\n)\*\*([A-Z][^\n*]{2,50}:?)\*\*[ \t]*\n/g,
+    "\n\n### $1\n\n"
+  );
+
+  // 5. Ensure blank line before any heading (if not at very start)
+  out = out.replace(/([^\n])\n(#{1,6}[ \t]+[^\n]+)/g, "$1\n\n$2");
+
+  // 6. Ensure blank line after any heading
+  out = out.replace(/^(#{1,6}[ \t]+[^\n]+)\n([^\n#])/gm, "$1\n\n$2");
+
+  // 7. Ensure clean line-break before list start when preceded by non-list paragraph text
+  out = out.replace(/(^|\n)(?![ \t]*(?:\d+\.|[*•-])\s)([^\n]+)\n([ \t]*\d+\.\s+)/g, "$1$2\n\n$3");
+  out = out.replace(/(^|\n)(?![ \t]*(?:\d+\.|[*•-])\s)([^\n]+)\n([ \t]*[*•-]\s+)/g, "$1$2\n\n$3");
+
+  // 8. Fix unclosed "**Heading:" prefixes ONLY when no closing "**" appears later on the same line
+  out = out.replace(
+    /^([ \t]*(?:[-*]|\d+\.)?[ \t]*)\*\*(?!.*\*\*)([^*\n]{1,80}:)/gm,
+    "$1**$2**"
+  );
+
+  // 9. Normalize excessive newlines
+  out = out.replace(/\n{4,}/g, "\n\n\n");
+
+  return out;
+}
+
 export function cleanAndNormalizeMarkdown(content: string): string {
   if (!content) return "";
-  let formatted = content;
 
-  // 0a. Strip <think>...</think> blocks and orphan </think> completely (even while streaming)
-  formatted = formatted
-    .replace(/<think>[\s\S]*?<\/think>/gi, "")
-    .replace(/<think>[\s\S]*/gi, "")
-    .replace(/^[\s\S]*?<\/think>\s*/i, "")
-    .trim();
+  // 0a. Strip <think>...</think> blocks outside code fences/spans
+  let formatted = stripThinkOutsideCode(content);
 
   // Strip leaked internal instruction monologue at response start before formatting markers
   const leadingMetaMatch = formatted.match(
@@ -82,72 +226,24 @@ export function cleanAndNormalizeMarkdown(content: string): string {
     formatted = formatted.slice(stripLen).trim();
   }
 
-  // 0b. Extract/Strip [HERO: Entity Name] tag anywhere in prose (including optional heading prefix)
-  formatted = formatted
-    .replace(/(?:^|\n)[ \t]*(?:#{1,6}[ \t]*)?\[HERO?:\s*[^\]]+\]\s*/gim, "\n")
-    .replace(/\[HERO?:\s*[^\]]+\]\s*/gim, "")
-    .trim();
+  // Transform only non-code segments so fenced & inline code blocks are never mutated
+  const segments = splitMarkdownCodeAndProse(formatted);
+  const rebuilt = segments
+    .map((seg, idx) => {
+      if (seg.isCode) {
+        return seg.text;
+      }
+      let prose = normalizeProseSegment(seg.text);
+      // Ensure blank line right before an opening fenced code block without touching closing fences
+      const nextSeg = segments[idx + 1];
+      if (nextSeg?.isCode && nextSeg.text.startsWith("```") && /[^\n]\n$/.test(prose)) {
+        prose = prose.replace(/\n$/, "\n\n");
+      }
+      return prose;
+    })
+    .join("");
 
-  // 0. Strip opening echo heading — model sometimes starts with a heading that is
-  //    EXACTLY a generic word like "## Greeting", "## Answer", "## Response".
-  //    Only removes when the heading text is exclusively one of these words (nothing else).
-  //    Never strips real content headings like "## City of Tirupati" or "## History of RAG".
-  formatted = formatted.replace(
-    /^\s*#{1,6}\s+(greeting|hello|hi|hey|answer|response|result|output|introduction|summary|question|query|reply)\s*$/im,
-    ""
-  );
-
-  // 1. Expand inline headings that appear on the same line after sentence punctuation
-  //    e.g. "...in a program. ### Types of Loops" -> "...in a program.\n\n### Types of Loops\n\n"
-  formatted = formatted.replace(
-    /([.!?])\s*(#{1,6}\s+[^\n]+)/g,
-    "$1\n\n$2\n\n"
-  );
-
-  // 2. Convert Setext H1 (Title followed by === underline) -> "## Title"
-  formatted = formatted.replace(
-    /(?:^|\n)([^\n=]+?)\s*\n\s*={3,}\s*(?=\n|$)/g,
-    "\n\n## $1\n\n"
-  );
-
-  // 3. Convert Setext H2 (Title followed by --- underline) -> "### Title"
-  formatted = formatted.replace(
-    /(?:^|\n)([^\n\-]+?)\s*\n\s*-{3,}\s*(?=\n|$)/g,
-    "\n\n### $1\n\n"
-  );
-
-  // 4. Remove standalone leftover === or --- underline lines
-  formatted = formatted.replace(/^\s*={3,}\s*$/gm, "");
-  formatted = formatted.replace(/^\s*-{3,}\s*$/gm, "");
-
-  // 5. Expand standalone bold section labels (e.g. "**Key Highlights:**" followed by newline)
-  formatted = formatted.replace(
-    /(?:^|\n)\*\*([A-Z][^\n*]{2,50}:?)\*\*\s*\n/g,
-    "\n\n### $1\n\n"
-  );
-
-  // 6. Ensure blank line before any heading (if not at very start)
-  formatted = formatted.replace(/([^\n])\n(#{1,6}\s+[^\n]+)/g, "$1\n\n$2");
-
-  // 7. Ensure blank line after any heading
-  formatted = formatted.replace(/^(#{1,6}\s+[^\n]+)\n([^\n#])/gm, "$1\n\n$2");
-
-  // 8. Ensure clean line-break before numbered list items
-  formatted = formatted.replace(/([^\n])\n(\d+\.\s+)/g, "$1\n\n$2");
-
-  // 9. Ensure clean line-break before bullet points
-  formatted = formatted.replace(/([^\n])\n([*•-]\s+)/g, "$1\n\n$2");
-
-  // 10. Ensure blank lines around code fences
-  formatted = formatted.replace(/([^\n])\n(```)/g, "$1\n\n$2");
-
-  // 11. Fix unclosed bold prefixes like "**1. Choose DuckDB:"
-  formatted = formatted.replace(/^(\s*(?:[-*]|\d+\.)?\s*)\*\*([^*\n]{2,80}:)(?!\*\*)/gm, "$1**$2**");
-
-  // 12. Normalize excessive newlines
-  formatted = formatted.replace(/\n{4,}/g, "\n\n\n");
-
-  return formatted.trim();
+  return rebuilt.trim();
 }
 
 /**
@@ -187,7 +283,9 @@ function renderMathTextNodes(children: React.ReactNode): React.ReactNode {
       return child;
     }
 
-    const tokens = child.split(/(\$\$[\s\S]+?\$\$|\$[^\s$][^$\n]*?[^\s$]\$|\$[a-zA-Z]\$)/g);
+    const tokens = child.split(
+      /(\$\$[\s\S]+?\$\$|(?<![\\$])\$[^\s$][^$\n]*?[^\s$]\$(?!\d)|(?<![\\$])\$[a-zA-Z]\$(?!\d))/g
+    );
     if (tokens.length === 1) return child;
 
     return tokens.map((tok, idx) => {
@@ -214,8 +312,13 @@ function renderMathTextNodes(children: React.ReactNode): React.ReactNode {
         !/^\$\d+(?:[.,]\d+)?$/.test(tok)
       ) {
         const expr = tok.slice(1, -1).trim();
+        // Reject currency values / price ranges like "$45,247 ... $46,000" or "$50 (approx) or $60"
+        const looksLikeCurrency =
+          /^\d{1,3}(?:,\d{3})+(?:\.\d+)?(?:\b|\/|$)/.test(expr) ||
+          /^\d+(?:[.,]\d+)?(?:\s+[A-Za-z(]|\/[A-Za-z]{2,}\b)/.test(expr) ||
+          /\$\d/.test(expr);
         // Require at least one LaTeX/math signal so "$a and $b" prose isn't treated as math
-        if (/[\\^_=+*/{}()[\]<>]|^[a-zA-Z]$/.test(expr)) {
+        if (!looksLikeCurrency && /[\\^_=+*/{}()[\]<>]|^[a-zA-Z]$/.test(expr)) {
           try {
             const html = katex.renderToString(expr, { displayMode: false, throwOnError: false });
             return (
@@ -423,17 +526,67 @@ export const MessageItem: React.FC<MessageItemProps> = ({
   const normalizedContent = cleanAndNormalizeMarkdown(cleanMarkdown);
 
   // Strict rule: Hero images ONLY show when the model explicitly tagged [HERO: Entity Name]
-  // NEVER show for coding, syntax, loops, conditions, algorithms, or technical tutorials.
+  // NEVER show for coding, syntax, loops, conditions, algorithms, technical tutorials,
+  // or when the response content contains code blocks / coding concepts / zero topical relevance.
   const isExcludedConcept =
     /\b(code|coding|program|programming|python|javascript|typescript|java|c\+\+|c#|rust|golang|html|css|sql|react|vue|angular|nextjs|node|django|flask|loop|for\s+loop|while|if|else|if\s+else|switch|case|function|def|class|variable|array|object|json|api|sdk|algorithm|data\s+structure|git|github|debug|bug|error|exception|syntax|install|import|export|npm|pip|tutorial|how\s+to|what\s+is|explain|write|create|build|make|run|compile|test|math|equation|calculate|formula)\b/i;
+
+  const isResponseCodingContent =
+    /\b(typescript|javascript|python|java|c\+\+|c#|rust|golang|html|css|sql|react|vue|angular|nextjs|nodejs|django|flask|binary\s+search|algorithm|data\s+structure|time\s+complexity|space\s+complexity|for\s+loop|while\s+loop|if\s+else|switch\s+case|recursion|compiler|syntax\s+error|stack\s+trace|npm\s+install|pip\s+install|git\s+commit|async\/await|interface\s+\w+|type\s+\w+\s*=|def\s+\w+\(|function\s+\w+\(|const\s+\w+\s*=)\b/i;
+
+  const hasHeroTopicalRelevance = (entityName?: string | null): boolean => {
+    if (!entityName) return false;
+    const normalizedResp = normalizedContent.toLowerCase();
+    const stopwords = new Set([
+      "the", "and", "for", "with", "from", "that", "this", "into", "about",
+      "city", "town", "place", "state", "country", "india", "new",
+    ]);
+    const cleanedTokens = entityName
+      .toLowerCase()
+      .replace(/[^a-z0-9\s]/g, " ")
+      .split(/\s+/)
+      .filter((t) => t.length >= 3 && !stopwords.has(t));
+    const checkTokens =
+      cleanedTokens.length > 0
+        ? cleanedTokens
+        : entityName
+            .toLowerCase()
+            .replace(/[^a-z0-9\s]/g, " ")
+            .split(/\s+/)
+            .filter((t) => t.length >= 2);
+    if (checkTokens.length === 0) return false;
+    return checkTokens.some((tok) => normalizedResp.includes(tok));
+  };
+
+  const hasCodeFenceInResponse =
+    normalizedContent.includes("```") || messageContent.includes("```");
+  const isBlockedByResponse =
+    hasCodeFenceInResponse || isResponseCodingContent.test(normalizedContent);
+  const hasSubstantiveResponse =
+    normalizedContent.trim().length > 40 || !isStreaming;
 
   const effectiveHeroEntity =
     !isUser &&
     heroEntity &&
     !isExcludedConcept.test(heroEntity) &&
-    !isExcludedConcept.test(userPrompt)
+    !isExcludedConcept.test(userPrompt) &&
+    !isBlockedByResponse &&
+    (!hasSubstantiveResponse ||
+      (normalizedContent.trim().length > 0 && hasHeroTopicalRelevance(heroEntity)))
       ? heroEntity
       : null;
+
+  const canShowFallbackHero =
+    !isUser &&
+    !effectiveHeroEntity &&
+    !heroFallbackFailed &&
+    Boolean(message.heroImage?.imageUrl) &&
+    !isExcludedConcept.test(message.heroImage?.title || "") &&
+    !isExcludedConcept.test(userPrompt) &&
+    !isBlockedByResponse &&
+    (!hasSubstantiveResponse ||
+      (normalizedContent.trim().length > 0 &&
+        hasHeroTopicalRelevance(message.heroImage?.title)));
 
   const verifiedSourceUrls = (liveSources || []).map((s) => s.url).filter(Boolean);
   const citedMarkdownContent =
@@ -453,7 +606,7 @@ export const MessageItem: React.FC<MessageItemProps> = ({
       )}
 
       {/* Fallback to single hero banner only if verified real place/entity and NOT technical */}
-      {!isUser && !effectiveHeroEntity && !heroFallbackFailed && message.heroImage && message.heroImage.imageUrl && !isExcludedConcept.test(message.heroImage.title) && !isExcludedConcept.test(userPrompt) && (
+      {canShowFallbackHero && message.heroImage && (
         <div className="mb-4 w-full max-w-sm sm:max-w-md rounded-xl overflow-hidden border border-zinc-800 bg-[#111114]">
           <div className="relative w-full aspect-[16/10] max-h-56 bg-zinc-900 overflow-hidden">
             <img
@@ -500,7 +653,13 @@ export const MessageItem: React.FC<MessageItemProps> = ({
 
       {/* 4. Minimal Boxless Stream Indicators (`Searching >` / `Thinking >` / `Here is your answer >`) */}
       {isThinking ? (
-        message.streamStatus === "searching" ? (
+        !isStreaming ? (
+          !message.reasoning ? (
+            <div className="my-1 text-xs text-zinc-500 italic select-none">
+              Response interrupted.
+            </div>
+          ) : null
+        ) : message.streamStatus === "searching" ? (
           <div className="my-1 text-xs">
             <button
               type="button"
@@ -623,6 +782,9 @@ export const MessageItem: React.FC<MessageItemProps> = ({
                     {children}
                   </blockquote>
                 );
+              },
+              hr() {
+                return <hr className="my-5 border-zinc-800" />;
               },
               table({ node, children, ...props }) {
                 return (

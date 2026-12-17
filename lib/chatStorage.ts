@@ -11,13 +11,18 @@ export interface ChatSession {
   updatedAt: number;
   createdAt?: number;
   modelId?: string;
+  projectId?: string;
 }
 
 const DB_NAME = "lot_local_chat_db";
 const DB_VERSION = 1;
 const STORE_NAME = "chat_sessions";
 const ACTIVE_SESSION_KEY = "lot_active_session_id";
+const CURRENT_CONV_KEY = "lot_current_conv_id_v1";
 const LOCAL_STORAGE_BACKUP_KEY = "lot_conversations_v1";
+const TAB_NONE_SENTINEL = "__NONE__";
+
+const saveQueueBySession = new Map<string, Promise<void>>();
 
 function isBrowser(): boolean {
   return typeof window !== "undefined";
@@ -59,39 +64,70 @@ function getDB(): Promise<IDBDatabase | null> {
 }
 
 export async function saveChatSession(session: ChatSession): Promise<void> {
-  if (!isBrowser()) return;
+  if (!isBrowser() || !session?.id) return;
 
-  // 1. Sync compact preview safely to localStorage without throwing QuotaExceededError
+  const prevTask = saveQueueBySession.get(session.id) || Promise.resolve();
+  const nextTask = prevTask
+    .catch(() => {})
+    .then(async () => {
+      // 1. Sync compact preview safely to localStorage without clobbering newer snapshots
+      try {
+        const raw = localStorage.getItem(LOCAL_STORAGE_BACKUP_KEY);
+        const list: ChatSession[] = raw ? JSON.parse(raw) : [];
+        const compacted = compactConversationForLocalStorage(session, 50);
+        const idx = list.findIndex((s) => s.id === compacted.id);
+        if (idx >= 0) {
+          const existing = list[idx];
+          if ((existing.updatedAt || 0) <= (compacted.updatedAt || 0)) {
+            list[idx] = compacted;
+          }
+        } else {
+          list.unshift(compacted);
+        }
+        list.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+        setStoredConversations(list as any);
+      } catch (e) {
+        console.warn("localStorage save fallback skipped:", e);
+      }
+
+      // 2. Save to IndexedDB (asynchronous high-capacity storage)
+      const db = await getDB();
+      if (!db) return;
+
+      await new Promise<void>((resolve, reject) => {
+        try {
+          const tx = db.transaction(STORE_NAME, "readwrite");
+          const store = tx.objectStore(STORE_NAME);
+          const getReq = store.get(session.id);
+          getReq.onsuccess = () => {
+            const existing = getReq.result as ChatSession | undefined;
+            if (existing && (existing.updatedAt || 0) > (session.updatedAt || 0)) {
+              resolve();
+              return;
+            }
+            const putReq = store.put(session);
+            putReq.onsuccess = () => resolve();
+            putReq.onerror = () => reject(putReq.error);
+          };
+          getReq.onerror = () => {
+            const putReq = store.put(session);
+            putReq.onsuccess = () => resolve();
+            putReq.onerror = () => reject(putReq.error);
+          };
+        } catch {
+          resolve(); // Gracefully resolve on transaction error
+        }
+      });
+    });
+
+  saveQueueBySession.set(session.id, nextTask);
   try {
-    const raw = localStorage.getItem(LOCAL_STORAGE_BACKUP_KEY);
-    const list: ChatSession[] = raw ? JSON.parse(raw) : [];
-    const compacted = compactConversationForLocalStorage(session, 50);
-    const idx = list.findIndex((s) => s.id === compacted.id);
-    if (idx >= 0) {
-      list[idx] = compacted;
-    } else {
-      list.unshift(compacted);
+    await nextTask;
+  } finally {
+    if (saveQueueBySession.get(session.id) === nextTask) {
+      saveQueueBySession.delete(session.id);
     }
-    setStoredConversations(list as any);
-  } catch (e) {
-    console.warn("localStorage save fallback skipped:", e);
   }
-
-  // 2. Save to IndexedDB (asynchronous high-capacity storage)
-  const db = await getDB();
-  if (!db) return;
-
-  return new Promise((resolve, reject) => {
-    try {
-      const tx = db.transaction(STORE_NAME, "readwrite");
-      const store = tx.objectStore(STORE_NAME);
-      const req = store.put(session);
-      req.onsuccess = () => resolve();
-      req.onerror = () => reject(req.error);
-    } catch (err) {
-      resolve(); // Gracefully resolve on transaction error
-    }
-  });
 }
 
 export async function getChatSession(id: string): Promise<ChatSession | null> {
@@ -186,20 +222,85 @@ export async function deleteChatSession(id: string): Promise<void> {
   });
 }
 
+export function isTabSessionExplicitlyCleared(): boolean {
+  if (!isBrowser()) return false;
+  try {
+    return window.sessionStorage.getItem(CURRENT_CONV_KEY) === TAB_NONE_SENTINEL;
+  } catch {
+    return false;
+  }
+}
+
 export function getActiveSessionId(): string | null {
   if (!isBrowser()) return null;
-  return localStorage.getItem(ACTIVE_SESSION_KEY) || localStorage.getItem("lot_current_conv_id_v1");
+  try {
+    const tabVal =
+      window.sessionStorage.getItem(CURRENT_CONV_KEY) ??
+      window.sessionStorage.getItem(ACTIVE_SESSION_KEY);
+    if (tabVal === TAB_NONE_SENTINEL) return null;
+    if (tabVal) return tabVal;
+  } catch {}
+  try {
+    const sharedVal =
+      localStorage.getItem(CURRENT_CONV_KEY) || localStorage.getItem(ACTIVE_SESSION_KEY);
+    if (sharedVal) {
+      // Pin this tab to the fallback ID so other tabs switching chats don't hijack this tab
+      try {
+        window.sessionStorage.setItem(CURRENT_CONV_KEY, sharedVal);
+        window.sessionStorage.setItem(ACTIVE_SESSION_KEY, sharedVal);
+      } catch {}
+      return sharedVal;
+    }
+  } catch {}
+  return null;
 }
 
 export function setActiveSessionId(id: string | null): void {
   if (!isBrowser()) return;
   try {
     if (id) {
-      localStorage.setItem(ACTIVE_SESSION_KEY, id);
-      localStorage.setItem("lot_current_conv_id_v1", id);
+      window.sessionStorage.setItem(ACTIVE_SESSION_KEY, id);
+      window.sessionStorage.setItem(CURRENT_CONV_KEY, id);
     } else {
-      localStorage.removeItem(ACTIVE_SESSION_KEY);
-      localStorage.removeItem("lot_current_conv_id_v1");
+      window.sessionStorage.removeItem(ACTIVE_SESSION_KEY);
+      window.sessionStorage.setItem(CURRENT_CONV_KEY, TAB_NONE_SENTINEL);
     }
   } catch {}
+  try {
+    if (id) {
+      localStorage.setItem(ACTIVE_SESSION_KEY, id);
+      localStorage.setItem(CURRENT_CONV_KEY, id);
+    } else {
+      localStorage.removeItem(ACTIVE_SESSION_KEY);
+      localStorage.removeItem(CURRENT_CONV_KEY);
+    }
+  } catch {}
+}
+
+export async function clearAllChatSessions(): Promise<void> {
+  if (!isBrowser()) return;
+  try {
+    localStorage.removeItem(LOCAL_STORAGE_BACKUP_KEY);
+    localStorage.removeItem(CURRENT_CONV_KEY);
+    localStorage.removeItem(ACTIVE_SESSION_KEY);
+  } catch {}
+  try {
+    window.sessionStorage.removeItem(CURRENT_CONV_KEY);
+    window.sessionStorage.removeItem(ACTIVE_SESSION_KEY);
+  } catch {}
+
+  const db = await getDB();
+  if (!db) return;
+
+  await new Promise<void>((resolve) => {
+    try {
+      const tx = db.transaction(STORE_NAME, "readwrite");
+      const store = tx.objectStore(STORE_NAME);
+      const req = store.clear();
+      req.onsuccess = () => resolve();
+      req.onerror = () => resolve();
+    } catch {
+      resolve();
+    }
+  });
 }
