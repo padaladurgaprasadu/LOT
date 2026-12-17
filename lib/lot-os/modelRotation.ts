@@ -74,7 +74,7 @@ export const PROVIDER_CONFIGS: Record<ProviderName, ProviderConfig> = {
       model: model || "llama-3.3-70b-versatile",
       messages,
       temperature: 0.6,
-      max_tokens: 3072,
+      max_tokens: 4096,
       stream,
     }),
   },
@@ -96,7 +96,7 @@ export const PROVIDER_CONFIGS: Record<ProviderName, ProviderConfig> = {
       model: model || "meta-llama/llama-3.3-70b-instruct:free",
       messages,
       temperature: 0.6,
-      max_tokens: 3072,
+      max_tokens: 4096,
       stream,
     }),
   },
@@ -116,7 +116,7 @@ export const PROVIDER_CONFIGS: Record<ProviderName, ProviderConfig> = {
       model: model || "gemini-2.5-flash",
       messages,
       temperature: 0.6,
-      max_tokens: 3072,
+      max_tokens: 6144,
       stream,
     }),
   },
@@ -136,7 +136,7 @@ export const PROVIDER_CONFIGS: Record<ProviderName, ProviderConfig> = {
       model: model || VERIFIED_NIM_MODELS.EVERYDAY_FAST,
       messages,
       temperature: 0.3,
-      max_tokens: 4096,
+      max_tokens: 6144,
       stream,
     }),
   },
@@ -287,7 +287,7 @@ function requestSingleProvider(
   model: string,
   messages: any[],
   apiKey: string,
-  timeoutMs = 6000
+  timeoutMs = 28000
 ): Promise<{ content: string; rawResponse?: any }> {
   const config = PROVIDER_CONFIGS[provider];
   return new Promise((resolve, reject) => {
@@ -366,7 +366,7 @@ function streamSingleProvider(
   messages: any[],
   apiKey: string,
   onDelta: (delta: string) => void,
-  timeoutMs = 5000
+  timeoutMs = 20000
 ): Promise<string> {
   const config = PROVIDER_CONFIGS[provider];
   return new Promise((resolve, reject) => {
@@ -417,6 +417,10 @@ function streamSingleProvider(
 
             try {
               const parsed = JSON.parse(dataStr);
+              const reasoningDelta = parsed.choices?.[0]?.delta?.reasoning_content || "";
+              if (reasoningDelta) {
+                receivedFirstToken = true;
+              }
               const delta = parsed.choices?.[0]?.delta?.content || "";
               if (delta) {
                 if (!receivedFirstToken) {

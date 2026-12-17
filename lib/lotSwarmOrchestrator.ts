@@ -53,7 +53,7 @@ export const LOT_DOMAIN_AGENTS: Record<AgentId, DomainAgentSpec> = {
     badge: 'Backend',
     preferredModel: VERIFIED_NIM_MODELS.DEEP_ULTRA,
     temperature: 0.1,
-    domainKeywords: /\b(api|fastapi|nodejs|express|postgres|supabase|prisma|redis|jwt|webhook|microservice|backend)\b/i,
+    domainKeywords: /\b(fastapi|nodejs|express|postgres|supabase|prisma|redis|webhook|microservice|backend|(?:rest|graphql|backend)\s+api|build\s+(?:an?\s+)?api)\b/i,
     systemInstruction:
       'You are the Principal Backend Developer Agent. Design high-throughput REST/GraphQL APIs inside <lotFile path="api/...">, SQL schemas, auth validation, and clean unit tests. Output explicit API contracts for the Frontend Agent.',
   },
@@ -113,7 +113,7 @@ export const LOT_DOMAIN_AGENTS: Record<AgentId, DomainAgentSpec> = {
     badge: 'VLSI / RTL',
     preferredModel: VERIFIED_NIM_MODELS.CODING_TERMINAL,
     temperature: 0.1,
-    domainKeywords: /\b(verilog|systemverilog|rtl|fpga|asic|testbench|gtkwave|axi|fsm|timing|synthesis|alu|sram|vlsi)\b/i,
+    domainKeywords: /\b(verilog|systemverilog|rtl|fpga|asic|testbench|gtkwave|axi|fsm|(?:static\s+)?timing\s+(?:closure|analysis)|clock\s+timing|(?:rtl|logic)\s+synthesis|alu|sram|vlsi)\b/i,
     systemInstruction:
       'You are the Principal VLSI & RTL Hardware Architect. Write synthesizable Verilog/SystemVerilog modules, cycle-accurate testbenches, FSMs, and timing/area optimization constraints.',
   },
@@ -133,7 +133,7 @@ export const LOT_DOMAIN_AGENTS: Record<AgentId, DomainAgentSpec> = {
     badge: 'Tutor',
     preferredModel: VERIFIED_NIM_MODELS.EVERYDAY_FAST,
     temperature: 0.3,
-    domainKeywords: /\b(explain|teach|tutor|gate|step by step|intuition|why does|how does|concept|example|quiz)\b/i,
+    domainKeywords: /\b(tutor|teach\s+me|quiz\s+me|socratic|check\s+my\s+understanding|step[- ]by[- ]step\s+derivation|gate\s+exam)\b/i,
     systemInstruction:
       'You are the Master Socratic Tutor Agent. Explain complex concepts with crystal-clear intuition, real-world analogies, step-by-step worked derivations, and 2 quick check-your-understanding questions.',
   },
@@ -143,7 +143,7 @@ export const LOT_DOMAIN_AGENTS: Record<AgentId, DomainAgentSpec> = {
     badge: 'Security',
     preferredModel: VERIFIED_NIM_MODELS.TOOLS_MULTIMODAL,
     temperature: 0.1,
-    domainKeywords: /\b(security|vulnerability|audit|owasp|sqli|xss|jwt|auth|leak|sanitize|safe|penetration|exploit|cve)\b/i,
+    domainKeywords: /\b(security\s+audit|vulnerability|owasp|sqli|xss|jwt\s+(?:audit|security|verify)|secret\s+leak|memory\s+leak|sanitize|penetration\s+test|exploit|cve|red[- ]team)\b/i,
     systemInstruction:
       'You are the Red-Team Security Gatekeeper Agent. Audit code for OWASP Top 10 vulnerabilities, leaked secrets, SQL injection, and memory leaks. Emit a structured [SECURITY VERDICT: PASS/FAIL] with required remediations.',
   },
@@ -153,7 +153,7 @@ export const LOT_DOMAIN_AGENTS: Record<AgentId, DomainAgentSpec> = {
     badge: 'Travel HITL',
     preferredModel: VERIFIED_NIM_MODELS.TOOLS_MULTIMODAL,
     temperature: 0.15,
-    domainKeywords: /\b(train|trains|irctc|bus|buses|redbus|flight|flights|hotel|hotels|stay|stays|itinerary|trip plan|book ticket)\b/i,
+    domainKeywords: /\b(irctc|redbus|trip\s+plan|itinerary|book\s+(?:a\s+)?(?:train|bus|flight|hotel|ticket)|(?:trains?|flights?|buses?)\s+(?:to|from)|hotels?\s+in)\b/i,
     systemInstruction:
       'You are LOT Travel & Booking Concierge. Always ground trains, buses, flights, nearby hotels/stays, and itineraries strictly against live web sources (never invent fake PNRs, prices, or links). Compare options in structured tables and emit a ```action JSON block with service ("train_booking" | "bus_booking" | "flight_booking" | "hotel_booking" | "travel_itinerary") for Human-in-the-Loop confirmation before opening external booking portals.',
   },

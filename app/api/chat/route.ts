@@ -30,9 +30,11 @@ import { classifyQueryIntent, IntentClassification, QueryIntent } from "@/lib/in
 import { performWebGrounding, WebSearchResult } from "@/lib/intelligence/webSearch";
 import {
   executeModelWithFailover,
+  queryPollinationsAI,
   synthesizeLocalDiagnostic,
   ModelResponse,
 } from "@/lib/intelligence/modelRotation";
+import { LOT_SYSTEM_PROMPT } from "@/lib/nvidia";
 import {
   extractReactArtifact,
   extractPcbSpecification,
@@ -43,15 +45,20 @@ import {
 } from "@/lib/agents/lotCodeEngine";
 import OpenAI from "openai";
 import { buildInfiniteContext } from "@/lib/contextManager";
-import { planAgentSwarmPipeline, LOT_DOMAIN_AGENTS } from "@/lib/lotSwarmOrchestrator";
+import { AgentId, planAgentSwarmPipeline, LOT_DOMAIN_AGENTS } from "@/lib/lotSwarmOrchestrator";
 import { executeInstantWebSearch, LiveSource } from "@/lib/liveWebSearch";
 import { rewriteSearchQuery } from "@/lib/queryRewriter";
 import { extractDeepPages } from "@/lib/deepExtractor";
 import {
+  HF_CODING_CANDIDATES,
+  HF_ROUTER_BASE_URL,
+  NIM_BASE_URL,
   NIM_CODING_CANDIDATES,
   NIM_DEEP_CANDIDATES,
   NIM_EVERYDAY_CANDIDATES,
+  VERIFIED_HF_CODING_MODELS,
   VERIFIED_NIM_MODELS,
+  getHfTokenPool,
   getNimApiKeyPool,
 } from "@/lib/intelligence/nimCatalog";
 import {
@@ -94,6 +101,276 @@ import type { McpRuntimeConfig, McpServerStatus } from "@/lib/mcp/mcpRegistry";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+
+function toTextOnlyMessages(
+  messages: Array<{ role: string; content: any }>
+): Array<{ role: string; content: string }> {
+  return messages.map((m) => {
+    if (typeof m.content === "string") {
+      return { role: m.role, content: m.content };
+    }
+    if (Array.isArray(m.content)) {
+      const text = m.content
+        .map((part: any) =>
+          part?.type === "text" && typeof part.text === "string"
+            ? part.text
+            : part?.type === "image_url"
+            ? "[Image attached]"
+            : ""
+        )
+        .filter(Boolean)
+        .join("\n");
+      return { role: m.role, content: text || "[Attachment]" };
+    }
+    return { role: m.role, content: String(m.content ?? "") };
+  });
+}
+
+function shouldInjectDomainSpecialist(
+  query: string,
+  intent: QueryIntent,
+  mode: string | undefined,
+  primaryAgentId: AgentId
+): boolean {
+  if (primaryAgentId === "lot_code_lead") return false;
+  if (
+    mode === "swarm" ||
+    mode === "APP_PREVIEW" ||
+    mode === "PCB_HARDWARE" ||
+    mode === "PYTHON_WASM" ||
+    query.includes("[SWARM:") ||
+    /^\[(Coder Mode|Debug & Self-Heal|AUTONOMOUS SELF-HEAL)\]/i.test(query)
+  ) {
+    return true;
+  }
+  if (primaryAgentId === "travel_concierge") {
+    return true;
+  }
+  const trimmed = query.trim();
+  const isCasualQuestion =
+    /^(what|who|where|when|why|how|explain|define|describe|tell me|compare|summarize|list|is|are|does|do|can)\b/i.test(
+      trimmed
+    ) &&
+    !/\b(build|create|develop|architect|scaffold|refactor|implement|audit|write\s+(?:a\s+)?(?:complete|full|production|react|fastapi|verilog|pytorch|sql|python|typescript)\s+(?:app|api|service|module|pipeline|testbench|firmware|script))\b/i.test(
+      trimmed
+    );
+  if (isCasualQuestion) {
+    return primaryAgentId === "tutor_agent";
+  }
+  if (
+    primaryAgentId === "frontend_dev" ||
+    primaryAgentId === "backend_dev" ||
+    primaryAgentId === "web_dev" ||
+    primaryAgentId === "fullstack_dev"
+  ) {
+    return (
+      intent === "APP_PREVIEW" ||
+      /\b(build|create|develop|architect|scaffold|refactor|implement)\b/i.test(trimmed)
+    );
+  }
+  return intent !== "CHAT";
+}
+
+interface StreamCandidateResult {
+  contentStarted: boolean;
+  accumulatedContent: string;
+  statusCode?: number;
+}
+
+async function streamOpenAICompatibleCandidate(opts: {
+  url: string;
+  apiKey?: string;
+  extraHeaders?: Record<string, string>;
+  payload: Record<string, any>;
+  initialTimeoutMs: number;
+  inactivityTimeoutMs: number;
+  allowVisibleReasoning: boolean;
+  parentSignal?: AbortSignal;
+  onFirstToken: () => void;
+  onReasoningDelta: (delta: string) => void;
+  onContentDelta: (delta: string) => void;
+}): Promise<StreamCandidateResult> {
+  const abortController = new AbortController();
+  let timeoutId: NodeJS.Timeout | null = null;
+  let firstTokenSent = false;
+  let contentStarted = false;
+  let accumulatedContent = "";
+
+  const clearTimer = () => {
+    if (timeoutId) {
+      clearTimeout(timeoutId);
+      timeoutId = null;
+    }
+  };
+
+  const resetInactivityTimer = (ms: number) => {
+    clearTimer();
+    timeoutId = setTimeout(() => {
+      abortController.abort();
+    }, ms);
+  };
+
+  const onParentAbort = () => abortController.abort();
+  if (opts.parentSignal) {
+    if (opts.parentSignal.aborted) {
+      abortController.abort();
+    } else {
+      opts.parentSignal.addEventListener("abort", onParentAbort, { once: true });
+    }
+  }
+
+  try {
+    resetInactivityTimer(opts.initialTimeoutMs);
+
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json",
+      ...(opts.extraHeaders || {}),
+    };
+    if (opts.apiKey && opts.apiKey.trim()) {
+      headers.Authorization = `Bearer ${opts.apiKey.trim()}`;
+    }
+
+    const res = await fetch(opts.url, {
+      method: "POST",
+      headers,
+      body: JSON.stringify(opts.payload),
+      signal: abortController.signal,
+    });
+
+    if (!res.ok || !res.body) {
+      clearTimer();
+      return {
+        contentStarted: false,
+        accumulatedContent: "",
+        statusCode: res.status,
+      };
+    }
+
+    resetInactivityTimer(opts.inactivityTimeoutMs);
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let sseBuffer = "";
+    let insideHiddenThink = false;
+    let thinkTail = "";
+
+    const stripInlineThinkChunk = (chunk: string): string => {
+      if (opts.allowVisibleReasoning) return chunk;
+      let buf = thinkTail + chunk;
+      thinkTail = "";
+      let out = "";
+      while (buf.length > 0) {
+        if (insideHiddenThink) {
+          const endIdx = buf.toLowerCase().indexOf("</think>");
+          if (endIdx === -1) {
+            if (buf.length > 8) thinkTail = buf.slice(-8);
+            buf = "";
+          } else {
+            insideHiddenThink = false;
+            buf = buf.slice(endIdx + 8);
+          }
+        } else {
+          const startIdx = buf.toLowerCase().indexOf("<think>");
+          if (startIdx === -1) {
+            const partialStart = buf.lastIndexOf("<");
+            if (partialStart !== -1 && "<think>".startsWith(buf.slice(partialStart).toLowerCase())) {
+              out += buf.slice(0, partialStart);
+              thinkTail = buf.slice(partialStart);
+            } else {
+              out += buf;
+            }
+            buf = "";
+          } else {
+            out += buf.slice(0, startIdx);
+            insideHiddenThink = true;
+            buf = buf.slice(startIdx + 7);
+          }
+        }
+      }
+      return out;
+    };
+
+    const markFirstToken = () => {
+      if (!firstTokenSent) {
+        firstTokenSent = true;
+        opts.onFirstToken();
+      }
+    };
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+
+      sseBuffer += decoder.decode(value, { stream: true });
+      const lines = sseBuffer.split("\n");
+      sseBuffer = lines.pop() || "";
+
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (!trimmed || !trimmed.startsWith("data:")) continue;
+        const dataStr = trimmed.replace(/^data:\s*/, "");
+        if (dataStr === "[DONE]") continue;
+
+        try {
+          const parsed = JSON.parse(dataStr);
+          const reasoningChunk = parsed.choices?.[0]?.delta?.reasoning_content || "";
+          if (reasoningChunk) {
+            // Reset inactivity timer whenever reasoning_content streams so thinking models aren't killed at 8-12s
+            resetInactivityTimer(opts.inactivityTimeoutMs);
+            if (opts.allowVisibleReasoning) {
+              markFirstToken();
+              opts.onReasoningDelta(reasoningChunk);
+            }
+          }
+
+          const rawTextChunk = parsed.choices?.[0]?.delta?.content || "";
+          if (rawTextChunk) {
+            resetInactivityTimer(opts.inactivityTimeoutMs);
+            const textChunk = stripInlineThinkChunk(rawTextChunk);
+            if (textChunk) {
+              markFirstToken();
+              if (textChunk.trim().length > 0) {
+                contentStarted = true;
+              }
+              accumulatedContent += textChunk;
+              opts.onContentDelta(textChunk);
+            }
+          }
+        } catch {
+          // Ignore malformed/keepalive SSE lines
+        }
+      }
+    }
+
+    if (!opts.allowVisibleReasoning && !insideHiddenThink && thinkTail) {
+      markFirstToken();
+      if (thinkTail.trim().length > 0) {
+        contentStarted = true;
+      }
+      accumulatedContent += thinkTail;
+      opts.onContentDelta(thinkTail);
+      thinkTail = "";
+    }
+
+    clearTimer();
+    return {
+      contentStarted,
+      accumulatedContent,
+      statusCode: res.status,
+    };
+  } catch {
+    clearTimer();
+    return {
+      contentStarted,
+      accumulatedContent,
+    };
+  } finally {
+    clearTimer();
+    if (opts.parentSignal) {
+      opts.parentSignal.removeEventListener("abort", onParentAbort);
+    }
+  }
+}
 
 export interface ChatApiRequest {
   messages: Array<{ role: "user" | "assistant" | "system"; content: string }>;
@@ -450,7 +727,7 @@ export async function POST(req: Request): Promise<Response> {
               rewritePlan.topic === "live_ticker" ||
               /\b(gold|silver|price|rate|stock|nifty|sensex|btc|usd|petrol|diesel|weather)\b/i.test(query);
             const hasLiveNumericQuote = verifiedWebSources.some(
-              (s) => s.liveVerified || /[₹$€£°]\s*\d|\b\d{1,3}(?:,\d{2,3})+\b/.test(s.snippet)
+              (s) => s.liveVerified === true
             );
             const extractTargets = verifiedWebSources
               .map((s) => s.url)
@@ -512,50 +789,40 @@ export async function POST(req: Request): Promise<Response> {
 
       onStage?.("thinking", rewrittenQueries);
 
-      // Master System Prompt (Guarantees Sharp Answers + Zero URL Hallucinations)
-    const masterSystemPrompt = `You are LOT, an elite AI assistant and agentic coding OS.
+      // Master System Prompt (Aligned with LOT_SYSTEM_PROMPT balanced depth + strict URL/citation accuracy)
+    const masterSystemPrompt = `${LOT_SYSTEM_PROMPT}
+
 Current Date & Time (IST): ${currentDateTime}
 
-Follow these strict rules in every response:
-
-1. STRUCTURE & QUALITY:
-   - Start directly with a clear, high-value, structured answer.
+ADDITIONAL RESPONSE & CITATION RULES:
+1. STRUCTURE, DEPTH & FORMATTING:
+   - Start directly with a clear, thorough, well-structured answer matching the question's complexity.
    - NEVER narrate your internal thought process, prompt rules, or formatting plan (e.g., NEVER write "The user is asking...", "I need to output a HERO tag...", or "Provide follow-ups at the end.").
-   - Use clean Markdown: bold key terms, structured bullet points, and numbered steps.
-   - For code, always write complete, production-ready code inside language-tagged code blocks (e.g. \`\`\`python, \`\`\`tsx).
-   - When explaining system architectures, workflows, state machines, or processes, you can include clean \`\`\`mermaid diagrams (\`flowchart TD\`, \`sequenceDiagram\`, \`erDiagram\`) — quote node labels containing parentheses or special characters.
-   - For multi-term math equations or derivations, use standard \`$$...$$\` display blocks or \`$...$\` inline LaTeX (escape literal dollar amounts as \\$100).
+   - For code in standard chat, write complete, production-ready code inside language-tagged code blocks (e.g. \`\`\`python, \`\`\`tsx); output Unified Diff blocks (\`\`\`diff) when modifying existing files.
+   - When explaining system architectures, workflows, state machines, or processes, include clean \`\`\`mermaid diagrams (\`flowchart TD\`, \`sequenceDiagram\`, \`erDiagram\`) with quoted node labels containing parentheses or special characters.
+   - For multi-term math equations or derivations, use standard \`$$...$$\` display blocks or \`$...$\` inline LaTeX (escape literal dollar amounts as \\\\$100).
 
 2. STRICT URL & LINK RULES (NO BROKEN OR HALLUCINATED LINKS):
    - NEVER invent, guess, or construct URLs from memory.
    - ONLY use the exact "Verified URL" provided in the search grounding section.
-   - Format every link strictly as clean Markdown: [Source Name](https://exact-verified-url.com) or [[1]](https://exact-verified-url.com)
+   - Format every link strictly as clean Markdown: [Source Name](https://exact-verified-url.com) or [[1]](https://exact-verified-url.com).
    - Never put punctuation (dots, commas, brackets) immediately touching a raw URL.
-   - If no Verified URL is available in context, only mention well-known main domains (like https://github.com or https://react.dev) without deep paths.
-
-3. CONCISE, ACCURATE & ENGLISH-ONLY:
-   - Keep answers sharp, factual, and strictly grounded in real-world knowledge.
-   - Always respond strictly in clean, fluent English. Never use non-English scripts or transliterated regional-language prose.
-
-4. HERO IMAGE RULE (STRICT):
-   - ONLY if the user is specifically asking about a real-world geographical PLACE (city, temple, state, country), a famous PERSON, a physical MONUMENT/LANDMARK, an ANIMAL, or a FOOD DISH, output \`[HERO: PLACE | Canonical Name]\` (or \`PERSON\`, \`MONUMENT\`, \`ANIMAL\`, \`DISH\`) on the very first line (e.g. \`[HERO: PLACE | Tirupati]\`, \`[HERO: PERSON | A. P. J. Abdul Kalam]\`).
-   - NEVER output a \`[HERO: ...]\` tag for programming, coding (\`for loop\`, \`if else\`, \`Python\`, etc.), software, tutorials (\`how to...\`), math, science concepts, or general chat.
-
-5. FOLLOW-UP QUESTIONS RULE:
-   - At the very end of EVERY response, after your conclusion, always provide exactly 3 short, smart follow-up questions that the user might want to ask next to go deeper into the topic.
-   - Format them strictly on the final line like this:
-   [FOLLOWUPS: First follow-up question? | Second follow-up question? | Third follow-up question?]`;
+   - If no Verified URL is available in context, only mention well-known main domains (like https://github.com or https://react.dev) without deep paths.`;
 
     const baseSystemPrompt = body.customPrompt && typeof body.customPrompt === "string"
       ? `${masterSystemPrompt}\n\n[USER CUSTOM INSTRUCTION]:\n${body.customPrompt}`
       : masterSystemPrompt;
 
-    // Intent-Driven Domain Agent Specialization:
+    // Intent-Driven Domain Agent Specialization (strictly gated so casual Q&A isn't hijacked):
     let domainDirective = "";
     try {
       const detectedPipeline = planAgentSwarmPipeline(query);
-      if (detectedPipeline.length > 0 && detectedPipeline[0] !== "lot_code_lead") {
-        const primaryAgent = LOT_DOMAIN_AGENTS[detectedPipeline[0]];
+      const primaryId = detectedPipeline[0];
+      if (
+        primaryId &&
+        shouldInjectDomainSpecialist(query, intentClassification.intent, mode, primaryId)
+      ) {
+        const primaryAgent = LOT_DOMAIN_AGENTS[primaryId];
         if (primaryAgent) {
           domainDirective = `\n\n[ACTIVE DOMAIN SPECIALIST: ${primaryAgent.name} (${primaryAgent.badge})]:\n${primaryAgent.systemInstruction}`;
         }
@@ -767,11 +1034,14 @@ STRICT CITATION & ACCURACY RULES:
         semanticMemoryBlock +
         mcpContextBlock;
 
+      const effectiveSummary =
+        rawMessages.length <= 1 ? "" : body.summary || body.existingSummary || "";
+
       const { optimizedMessages, updatedSummary } = await buildInfiniteContext(
         openaiClient,
         fullSystemPrompt,
         rawMessages as any,
-        body.summary || body.existingSummary || ""
+        effectiveSummary
       );
 
       // Attach multimodal image_url to final user message when an image is attached
@@ -830,7 +1100,6 @@ STRICT CITATION & ACCURACY RULES:
         "meta/llama-3.1-8b-instruct",
         "google/gemma-4-31b-it",
         "moonshotai/kimi-k3.1-pro",
-        "nvidia/nemotron-3-ultra-550b-a55b",
       ]);
 
       const preferredModel = isIndiaTimeQuery
@@ -878,7 +1147,7 @@ STRICT CITATION & ACCURACY RULES:
               ...(s.authorName ? { authorName: s.authorName } : {}),
             }));
 
-            // 1. Emit metadata immediately once grounding resolves
+            // 1. Emit search/grounding metadata once grounding resolves
             controller.enqueue(
               encoder.encode(
                 `data: ${JSON.stringify({
@@ -888,6 +1157,7 @@ STRICT CITATION & ACCURACY RULES:
                   sources: uiSources,
                   queries: rewrittenQueries || [],
                   summary: updatedSummary,
+                  searchLatencyMs: Date.now() - reqStart,
                   ...(mcpMeta ? { mcpTools: mcpMeta } : {}),
                 })}\n\n`
               )
@@ -914,8 +1184,26 @@ STRICT CITATION & ACCURACY RULES:
             }
 
             let accumulatedContent = "";
+            const emitTtftMetadata = (
+              actualModel: string,
+              actualProvider: string,
+              fallbackOccurred: boolean
+            ) => {
+              controller.enqueue(
+                encoder.encode(
+                  `data: ${JSON.stringify({
+                    type: "metadata",
+                    model: actualModel,
+                    provider: actualProvider,
+                    ttftMs: Date.now() - reqStart,
+                    fallbackOccurred,
+                  })}\n\n`
+                )
+              );
+            };
 
             if (isIndiaTimeQuery) {
+              emitTtftMetadata("LOT Server Clock (IST)", "sovereign", false);
               const timeAnswer = resolveClockAnswer();
               const tokens = timeAnswer.match(/\S+\s*/g) || [timeAnswer];
               for (const t of tokens) {
@@ -929,6 +1217,7 @@ STRICT CITATION & ACCURACY RULES:
                 );
               }
             } else if (isSimpleGreeting && (intentClassification.intent === "CHAT" || !mode || mode === "chat")) {
+              emitTtftMetadata(preferredModel, "nvidia", false);
               const greetingText = "Hello! I am LOT, your autonomous AI and agentic coding OS. How can I help you today? You can ask me to write code, design circuits, inspect research papers, or automate workflows.";
               const words = greetingText.split(" ");
               for (const word of words) {
@@ -944,181 +1233,304 @@ STRICT CITATION & ACCURACY RULES:
                 await new Promise((r) => setTimeout(r, 20));
               }
             } else {
-              // Direct NVIDIA NIM Real-Time Streaming with Verified Candidate Failover
+              // Multi-Key NVIDIA NIM Streaming + Multi-Provider Failover (Local -> HF -> Groq -> OpenRouter -> Pollinations -> Diagnostic)
               const candidates = [preferredModel, ...modeCandidates].filter(
                 (v, i, a) => Boolean(v) && a.indexOf(v) === i
               );
+              const isEditorialRequest = body.editorialDiagram === true;
+              const allowVisibleReasoning =
+                !isEditorialRequest &&
+                (isCodingIntent ||
+                  body.deepResearch === true ||
+                  intentClassification.intent === "ACADEMIC_RESEARCH");
+              const streamTemperature =
+                typeof body.temperature === "number"
+                  ? body.temperature
+                  : liveSources.length > 0
+                  ? 0.1
+                  : 0.3;
+              const streamMaxTokens =
+                typeof body.maxTokens === "number"
+                  ? body.maxTokens
+                  : isEditorialRequest || isCodingIntent || body.deepResearch === true
+                  ? 6144
+                  : 4096;
 
               let contentStarted = false;
+              let metadataEmitted = false;
+              const emitContentDelta = (textChunk: string) => {
+                if (textChunk.trim().length > 0) contentStarted = true;
+                accumulatedContent += textChunk;
+                controller.enqueue(
+                  encoder.encode(
+                    `data: ${JSON.stringify({
+                      choices: [{ delta: { content: textChunk } }],
+                    })}\n\n`
+                  )
+                );
+              };
+              const emitReasoningDelta = (reasoningChunk: string) => {
+                controller.enqueue(
+                  encoder.encode(
+                    `data: ${JSON.stringify({
+                      type: "reasoning",
+                      delta: reasoningChunk,
+                    })}\n\n`
+                  )
+                );
+              };
 
-              if (apiKey && apiKey.trim().length > 0) {
+              // 1. Rotate across all NIM keys and verified NIM candidates
+              if (nimPool.length > 0) {
+                const exhaustedNimKeys = new Set<number>();
                 for (let i = 0; i < candidates.length; i++) {
                   if (contentStarted) break;
                   const candidate = candidates[i];
-                  let timeoutId: NodeJS.Timeout | null = null;
-                  let candidateStreamActive = false;
-                  try {
-                    const nimController = new AbortController();
-                    const timeoutDuration = i === 0 ? 12000 : 8000;
-                    timeoutId = setTimeout(() => {
-                      if (!candidateStreamActive) {
-                        console.warn(`[LOT CHAT] Candidate ${candidate} queued > ${timeoutDuration}ms. Auto-switching to fast fallback...`);
-                        nimController.abort();
-                      }
-                    }, timeoutDuration);
+                  const startKeyIdx = i % nimPool.length;
+                  const nimPayload: Record<string, any> = {
+                    model: candidate,
+                    messages: modelMessages,
+                    temperature: streamTemperature,
+                    max_tokens: streamMaxTokens,
+                    stream: true,
+                  };
+                  if (!allowVisibleReasoning && candidate.includes("nemotron")) {
+                    nimPayload.chat_template_kwargs = { enable_thinking: false };
+                  }
 
-                    const isEditorialRequest = body.editorialDiagram === true;
-                    const allowVisibleReasoning =
-                      !isEditorialRequest &&
-                      (isCodingIntent ||
-                        body.deepResearch === true ||
-                        intentClassification.intent === "ACADEMIC_RESEARCH");
-                    const nimPayload: Record<string, any> = {
-                      model: candidate,
-                      messages: modelMessages,
-                      temperature:
-                        typeof body.temperature === "number"
-                          ? body.temperature
-                          : liveSources.length > 0
-                          ? 0.1
-                          : 0.3,
-                      max_tokens:
-                        typeof body.maxTokens === "number"
-                          ? body.maxTokens
-                          : isEditorialRequest
-                          ? 6144
-                          : 4096,
-                      stream: true,
-                    };
-                    if (!allowVisibleReasoning && candidate.includes("nemotron")) {
-                      nimPayload.chat_template_kwargs = { enable_thinking: false };
-                    }
+                  for (let kOffset = 0; kOffset < nimPool.length; kOffset++) {
+                    if (contentStarted) break;
+                    const keyIdx = (startKeyIdx + kOffset) % nimPool.length;
+                    if (exhaustedNimKeys.has(keyIdx)) continue;
 
-                    const nimRes = await fetch("https://integrate.api.nvidia.com/v1/chat/completions", {
-                      method: "POST",
-                      headers: {
-                        "Content-Type": "application/json",
-                        Authorization: `Bearer ${apiKey.trim()}`,
+                    const result = await streamOpenAICompatibleCandidate({
+                      url: `${NIM_BASE_URL}/chat/completions`,
+                      apiKey: nimPool[keyIdx],
+                      payload: nimPayload,
+                      initialTimeoutMs: i === 0 ? 18000 : 12000,
+                      inactivityTimeoutMs: 20000,
+                      allowVisibleReasoning,
+                      parentSignal: req.signal,
+                      onFirstToken: () => {
+                        if (!metadataEmitted) {
+                          metadataEmitted = true;
+                          emitTtftMetadata(candidate, "nvidia", i > 0);
+                        }
                       },
-                      body: JSON.stringify(nimPayload),
-                      signal: nimController.signal,
+                      onReasoningDelta: emitReasoningDelta,
+                      onContentDelta: emitContentDelta,
                     });
 
-                    if (nimRes.ok && nimRes.body) {
-                      const reader = nimRes.body.getReader();
-                      const decoder = new TextDecoder();
-                      let sseBuffer = "";
-                      let insideHiddenThink = false;
-                      let thinkTail = "";
-
-                      const stripInlineThinkChunk = (chunk: string): string => {
-                        if (allowVisibleReasoning) return chunk;
-                        let buf = thinkTail + chunk;
-                        thinkTail = "";
-                        let out = "";
-                        while (buf.length > 0) {
-                          if (insideHiddenThink) {
-                            const endIdx = buf.toLowerCase().indexOf("</think>");
-                            if (endIdx === -1) {
-                              if (buf.length > 8) thinkTail = buf.slice(-8);
-                              buf = "";
-                            } else {
-                              insideHiddenThink = false;
-                              buf = buf.slice(endIdx + 8);
-                            }
-                          } else {
-                            const startIdx = buf.toLowerCase().indexOf("<think>");
-                            if (startIdx === -1) {
-                              const partialStart = buf.lastIndexOf("<");
-                              if (partialStart !== -1 && "<think>".startsWith(buf.slice(partialStart).toLowerCase())) {
-                                out += buf.slice(0, partialStart);
-                                thinkTail = buf.slice(partialStart);
-                              } else {
-                                out += buf;
-                              }
-                              buf = "";
-                            } else {
-                              out += buf.slice(0, startIdx);
-                              insideHiddenThink = true;
-                              buf = buf.slice(startIdx + 7);
-                            }
-                          }
-                        }
-                        return out;
-                      };
-
-                      while (true) {
-                        const { done, value } = await reader.read();
-                        if (done) break;
-
-                        sseBuffer += decoder.decode(value, { stream: true });
-                        const lines = sseBuffer.split("\n");
-                        sseBuffer = lines.pop() || "";
-
-                        for (const line of lines) {
-                          const trimmed = line.trim();
-                          if (!trimmed || !trimmed.startsWith("data: ")) continue;
-                          const dataStr = trimmed.replace(/^data:\s*/, "");
-                          if (dataStr === "[DONE]") continue;
-
-                          try {
-                            const parsed = JSON.parse(dataStr);
-                            const reasoningChunk = parsed.choices?.[0]?.delta?.reasoning_content || "";
-                            if (reasoningChunk && allowVisibleReasoning) {
-                              if (!candidateStreamActive && timeoutId) {
-                                clearTimeout(timeoutId);
-                              }
-                              candidateStreamActive = true;
-                              controller.enqueue(
-                                encoder.encode(
-                                  `data: ${JSON.stringify({
-                                    type: "reasoning",
-                                    delta: reasoningChunk,
-                                  })}\n\n`
-                                )
-                              );
-                            }
-
-                            const rawTextChunk = parsed.choices?.[0]?.delta?.content || "";
-                            const textChunk = rawTextChunk ? stripInlineThinkChunk(rawTextChunk) : "";
-
-                            if (textChunk) {
-                              if (!candidateStreamActive && timeoutId) {
-                                clearTimeout(timeoutId);
-                              }
-                              candidateStreamActive = true;
-                              if (textChunk.trim().length > 0) {
-                                contentStarted = true;
-                              }
-                              accumulatedContent += textChunk;
-                              controller.enqueue(
-                                encoder.encode(
-                                  `data: ${JSON.stringify({
-                                    choices: [{ delta: { content: textChunk } }],
-                                  })}\n\n`
-                                )
-                              );
-                            }
-                          } catch {}
-                        }
-                      }
-                      if (timeoutId) clearTimeout(timeoutId);
-                      if (contentStarted && accumulatedContent.trim().length > 0) break;
-                      console.warn(`[LOT CHAT] Candidate ${candidate} ended without visible content; rotating to next candidate...`);
-                    } else {
-                      if (timeoutId) clearTimeout(timeoutId);
+                    if (result.contentStarted && accumulatedContent.trim().length > 0) {
+                      break;
                     }
-                  } catch (candidateErr) {
-                    if (timeoutId) clearTimeout(timeoutId);
-                    if (contentStarted && accumulatedContent.trim().length > 0) break;
-                    console.warn(`[LOT CHAT] Upstream candidate ${candidate} failed/timed out, rotating immediately:`, candidateErr);
+                    if (
+                      result.statusCode === 401 ||
+                      result.statusCode === 403 ||
+                      result.statusCode === 429
+                    ) {
+                      exhaustedNimKeys.add(keyIdx);
+                      continue;
+                    }
+                    break;
                   }
                 }
               }
 
-              // Fallback to local diagnostic synthesizer if remote didn't emit visible content
+              const textOnlyMessages = toTextOnlyMessages(modelMessages as any);
+
+              // 2. Local Offline LLM (Ollama / vLLM / LM Studio) if configured
               if (!contentStarted || !accumulatedContent.trim()) {
-                const fallbackResponse = synthesizeLocalDiagnostic(modelMessages, { preferredModel });
+                const localUrl =
+                  process.env.LOCAL_LLM_URL ||
+                  process.env.OLLAMA_BASE_URL ||
+                  (process.env.OFFLINE_MODE === "true" ? "http://127.0.0.1:11434/v1" : null);
+                if (localUrl) {
+                  const localModel = process.env.LOCAL_LLM_MODEL || "qwen2.5-coder:7b";
+                  await streamOpenAICompatibleCandidate({
+                    url: `${localUrl.replace(/\/+$/, "")}/chat/completions`,
+                    apiKey: process.env.LOCAL_LLM_API_KEY,
+                    payload: {
+                      model: localModel,
+                      messages: textOnlyMessages,
+                      temperature: streamTemperature,
+                      max_tokens: streamMaxTokens,
+                      stream: true,
+                    },
+                    initialTimeoutMs: 25000,
+                    inactivityTimeoutMs: 20000,
+                    allowVisibleReasoning,
+                    parentSignal: req.signal,
+                    onFirstToken: () => {
+                      if (!metadataEmitted) {
+                        metadataEmitted = true;
+                        emitTtftMetadata(localModel, "sovereign", true);
+                      }
+                    },
+                    onReasoningDelta: emitReasoningDelta,
+                    onContentDelta: emitContentDelta,
+                  });
+                }
+              }
+
+              // 3. Hugging Face Inference Router fallback
+              if (!contentStarted || !accumulatedContent.trim()) {
+                const hfTokens = getHfTokenPool();
+                if (hfTokens.length > 0) {
+                  const hfCandidates = isCodingIntent
+                    ? [...HF_CODING_CANDIDATES]
+                    : [
+                        VERIFIED_HF_CODING_MODELS.TRIAGE_CRITIC_FAST,
+                        VERIFIED_HF_CODING_MODELS.PRIMARY_CODER,
+                        VERIFIED_HF_CODING_MODELS.BACKUP_CODER,
+                      ];
+                  const exhaustedHfTokens = new Set<number>();
+                  for (let i = 0; i < hfCandidates.length && (!contentStarted || !accumulatedContent.trim()); i++) {
+                    const hfModel = hfCandidates[i];
+                    for (let k = 0; k < hfTokens.length && (!contentStarted || !accumulatedContent.trim()); k++) {
+                      const tokenIdx = (i + k) % hfTokens.length;
+                      if (exhaustedHfTokens.has(tokenIdx)) continue;
+                      const res = await streamOpenAICompatibleCandidate({
+                        url: `${HF_ROUTER_BASE_URL}/chat/completions`,
+                        apiKey: hfTokens[tokenIdx],
+                        payload: {
+                          model: hfModel,
+                          messages: textOnlyMessages,
+                          temperature: streamTemperature,
+                          max_tokens: Math.min(streamMaxTokens, 4096),
+                          stream: true,
+                        },
+                        initialTimeoutMs: 18000,
+                        inactivityTimeoutMs: 20000,
+                        allowVisibleReasoning,
+                        parentSignal: req.signal,
+                        onFirstToken: () => {
+                          if (!metadataEmitted) {
+                            metadataEmitted = true;
+                            emitTtftMetadata(hfModel, "huggingface", true);
+                          }
+                        },
+                        onReasoningDelta: emitReasoningDelta,
+                        onContentDelta: emitContentDelta,
+                      });
+                      if (res.statusCode === 401 || res.statusCode === 403 || res.statusCode === 429) {
+                        exhaustedHfTokens.add(tokenIdx);
+                        continue;
+                      }
+                      break;
+                    }
+                  }
+                }
+              }
+
+              // 4. Groq fallback
+              if (!contentStarted || !accumulatedContent.trim()) {
+                const groqKey = (process.env.GROQ_API_KEY || "").trim();
+                if (groqKey) {
+                  for (const groqModel of ["llama-3.3-70b-versatile", "llama-3.1-8b-instant"]) {
+                    if (contentStarted && accumulatedContent.trim()) break;
+                    await streamOpenAICompatibleCandidate({
+                      url: "https://api.groq.com/openai/v1/chat/completions",
+                      apiKey: groqKey,
+                      payload: {
+                        model: groqModel,
+                        messages: textOnlyMessages,
+                        temperature: streamTemperature,
+                        max_tokens: Math.min(streamMaxTokens, 4096),
+                        stream: true,
+                      },
+                      initialTimeoutMs: 15000,
+                      inactivityTimeoutMs: 20000,
+                      allowVisibleReasoning,
+                      parentSignal: req.signal,
+                      onFirstToken: () => {
+                        if (!metadataEmitted) {
+                          metadataEmitted = true;
+                          emitTtftMetadata(groqModel, "groq", true);
+                        }
+                      },
+                      onReasoningDelta: emitReasoningDelta,
+                      onContentDelta: emitContentDelta,
+                    });
+                  }
+                }
+              }
+
+              // 5. OpenRouter fallback
+              if (!contentStarted || !accumulatedContent.trim()) {
+                const openRouterKey = (process.env.OPENROUTER_API_KEY || "").trim();
+                if (openRouterKey) {
+                  for (const orModel of [
+                    "meta-llama/llama-3.3-70b-instruct",
+                    "deepseek/deepseek-chat-v3-0324:free",
+                    "meta-llama/llama-3.3-70b-instruct:free",
+                  ]) {
+                    if (contentStarted && accumulatedContent.trim()) break;
+                    await streamOpenAICompatibleCandidate({
+                      url: "https://openrouter.ai/api/v1/chat/completions",
+                      apiKey: openRouterKey,
+                      extraHeaders: {
+                        "HTTP-Referer": "https://lot-ai.in",
+                        "X-Title": "LOT-OS",
+                      },
+                      payload: {
+                        model: orModel,
+                        messages: textOnlyMessages,
+                        temperature: streamTemperature,
+                        max_tokens: Math.min(streamMaxTokens, 4096),
+                        stream: true,
+                      },
+                      initialTimeoutMs: 18000,
+                      inactivityTimeoutMs: 20000,
+                      allowVisibleReasoning,
+                      parentSignal: req.signal,
+                      onFirstToken: () => {
+                        if (!metadataEmitted) {
+                          metadataEmitted = true;
+                          emitTtftMetadata(orModel, "openrouter", true);
+                        }
+                      },
+                      onReasoningDelta: emitReasoningDelta,
+                      onContentDelta: emitContentDelta,
+                    });
+                  }
+                }
+              }
+
+              // 6. Pollinations AI zero-key live fallback before local diagnostic
+              if (!contentStarted || !accumulatedContent.trim()) {
+                try {
+                  const pollRes = await queryPollinationsAI(textOnlyMessages, {
+                    temperature: streamTemperature,
+                  });
+                  if (pollRes?.content?.trim()) {
+                    if (!metadataEmitted) {
+                      metadataEmitted = true;
+                      emitTtftMetadata(pollRes.modelUsed, pollRes.provider, true);
+                    }
+                    accumulatedContent = pollRes.content;
+                    contentStarted = true;
+                    const tokens = accumulatedContent.match(/\S+\s*/g) || [accumulatedContent];
+                    for (const t of tokens) {
+                      controller.enqueue(
+                        encoder.encode(
+                          `data: ${JSON.stringify({
+                            choices: [{ delta: { content: t } }],
+                          })}\n\n`
+                        )
+                      );
+                    }
+                  }
+                } catch {}
+              }
+
+              // 7. Last-resort local diagnostic synthesizer only if every live provider failed
+              if (!contentStarted || !accumulatedContent.trim()) {
+                const fallbackResponse = synthesizeLocalDiagnostic(textOnlyMessages, { preferredModel });
+                if (!metadataEmitted) {
+                  metadataEmitted = true;
+                  emitTtftMetadata(fallbackResponse.modelUsed, fallbackResponse.provider, true);
+                }
                 accumulatedContent = fallbackResponse.content;
                 const tokens = accumulatedContent.match(/\S+\s*/g) || [accumulatedContent];
                 for (const t of tokens) {
@@ -1129,7 +1541,7 @@ STRICT CITATION & ACCURACY RULES:
                       })}\n\n`
                     )
                   );
-                  await new Promise((r) => setTimeout(r, 20));
+                  await new Promise((r) => setTimeout(r, 15));
                 }
               }
             }
@@ -1184,7 +1596,7 @@ STRICT CITATION & ACCURACY RULES:
           "X-LOT-Model": preferredModel,
           "X-LOT-Provider": "nvidia",
           "X-LOT-Intent": intentClassification.intent,
-          "X-LOT-Latency-Ms": String(Date.now() - reqStart),
+          "X-LOT-Setup-Ms": String(Date.now() - reqStart),
           "Content-Type": "text/event-stream; charset=utf-8",
           "Cache-Control": "no-cache, no-transform",
           Connection: "keep-alive",

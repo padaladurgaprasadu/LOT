@@ -12,8 +12,12 @@
 
 import dns from "node:dns";
 import {
+  HF_CODING_CANDIDATES,
+  HF_ROUTER_BASE_URL,
   NIM_BASE_URL,
+  VERIFIED_HF_CODING_MODELS,
   VERIFIED_NIM_MODELS,
+  getHfTokenPool,
   getNimApiKeyPool,
 } from "@/lib/intelligence/nimCatalog";
 
@@ -385,10 +389,11 @@ ${topUrl ? `**Source**: [${topTitle}](${topUrl})` : ""}`.trim();
     }
   }
 
-  // 5b. Grounding fallback notice when live search had no snippets
-  const content = `Hello! I have received your request: "${lastUserMessage}".
+  // 5b. Degraded-mode notice when live providers & grounding returned no response
+  const promptPreview = lastUserMessage.trim().slice(0, 160);
+  const content = `⚠️ **Live AI providers are temporarily unreachable** (timeout, quota limit, or missing API configuration).
 
-How can I help you today? You can ask me factual questions, request code implementations, build interactive React apps, or design hardware schematics.`;
+Your request${promptPreview ? ` (*"${promptPreview}"*)` : ""} could not be completed by a live model right now. Please retry shortly or verify your configured provider keys.`;
 
   return {
     content,
@@ -411,7 +416,7 @@ export async function queryPollinationsAI(
   // 1. Ultra-fast GET path
   try {
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 6000);
+    const timeoutId = setTimeout(() => controller.abort(), 25000);
 
     const encodedPrompt = encodeURIComponent(lastUserMsg);
     const getRes = await fetch(`https://text.pollinations.ai/${encodedPrompt}?model=openai`, {
@@ -441,7 +446,7 @@ export async function queryPollinationsAI(
   // 2. Full multi-turn POST path
   try {
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 4500);
+    const timeoutId = setTimeout(() => controller.abort(), 25000);
 
     const res = await fetch("https://text.pollinations.ai/", {
       method: "POST",
@@ -498,50 +503,68 @@ async function callNvidiaNim(
 
   // Deduplicate while preserving priority
   const candidateModels = Array.from(new Set(rawCandidates));
+  const exhaustedKeyIndices = new Set<number>();
 
   for (let i = 0; i < candidateModels.length; i++) {
     const model = candidateModels[i];
-    const apiKey = keyPool[i % keyPool.length];
-    const controller = new AbortController();
-    // Allow preferred model up to 15s; subsequent fallbacks 8s for swift rotation
-    const timeoutDuration = i === 0 ? 15000 : 8000;
-    const timeoutId = setTimeout(() => controller.abort(), timeoutDuration);
+    const startKeyIdx = i % keyPool.length;
+    const timeoutDuration = i === 0 ? 30000 : 25000;
 
-    try {
-      const res = await fetch(`${NIM_BASE_URL}/chat/completions`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${apiKey}`,
-        },
-        body: JSON.stringify({
-          model,
-          messages,
-          temperature: options?.temperature ?? 0.3,
-          max_tokens: options?.maxTokens ?? 3072,
-          stream: false,
-        }),
-        signal: controller.signal,
-      }).finally(() => clearTimeout(timeoutId));
+    for (let kOffset = 0; kOffset < keyPool.length; kOffset++) {
+      const keyIdx = (startKeyIdx + kOffset) % keyPool.length;
+      if (exhaustedKeyIndices.has(keyIdx)) continue;
 
-      if (res.ok) {
-        const data = await res.json();
-        const content = data.choices?.[0]?.message?.content;
-        if (content) {
-          globalModelHealthRegistry.recordSuccess("nvidia");
-          return {
-            content,
-            modelUsed: model,
-            provider: "nvidia",
-            fallbackOccurred: false,
-          };
+      const apiKey = keyPool[keyIdx];
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), timeoutDuration);
+
+      try {
+        const res = await fetch(`${NIM_BASE_URL}/chat/completions`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${apiKey}`,
+          },
+          body: JSON.stringify({
+            model,
+            messages,
+            temperature: options?.temperature ?? 0.3,
+            max_tokens: options?.maxTokens ?? 6144,
+            stream: false,
+          }),
+          signal: controller.signal,
+        }).finally(() => clearTimeout(timeoutId));
+
+        if (res.ok) {
+          const data = await res.json();
+          const content = data.choices?.[0]?.message?.content;
+          if (content) {
+            globalModelHealthRegistry.recordSuccess("nvidia");
+            return {
+              content,
+              modelUsed: model,
+              provider: "nvidia",
+              fallbackOccurred: false,
+            };
+          }
+          break;
         }
-      } else {
+
+        if (res.status === 401 || res.status === 403 || res.status === 429) {
+          exhaustedKeyIndices.add(keyIdx);
+          if (exhaustedKeyIndices.size >= keyPool.length) {
+            globalModelHealthRegistry.recordFailure("nvidia", res.status);
+          }
+          continue;
+        }
+
         globalModelHealthRegistry.recordFailure("nvidia", res.status);
+        break;
+      } catch {
+        clearTimeout(timeoutId);
+        globalModelHealthRegistry.recordFailure("nvidia", "timeout_or_network");
+        break;
       }
-    } catch {
-      clearTimeout(timeoutId);
-      globalModelHealthRegistry.recordFailure("nvidia", "timeout_or_network");
     }
   }
 
@@ -576,7 +599,7 @@ async function callGroq(
 
   for (const model of candidateModels) {
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 8000);
+    const timeoutId = setTimeout(() => controller.abort(), 25000);
 
     try {
       const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
@@ -589,7 +612,7 @@ async function callGroq(
           model,
           messages,
           temperature: options?.temperature ?? 0.6,
-          max_tokens: options?.maxTokens ?? 3072,
+          max_tokens: options?.maxTokens ?? 4096,
           stream: false,
         }),
         signal: controller.signal,
@@ -652,7 +675,7 @@ async function callOpenRouter(
 
   for (const model of candidateModels) {
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 8000);
+    const timeoutId = setTimeout(() => controller.abort(), 25000);
 
     try {
       const res = await fetch("https://openrouter.ai/api/v1/chat/completions", {
@@ -667,7 +690,7 @@ async function callOpenRouter(
           model,
           messages,
           temperature: options?.temperature ?? 0.6,
-          max_tokens: options?.maxTokens ?? 3072,
+          max_tokens: options?.maxTokens ?? 4096,
           stream: false,
         }),
         signal: controller.signal,
@@ -716,7 +739,7 @@ async function callLocalLlm(
         model: options?.preferredModel || process.env.LOCAL_LLM_MODEL || "qwen2.5-coder:7b",
         messages,
         temperature: options?.temperature ?? 0.1,
-        max_tokens: options?.maxTokens ?? 2048,
+        max_tokens: options?.maxTokens ?? 4096,
         stream: false,
       }),
       signal: AbortSignal.timeout(30000),
@@ -738,14 +761,81 @@ async function callLocalLlm(
   }
 }
 
+async function callHuggingFace(
+  messages: Array<{ role: string; content: string }>,
+  options?: ModelExecutionOptions
+): Promise<ModelResponse | null> {
+  const tokenPool = getHfTokenPool();
+  if (tokenPool.length === 0) return null;
+
+  const candidateModels = Array.from(
+    new Set([
+      VERIFIED_HF_CODING_MODELS.TRIAGE_CRITIC_FAST,
+      ...HF_CODING_CANDIDATES,
+    ])
+  );
+  const exhaustedTokens = new Set<number>();
+
+  for (let i = 0; i < candidateModels.length; i++) {
+    const model = candidateModels[i];
+    for (let k = 0; k < tokenPool.length; k++) {
+      const tokenIdx = (i + k) % tokenPool.length;
+      if (exhaustedTokens.has(tokenIdx)) continue;
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 25000);
+      try {
+        const res = await fetch(`${HF_ROUTER_BASE_URL}/chat/completions`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${tokenPool[tokenIdx]}`,
+          },
+          body: JSON.stringify({
+            model,
+            messages,
+            temperature: options?.temperature ?? 0.3,
+            max_tokens: options?.maxTokens ?? 4096,
+            stream: false,
+          }),
+          signal: controller.signal,
+        }).finally(() => clearTimeout(timeoutId));
+
+        if (res.ok) {
+          const data = await res.json();
+          const content = data.choices?.[0]?.message?.content;
+          if (content) {
+            return {
+              content,
+              modelUsed: model,
+              provider: "sovereign",
+              fallbackOccurred: true,
+            };
+          }
+          break;
+        }
+        if (res.status === 401 || res.status === 403 || res.status === 429) {
+          exhaustedTokens.add(tokenIdx);
+          continue;
+        }
+        break;
+      } catch {
+        clearTimeout(timeoutId);
+        break;
+      }
+    }
+  }
+  return null;
+}
+
 /**
  * Execute chat completion with cascading multi-provider failover rotation.
  * Priority order:
  * 0. Local Offline LLM (Ollama / vLLM / LM Studio)
  * 1. NVIDIA NIM (VERIFIED_NIM_MODELS + qwen/qwen3-coder-480b-a35b-instruct + deepseek-ai/deepseek-v3)
- * 2. Groq (llama-3.3-70b-versatile, llama-3.1-8b-instant)
- * 3. OpenRouter (meta-llama/llama-3.3-70b-instruct, deepseek/deepseek-chat-v3-0324:free)
- * 4. Sovereign Fallback (Pollinations AI + local diagnostic generator)
+ * 2. Hugging Face Router (HF_TOKEN pool)
+ * 3. Groq (llama-3.3-70b-versatile, llama-3.1-8b-instant)
+ * 4. OpenRouter (meta-llama/llama-3.3-70b-instruct, deepseek/deepseek-chat-v3-0324:free)
+ * 5. Sovereign Fallback (Pollinations AI + local diagnostic generator)
  *
  * Guarantees zero HTTP 500 errors and seamless recovery.
  */
@@ -769,7 +859,15 @@ export async function executeModelWithFailover(
     // Gracefully failover to next provider
   }
 
-  // 2. Attempt Groq
+  // 2. Attempt Hugging Face Router
+  try {
+    const hfRes = await callHuggingFace(messages, options);
+    if (hfRes) return hfRes;
+  } catch {
+    // Gracefully failover to next provider
+  }
+
+  // 3. Attempt Groq
   try {
     const groqRes = await callGroq(messages, options);
     if (groqRes) return groqRes;
@@ -777,7 +875,7 @@ export async function executeModelWithFailover(
     // Gracefully failover to next provider
   }
 
-  // 3. Attempt OpenRouter
+  // 4. Attempt OpenRouter
   try {
     const openRouterRes = await callOpenRouter(messages, options);
     if (openRouterRes) return openRouterRes;
