@@ -170,6 +170,30 @@ const INTENT_RULES: IntentPatternRule[] = [
 ];
 
 /**
+ * Detects bare standalone entity queries (e.g. "Tirupati", "ISRO", "Nvidia") that should trigger
+ * fresh entity grounding without mistaking short conversational replies or pure numbers/code for entities.
+ */
+const BARE_ENTITY_NON_SEARCH_REGEX =
+  /^(hello|hi|hey|greetings|hola|namaste|thanks|thank|please|sorry|welcome|yes|no|yeah|yep|nope|ok|okay|sure|fine|cool|nice|great|good|bad|wait|stop|continue|more|next|back|done|help|menu|test|ping|bye|goodbye|lol|lmao|hmm+|uh+|ah+|oh+|why|how|what|when|where|who|explain|summarize|elaborate|clarify|retry|again)[\s!?.]*$/i;
+
+export function isBareEntityQuery(rawQuery: string): boolean {
+  const clean = (rawQuery || "").trim().replace(/[?!.]+$/, "").trim();
+  if (!clean || clean.length < 2 || clean.length > 60) return false;
+  if (/[{}()[\]=<>`\\/]|https?:\/\//i.test(clean)) return false;
+  if (/^\d+(?:[.,:/-]\d+)*$/.test(clean)) return false;
+
+  const words = clean.split(/\s+/).filter(Boolean);
+  if (words.length === 0 || words.length > 4) return false;
+  if (BARE_ENTITY_NON_SEARCH_REGEX.test(clean)) return false;
+
+  // Single-word entities (e.g. "Tirupati", "NVIDIA") or short multi-word entity names (e.g. "Tirupati Temple", "Andhra Pradesh")
+  // Require either a capitalized word, an all-caps acronym, or 2-4 plain noun words without conversational verbs.
+  const hasProperOrAcronym = words.some((w) => /^[A-Z][a-zA-Z0-9'-]*$/.test(w) || /^[A-Z0-9]{2,}$/.test(w));
+  const looksLikeBareTopic = words.length === 1 ? /^[A-Za-z\u0900-\u0D7F][A-Za-z0-9\u0900-\u0D7F'-]{2,}$/.test(words[0]) : hasProperOrAcronym;
+  return looksLikeBareTopic;
+}
+
+/**
  * Checks whether a query requires live web grounding.
  */
 export function checkRequiresWebSearch(query: string, intent: QueryIntent): boolean {
@@ -219,8 +243,12 @@ export function checkRequiresWebSearch(query: string, intent: QueryIntent): bool
     return true;
   }
 
-  // Entity research ("who is", "what happened to", "where is", "history of")
-  if (/^(who\s+(is|was)|what\s+is\s+the\s+status\s+of|tell\s+me\s+about\s+[a-z0-9]+|where\s+is)\b/i.test(clean) && intent === "CHAT") {
+  // Entity research ("who is", "what happened to", "where is", "history of", or bare standalone entity queries like "Tirupati")
+  if (
+    intent === "CHAT" &&
+    (/^(who\s+(is|was)|what\s+is\s+the\s+status\s+of|tell\s+me\s+about\s+[a-z0-9]+|where\s+is|history\s+of)\b/i.test(clean) ||
+      isBareEntityQuery(query.trim()))
+  ) {
     return true;
   }
 

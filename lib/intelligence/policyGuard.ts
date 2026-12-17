@@ -148,11 +148,21 @@ function tokenizeIndicAware(text: string): string[] {
   return norm.match(/[\p{L}\p{N}_]+/gu) || [];
 }
 
+const LIVE_TICKER_QUERY_REGEX =
+  /\b(price|rate|weather|score|stock|gold|silver|petrol|diesel|bitcoin|btc|ethereum|eth|solana|sol|dogecoin|doge|crypto|usd|inr|nifty|sensex|temperature|forecast|live)\b/i;
+
 /**
  * Lightweight Indic-aware snippet pre-reranker with canonical URL deduplication and per-domain cap.
  */
 export function preRerankSources<
-  T extends { title?: string; snippet?: string; url: string; domain?: string; publishedDate?: string }
+  T extends {
+    title?: string;
+    snippet?: string;
+    url: string;
+    domain?: string;
+    publishedDate?: string;
+    liveVerified?: boolean;
+  }
 >(
   query: string,
   sources: T[],
@@ -162,7 +172,12 @@ export function preRerankSources<
   const seenUrls = new Set<string>();
   const uniqueSafe: T[] = [];
 
-  const isFreshQuery = /\b(today|now|live|latest|current|rate|price|2026)\b/i.test(query);
+  const isFreshQuery = /\b(today|now|live|latest|current|rate|price|2026|2027)\b/i.test(query);
+  const isLiveTickerQuery = LIVE_TICKER_QUERY_REGEX.test(query);
+  const nowMs = Date.now();
+  const hasLiveVerifiedTicker =
+    isLiveTickerQuery && sources.some((s) => Boolean(s.liveVerified) && isSafePublicUrl(s.url));
+
   const nonSocialCount = sources.filter(
     (s) =>
       isSafePublicUrl(s.url) &&
@@ -183,12 +198,30 @@ export function preRerankSources<
     ) {
       continue;
     }
+
+    // Strict freshness enforcement on live_ticker queries when liveVerified ticker quotes exist:
+    // exclude undated or >7-day-old unverified articles so stale blog posts (e.g. $45k BTC) never leak in.
+    if (hasLiveVerifiedTicker && !src.liveVerified) {
+      if (!src.publishedDate) {
+        continue;
+      }
+      if (!/^live$/i.test(src.publishedDate.trim())) {
+        const parsedMs = Date.parse(src.publishedDate);
+        if (Number.isNaN(parsedMs)) {
+          continue;
+        }
+        const ageDays = (nowMs - parsedMs) / (1000 * 60 * 60 * 24);
+        if (ageDays > 7) {
+          continue;
+        }
+      }
+    }
+
     seenUrls.add(canon);
     uniqueSafe.push({ ...src, url: canon });
   }
 
   const isIndiaQuery = /\b(india|inr|andhra|hyderabad|vijayawada|gold|silver|rbi|upi|gst|petrol|diesel)\b/i.test(query);
-  const nowMs = Date.now();
 
   const qTokens = Array.from(new Set(tokenizeIndicAware(query)));
   const scored = uniqueSafe
@@ -202,15 +235,32 @@ export function preRerankSources<
       }
       let score = qTokens.length > 0 ? hits / qTokens.length : 0;
 
+      if (src.liveVerified) {
+        score += 0.85;
+      }
+
       // Demote social reels / video snippets and reward authoritative financial/news sources on fresh lookups
       if (isFreshQuery && /facebook\.com\/.*\/videos|instagram\.com\/reel|tiktok\.com|youtube\.com\/shorts/i.test(urlLower)) {
         score -= 0.75;
       }
-      if (isFreshQuery && /(economictimes\.indiatimes\.com|timesofindia\.indiatimes\.com|groww\.in|goodreturns\.in|kotakneo\.com|livemint\.com|ibjarates\.com|moneycontrol\.com|reuters\.com|bbc\.com)/i.test(urlLower)) {
+      if (isFreshQuery && /(economictimes\.indiatimes\.com|timesofindia\.indiatimes\.com|groww\.in|goodreturns\.in|kotakneo\.com|livemint\.com|ibjarates\.com|moneycontrol\.com|reuters\.com|bbc\.com|coingecko\.com|coinbase\.com|binance\.com|kraken\.com)/i.test(urlLower)) {
         score += 0.35;
       }
 
-      if (isFreshQuery && src.publishedDate) {
+      if (isLiveTickerQuery && !src.liveVerified) {
+        if (!src.publishedDate) {
+          score -= 0.6;
+        } else if (!/^live$/i.test(src.publishedDate.trim())) {
+          const parsedMs = Date.parse(src.publishedDate);
+          if (Number.isNaN(parsedMs)) {
+            score -= 0.6;
+          } else {
+            const ageDays = (nowMs - parsedMs) / (1000 * 60 * 60 * 24);
+            if (ageDays <= 3) score += 0.35;
+            else if (ageDays > 7) score -= 0.85;
+          }
+        }
+      } else if (isFreshQuery && src.publishedDate) {
         const parsedMs = Date.parse(src.publishedDate);
         if (!Number.isNaN(parsedMs)) {
           const ageDays = (nowMs - parsedMs) / (1000 * 60 * 60 * 24);
@@ -258,9 +308,28 @@ export function preRerankSources<
   return picked;
 }
 
+const FINANCIAL_WAF_DOMAINS_REGEX =
+  /\b(coinbase|coingecko|binance|kraken|coinmarketcap|investing|bloomberg|reuters|wsj|ft|barrons|finance\.yahoo|nasdaq|nyse|nseindia|bseindia|moneycontrol|economictimes|livemint|groww|goodreturns|bullions|tradingview|xe|oanda)\b/i;
+
+function isBotProtectedResponse(res: Response, rawUrl: string): boolean {
+  if (res.status !== 403 && res.status !== 429) return false;
+  const server = (res.headers.get("server") || "").toLowerCase();
+  const cf = res.headers.get("cf-mitigated") || res.headers.get("cf-ray");
+  if (cf || server.includes("cloudflare") || server.includes("akamai") || server.includes("cloudfront")) {
+    return true;
+  }
+  // Major financial/exchange/news portals commonly return 403/429 to automated probes without Cloudflare headers.
+  try {
+    const host = new URL(rawUrl).hostname.toLowerCase();
+    return FINANCIAL_WAF_DOMAINS_REGEX.test(host);
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Probes a URL live to verify it does NOT return 404/410/5xx or redirect to a private/challenge endpoint.
- * Returns "open" (HTTP 200-399), "waf" (403 anti-bot challenge on a live WAF domain), or "broken".
+ * Returns "open" (HTTP 200-399), "waf" (403/429 anti-bot challenge or rate limit on a live domain), or "broken".
  */
 export async function probeUrlStatus(
   rawUrl: string,
@@ -283,7 +352,10 @@ export async function probeUrlStatus(
     });
     if (headRes.url && !isSafePublicUrl(headRes.url)) return "broken";
     if (headRes.status >= 200 && headRes.status < 400) return "open";
-    if (headRes.status !== 403 && headRes.status !== 405 && headRes.status !== 501) {
+    if (headRes.status === 429 && isBotProtectedResponse(headRes, rawUrl)) {
+      return "waf";
+    }
+    if (headRes.status !== 403 && headRes.status !== 405 && headRes.status !== 501 && headRes.status !== 429) {
       return "broken";
     }
   } catch {
@@ -299,12 +371,8 @@ export async function probeUrlStatus(
     });
     if (getRes.url && !isSafePublicUrl(getRes.url)) return "broken";
     if (getRes.status >= 200 && getRes.status < 400) return "open";
-    if (getRes.status === 403) {
-      const server = (getRes.headers.get("server") || "").toLowerCase();
-      const cf = getRes.headers.get("cf-mitigated") || getRes.headers.get("cf-ray");
-      if (cf || server.includes("cloudflare") || server.includes("akamai") || server.includes("cloudfront")) {
-        return "waf";
-      }
+    if (isBotProtectedResponse(getRes, rawUrl)) {
+      return "waf";
     }
     return "broken";
   } catch {
