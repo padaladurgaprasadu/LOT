@@ -102,9 +102,17 @@ export async function getDistributedJsonCache<T>(key: string): Promise<T | null>
     if (!res.ok) return null;
     const payload = await res.json();
     if (typeof payload?.result !== "string" || !payload.result) return null;
-    const parsed = JSON.parse(payload.result) as T;
-    distributedFallbackCache.set(key, parsed, 3 * 60 * 1000);
-    return parsed;
+    let parsed = JSON.parse(payload.result) as unknown;
+    if (typeof parsed === "string") {
+      try {
+        parsed = JSON.parse(parsed);
+      } catch {
+        // Keep string value as-is when T is a plain string
+      }
+    }
+    const typed = parsed as T;
+    distributedFallbackCache.set(key, typed, 3 * 60 * 1000);
+    return typed;
   } catch {
     return null;
   }
@@ -126,7 +134,7 @@ export async function setDistributedJsonCache<T>(
         Authorization: `Bearer ${creds.token}`,
         "Content-Type": "application/json",
       },
-      body: JSON.stringify(JSON.stringify(value)),
+      body: JSON.stringify(value),
       signal: AbortSignal.timeout(900),
     });
   } catch {

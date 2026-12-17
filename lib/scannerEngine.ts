@@ -198,7 +198,7 @@ export function selectRelevantSkills(skills: LearnedSkill[], query: string, limi
     .toLowerCase()
     .split(/\W+/)
     .filter((w) => w.length >= 3);
-  if (terms.length === 0) return skills.slice(-limit);
+  if (terms.length === 0) return [];
 
   return skills
     .map((s) => {

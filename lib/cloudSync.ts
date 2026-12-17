@@ -11,6 +11,82 @@ const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12
 const KNOWN_SYNCED_IDS_PREFIX = "lot_cloud_synced_ids_v1_";
 const DELETED_CLOUD_IDS_PREFIX = "lot_cloud_deleted_ids_v1_";
 
+const sessionUpsertQueue = new Map<string, Promise<PushSessionResult>>();
+const latestSessionUpdatedAt = new Map<string, number>();
+
+function getMessagesFingerprintLength(messages?: any[]): number {
+  if (!Array.isArray(messages)) return 0;
+  return messages.reduce((sum, m) => sum + (typeof m?.content === "string" ? m.content.length : 0), 0);
+}
+
+export function mergeChatSessions(local: ChatSession, cloud: ChatSession): ChatSession {
+  const localTs = Number(local.updatedAt) || 0;
+  const cloudTs = Number(cloud.updatedAt) || 0;
+  const localMsgs = Array.isArray(local.messages) ? local.messages : [];
+  const cloudMsgs = Array.isArray(cloud.messages) ? cloud.messages : [];
+
+  let localIsPrimary = localTs > cloudTs;
+  if (localTs === cloudTs) {
+    if (localMsgs.length !== cloudMsgs.length) {
+      localIsPrimary = localMsgs.length > cloudMsgs.length;
+    } else {
+      localIsPrimary = getMessagesFingerprintLength(localMsgs) >= getMessagesFingerprintLength(cloudMsgs);
+    }
+  }
+
+  const primary = localIsPrimary ? local : cloud;
+  const secondary = localIsPrimary ? cloud : local;
+  const primaryMsgs = Array.isArray(primary.messages) ? primary.messages : [];
+  const secondaryMsgs = Array.isArray(secondary.messages) ? secondary.messages : [];
+
+  const secById = new Map<string, any>();
+  for (const m of secondaryMsgs) {
+    if (m?.id) secById.set(m.id, m);
+  }
+
+  const seenIds = new Set<string>();
+  const mergedMessages = primaryMsgs.map((pm) => {
+    if (pm?.id) seenIds.add(pm.id);
+    const sm = pm?.id ? secById.get(pm.id) : undefined;
+    if (!sm) return pm;
+    return {
+      ...pm,
+      content: pm.content || sm.content || "",
+      reasoning: pm.reasoning || sm.reasoning,
+      heroImage: pm.heroImage || sm.heroImage,
+      searchQueries:
+        Array.isArray(pm.searchQueries) && pm.searchQueries.length > 0
+          ? pm.searchQueries
+          : sm.searchQueries,
+      followUps:
+        Array.isArray(pm.followUps) && pm.followUps.length > 0
+          ? pm.followUps
+          : sm.followUps,
+    };
+  });
+
+  // Preserve any genuinely newer turns added on the secondary device after primary.updatedAt
+  const primaryUpdatedAt = Number(primary.updatedAt) || 0;
+  for (const sm of secondaryMsgs) {
+    if (sm?.id && !seenIds.has(sm.id) && Number(sm.timestamp || 0) > primaryUpdatedAt) {
+      seenIds.add(sm.id);
+      mergedMessages.push(sm);
+    }
+  }
+
+  return {
+    ...primary,
+    title: primary.title || secondary.title || "New Chat",
+    messages: mergedMessages,
+    rollingSummary: primary.rollingSummary || secondary.rollingSummary || "",
+    summary: primary.summary || primary.rollingSummary || secondary.summary || secondary.rollingSummary || "",
+    updatedAt: Math.max(localTs, cloudTs),
+    createdAt: local.createdAt || cloud.createdAt,
+    modelId: local.modelId || cloud.modelId,
+    projectId: local.projectId || cloud.projectId,
+  };
+}
+
 export interface PushSessionResult {
   ok: boolean;
   error?: string;
@@ -130,41 +206,71 @@ async function resolveAuthenticatedUserId(hintUserId?: string | null): Promise<s
   return null;
 }
 
-// 1. Push a single chat session to Supabase in the background
+// 1. Push a single chat session to Supabase in the background (serialized per session ID)
 export async function pushSessionToCloud(
   session: ChatSession,
   userId?: string | null
 ): Promise<PushSessionResult> {
+  if (!session?.id) {
+    return { ok: false, error: "Invalid session" };
+  }
   if (!isSupabaseConfigured || !supabase) {
     return { ok: false, error: "Supabase not configured" };
   }
 
-  const effectiveUserId = await resolveAuthenticatedUserId(userId);
-  if (!effectiveUserId) {
-    return { ok: false, error: "No active authenticated session" };
+  const client = supabase;
+  const sessionUpdatedAt = Number(session.updatedAt) || Date.now();
+  const prevLatest = latestSessionUpdatedAt.get(session.id) || 0;
+  if (sessionUpdatedAt > prevLatest) {
+    latestSessionUpdatedAt.set(session.id, sessionUpdatedAt);
   }
 
+  const prevTask = sessionUpsertQueue.get(session.id) || Promise.resolve<PushSessionResult>({ ok: true });
+  const nextTask = prevTask
+    .catch(() => ({ ok: false }))
+    .then(async (): Promise<PushSessionResult> => {
+      // Skip stale queued snapshot if a strictly newer timestamp was queued for this session
+      const newestQueued = latestSessionUpdatedAt.get(session.id) || 0;
+      if (sessionUpdatedAt < newestQueued) {
+        return { ok: true };
+      }
+
+      const effectiveUserId = await resolveAuthenticatedUserId(userId);
+      if (!effectiveUserId) {
+        return { ok: false, error: "No active authenticated session" };
+      }
+
+      try {
+        const { error } = await client.from("lot_chat_sessions").upsert(
+          {
+            id: session.id,
+            user_id: effectiveUserId,
+            title: session.title || "New Chat",
+            messages: sanitizeMessagesForCloud(session.messages),
+            rolling_summary: session.rollingSummary || session.summary || "",
+            updated_at: sessionUpdatedAt,
+          },
+          { onConflict: "id" }
+        );
+        if (error) {
+          console.warn("Background cloud upsert error:", error.message);
+          return { ok: false, error: error.message };
+        }
+        markIdSynced(effectiveUserId, session.id);
+        return { ok: true };
+      } catch (err: any) {
+        console.error("Background cloud upsert failed:", err);
+        return { ok: false, error: err?.message || "Cloud upload failed" };
+      }
+    });
+
+  sessionUpsertQueue.set(session.id, nextTask);
   try {
-    const { error } = await supabase.from("lot_chat_sessions").upsert(
-      {
-        id: session.id,
-        user_id: effectiveUserId,
-        title: session.title || "New Chat",
-        messages: sanitizeMessagesForCloud(session.messages),
-        rolling_summary: session.rollingSummary || session.summary || "",
-        updated_at: session.updatedAt || Date.now(),
-      },
-      { onConflict: "id" }
-    );
-    if (error) {
-      console.warn("Background cloud upsert error:", error.message);
-      return { ok: false, error: error.message };
+    return await nextTask;
+  } finally {
+    if (sessionUpsertQueue.get(session.id) === nextTask) {
+      sessionUpsertQueue.delete(session.id);
     }
-    markIdSynced(effectiveUserId, session.id);
-    return { ok: true };
-  } catch (err: any) {
-    console.error("Background cloud upsert failed:", err);
-    return { ok: false, error: err?.message || "Cloud upload failed" };
   }
 }
 
@@ -181,6 +287,12 @@ export async function deleteSessionFromCloud(
   const effectiveUserId = await resolveAuthenticatedUserId(userId);
   if (!effectiveUserId) return;
   markIdDeletedLocally(effectiveUserId, sessionId);
+
+  const pendingUpsert = sessionUpsertQueue.get(sessionId);
+  if (pendingUpsert) {
+    await pendingUpsert.catch(() => {});
+  }
+  latestSessionUpdatedAt.delete(sessionId);
 
   try {
     const { error } = await supabase
@@ -223,6 +335,11 @@ export async function syncAllSessionsWithCloudDetailed(
   }
 
   try {
+    // Wait for any in-flight per-session upserts before pulling remote state
+    if (sessionUpsertQueue.size > 0) {
+      await Promise.allSettled(Array.from(sessionUpsertQueue.values()));
+    }
+
     const activeUid = await resolveAuthenticatedUserId(userId);
     if (!activeUid) {
       return { sessions: localSessions, ok: false, error: "Sign-in session not ready" };
@@ -250,6 +367,7 @@ export async function syncAllSessionsWithCloudDetailed(
         summary: row.rolling_summary || "",
         updatedAt,
         createdAt: updatedAt,
+        projectId: `user_${activeUid}`,
       });
     }
 
@@ -285,19 +403,22 @@ export async function syncAllSessionsWithCloudDetailed(
             sessionsToPushUp.push(local);
           }
         }
-      } else if ((local.updatedAt || 0) > cloud.updatedAt) {
-        mergedMap.set(id, local);
-        sessionsToPushUp.push(local);
-        nextKnownSyncedIds.add(id);
       } else {
-        const mergedCloud: ChatSession = {
-          ...cloud,
-          createdAt: local.createdAt || cloud.createdAt,
-          modelId: local.modelId || cloud.modelId,
-        };
-        mergedMap.set(id, mergedCloud);
+        const merged = mergeChatSessions(local, cloud);
+        mergedMap.set(id, merged);
         nextKnownSyncedIds.add(id);
-        await saveChatSession(mergedCloud);
+
+        const cloudNeedsUpdate =
+          (local.updatedAt || 0) > cloud.updatedAt ||
+          merged.messages.length > cloud.messages.length ||
+          getMessagesFingerprintLength(merged.messages) > getMessagesFingerprintLength(cloud.messages);
+
+        if (cloudNeedsUpdate) {
+          sessionsToPushUp.push(merged);
+        }
+        if (cloud.updatedAt >= (local.updatedAt || 0) || merged !== local) {
+          await saveChatSession(merged);
+        }
       }
     }
 

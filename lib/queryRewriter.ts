@@ -2,6 +2,7 @@
 import OpenAI from 'openai';
 import { VERIFIED_NIM_MODELS } from './intelligence/nimCatalog';
 import { normalizeIndicText } from './intelligence/policyGuard';
+import { classifyQueryIntent, isBareEntityQuery } from './intelligence/queryRouter';
 
 export type SearchFocusMode = 'all' | 'dev' | 'hardware' | 'news';
 
@@ -73,36 +74,35 @@ export async function rewriteSearchQuery(params: {
   }
 
   const hasHistory = messages.length > 1;
-  const looksLikeFollowUp = hasHistory && FOLLOWUP_PRONOUN_REGEX.test(lastMessage);
-  const looksLikeLiveQuery = forceWebSearch || EXPLICIT_SEARCH_REGEX.test(lastMessage);
+  const trimmedStandalone = lastMessage.trim();
+  const isBareEntity =
+    classifyQueryIntent(trimmedStandalone).intent === 'CHAT' &&
+    isBareEntityQuery(trimmedStandalone);
+  const looksLikeFollowUp = hasHistory && !isBareEntity && FOLLOWUP_PRONOUN_REGEX.test(lastMessage);
+  const looksLikeLiveQuery =
+    forceWebSearch || EXPLICIT_SEARCH_REGEX.test(lastMessage) || isBareEntity;
 
   // FAST PATH 1: No history and doesn't need web search -> 0ms skip
   if (!looksLikeLiveQuery && !looksLikeFollowUp) {
     return { needsSearch: false, queries: [], topic: 'general' };
   }
 
-  // FAST PATH 2: Standalone live/ticker query (Turn-1 OR multi-turn with no ambiguous pronouns) -> 0ms localized search
+  // FAST PATH 2: Standalone live/ticker/entity query (Turn-1 OR multi-turn with no ambiguous pronouns) -> 0ms localized search
   if (!looksLikeFollowUp && looksLikeLiveQuery && lastMessage.length <= 120) {
-    const isTicker = /\b(price|rate|weather|score|stock|gold|silver|petrol|diesel|btc|usd|inr|nifty|sensex)\b/i.test(
+    const isTicker = /\b(price|rate|weather|score|stock|gold|silver|petrol|diesel|btc|bitcoin|eth|ethereum|sol|solana|doge|dogecoin|crypto|usd|inr|nifty|sensex)\b/i.test(
       lastMessage
     );
     const nowIstParts = new Intl.DateTimeFormat('en-IN', {
       timeZone: 'Asia/Kolkata',
-      hour: 'numeric',
-      hour12: false,
       month: 'long',
       year: 'numeric',
     }).formatToParts(new Date());
-    const istHour = Number(nowIstParts.find((p) => p.type === 'hour')?.value || 12);
-    const monthYear = `${nowIstParts.find((p) => p.type === 'month')?.value || ''} ${nowIstParts.find((p) => p.type === 'year')?.value || ''}`.trim();
-    const todayDate = new Date().toLocaleDateString('en-IN', {
-      timeZone: 'Asia/Kolkata',
-      day: 'numeric',
-      month: 'long',
-      year: 'numeric',
-    });
-    // Before 9:30 AM IST, bullion & Indian market portals still display the latest closing day rate rather than today's exact calendar date
-    const freshnessHint = istHour < 9 ? `${monthYear} latest today` : todayDate;
+    const monthPart = nowIstParts.find((p) => p.type === 'month')?.value || '';
+    const yearPart = nowIstParts.find((p) => p.type === 'year')?.value || String(new Date().getFullYear());
+    const monthYear = `${monthPart} ${yearPart}`.trim();
+    // Avoid exact calendar date strings like "17 December 2026" which break DuckDuckGo HTML queries;
+    // use clean year / "latest" freshness hints instead.
+    const freshnessHint = `latest ${yearPart}`.trim();
 
     let queries = [applyFocusToQuery(lastMessage, searchFocus, monthYear)];
     const isIndiaSpecific =
@@ -124,6 +124,9 @@ export async function rewriteSearchQuery(params: {
       queries = [`${lastMessage} India ${freshnessHint}`];
     } else if (isTicker) {
       queries = [`${lastMessage} ${freshnessHint}`];
+    } else if (isBareEntity && searchFocus === 'all') {
+      // Bare standalone entity query (e.g. "Tirupati"): ground cleanly on the entity without injecting unrelated history
+      queries = [trimmedStandalone.replace(/[?!.]+$/, '').trim()];
     }
     return {
       needsSearch: true,

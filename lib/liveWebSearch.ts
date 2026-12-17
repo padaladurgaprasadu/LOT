@@ -64,7 +64,7 @@ const TECH_DOCS_OR_RELEASE_REGEX =
   /\b(nextjs|next\.js|react|typescript|javascript|python|rust|golang|docs|documentation|tutorial|highlights|features|changelog|release\s+notes|github|npm|api|sdk)\b/i;
 
 const LIVE_TICKER_REGEX =
-  /\b(price|rate|weather|score|stock|gold|usd|inr|bitcoin|btc|temperature|forecast|live)\b/i;
+  /\b(price|rate|weather|score|stock|gold|usd|inr|bitcoin|btc|ethereum|eth|solana|sol|dogecoin|doge|crypto|temperature|forecast|live)\b/i;
 
 // 2. Short-TTL Edge Cache (3 minutes) to save API credits on repeated lookups
 const searchCache = new Map<string, { expires: number; data: SearchOutput }>();
@@ -242,7 +242,7 @@ async function searchDuckDuckGoFallback(query: string): Promise<LiveSource[]> {
           'User-Agent':
             'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36',
         },
-        signal: AbortSignal.timeout(2500),
+        signal: AbortSignal.timeout(4000),
       }
     );
     const html = await res.text();
@@ -365,8 +365,17 @@ async function searchDuckDuckGoFallback(query: string): Promise<LiveSource[]> {
     })(),
   ]);
 
+  const isFreshOrNewsQuery =
+    LIVE_TICKER_REGEX.test(query) ||
+    BREAKING_NEWS_REGEX.test(query) ||
+    /\b(today|now|live|latest|current|recent|2025|2026|2027|update|announced|launched|release)\b/i.test(query);
+
+  const orderedFallback = isFreshOrNewsQuery
+    ? [...gnewsList, ...bingList, ...wikiList]
+    : [...bingList, ...wikiList, ...gnewsList];
+
   const seenUrls = new Set(sources.map((s) => s.url));
-  for (const item of [...bingList, ...wikiList, ...gnewsList]) {
+  for (const item of orderedFallback) {
     if (!seenUrls.has(item.url)) {
       seenUrls.add(item.url);
       sources.push(item);
@@ -537,33 +546,216 @@ async function fetchDirectLiveTickerSources(query: string): Promise<LiveSource[]
     );
   }
 
-  // 3. Live Crypto prices via CoinGecko zero-key API
-  if (/\b(bitcoin|btc|ethereum|eth|solana|sol|dogecoin|doge)\b/i.test(query)) {
+  // 3. Live Crypto spot prices via resilient multi-source endpoints (CoinGecko + Coinbase + Binance + Kraken)
+  if (/\b(bitcoin|btc|ethereum|eth|solana|sol|dogecoin|doge|crypto)\b/i.test(query)) {
     tasks.push(
       (async (): Promise<LiveSource | null> => {
-        try {
-          const res = await fetch(
-            'https://api.coingecko.com/api/v3/simple/price?ids=bitcoin,ethereum,solana,dogecoin&vs_currencies=usd,inr&include_24hr_change=true',
-            { signal: AbortSignal.timeout(3000) }
-          );
-          if (!res.ok) return null;
-          const data = await res.json();
-          const lines = Object.entries(data).map(
-            ([coin, vals]: [string, any]) =>
-              `${coin.toUpperCase()}: $${vals.usd?.toLocaleString?.() ?? vals.usd} USD | ₹${vals.inr?.toLocaleString?.('en-IN') ?? vals.inr} INR (24h: ${Number(vals.usd_24h_change || 0).toFixed(2)}%)`
-          );
-          if (lines.length === 0) return null;
-          return {
-            title: 'CoinGecko Live Crypto Prices (USD & INR)',
-            url: 'https://www.coingecko.com/',
-            snippet: lines.join('\n'),
-            publishedDate: new Date().toUTCString(),
-            domain: 'coingecko.com',
-            liveVerified: true,
-          };
-        } catch {
-          return null;
-        }
+        const CRYPTO_TIMEOUT_MS = 4500;
+        const coinAssets: Array<{
+          match: RegExp;
+          symbol: 'BTC' | 'ETH' | 'SOL' | 'DOGE';
+          name: string;
+          cgId: string;
+          binancePair: string;
+          krakenPair: string;
+        }> = [
+          {
+            match: /\b(bitcoin|btc)\b/i,
+            symbol: 'BTC',
+            name: 'BITCOIN',
+            cgId: 'bitcoin',
+            binancePair: 'BTCUSDT',
+            krakenPair: 'XBTUSD',
+          },
+          {
+            match: /\b(ethereum|eth)\b/i,
+            symbol: 'ETH',
+            name: 'ETHEREUM',
+            cgId: 'ethereum',
+            binancePair: 'ETHUSDT',
+            krakenPair: 'ETHUSD',
+          },
+          {
+            match: /\b(solana|sol)\b/i,
+            symbol: 'SOL',
+            name: 'SOLANA',
+            cgId: 'solana',
+            binancePair: 'SOLUSDT',
+            krakenPair: 'SOLUSD',
+          },
+          {
+            match: /\b(dogecoin|doge)\b/i,
+            symbol: 'DOGE',
+            name: 'DOGECOIN',
+            cgId: 'dogecoin',
+            binancePair: 'DOGEUSDT',
+            krakenPair: 'DOGEUSD',
+          },
+        ];
+
+        const matchedCoins = coinAssets.filter((c) => c.match.test(query));
+        const activeCoins = matchedCoins.length > 0 ? matchedCoins : [coinAssets[0], coinAssets[1], coinAssets[2]];
+
+        const [cgSource, coinbaseSource, binanceSource, krakenSource] = await Promise.all([
+          (async (): Promise<LiveSource | null> => {
+            try {
+              const res = await fetch(
+                'https://api.coingecko.com/api/v3/simple/price?ids=bitcoin,ethereum,solana,dogecoin&vs_currencies=usd,inr&include_24hr_change=true',
+                { signal: AbortSignal.timeout(CRYPTO_TIMEOUT_MS) }
+              );
+              if (!res.ok) return null;
+              const data = await res.json();
+              const lines = Object.entries(data)
+                .map(([coin, vals]: [string, any]) => {
+                  const usd = Number(vals?.usd);
+                  const inr = Number(vals?.inr);
+                  if (!Number.isFinite(usd) || usd <= 0) return null;
+                  const inrText = Number.isFinite(inr) && inr > 0 ? ` | ₹${inr.toLocaleString('en-IN')} INR` : '';
+                  return `${coin.toUpperCase()}: $${usd.toLocaleString('en-US', { maximumFractionDigits: 2 })} USD${inrText} (24h: ${Number(vals?.usd_24h_change || 0).toFixed(2)}%)`;
+                })
+                .filter((l): l is string => Boolean(l));
+              if (lines.length === 0) return null;
+              return {
+                title: 'CoinGecko Live Crypto Spot Prices (USD & INR)',
+                url: 'https://www.coingecko.com/',
+                snippet: lines.join('\n'),
+                publishedDate: new Date().toUTCString(),
+                domain: 'coingecko.com',
+                liveVerified: true,
+              };
+            } catch {
+              return null;
+            }
+          })(),
+          (async (): Promise<LiveSource | null> => {
+            try {
+              const quoteResults = await Promise.all(
+                activeCoins.map(async (coin) => {
+                  const [usdRes, inrRes] = await Promise.all([
+                    fetch(`https://api.coinbase.com/v2/prices/${coin.symbol}-USD/spot`, {
+                      signal: AbortSignal.timeout(CRYPTO_TIMEOUT_MS),
+                    }),
+                    fetch(`https://api.coinbase.com/v2/prices/${coin.symbol}-INR/spot`, {
+                      signal: AbortSignal.timeout(CRYPTO_TIMEOUT_MS),
+                    }).catch(() => null),
+                  ]);
+                  if (!usdRes.ok) return null;
+                  const usdJson = await usdRes.json();
+                  const usd = Number(usdJson?.data?.amount);
+                  if (!Number.isFinite(usd) || usd <= 0) return null;
+                  let inrText = '';
+                  if (inrRes && inrRes.ok) {
+                    const inrJson = await inrRes.json().catch(() => null);
+                    const inr = Number(inrJson?.data?.amount);
+                    if (Number.isFinite(inr) && inr > 0) {
+                      inrText = ` | ₹${inr.toLocaleString('en-IN', { maximumFractionDigits: 2 })} INR`;
+                    }
+                  }
+                  return `${coin.name} (${coin.symbol}): $${usd.toLocaleString('en-US', { maximumFractionDigits: 2 })} USD${inrText}`;
+                })
+              );
+              const lines = quoteResults.filter((l): l is string => Boolean(l));
+              if (lines.length === 0) return null;
+              return {
+                title: 'Coinbase Live Crypto Spot Price (USD & INR)',
+                url: `https://www.coinbase.com/price/${activeCoins[0].cgId}`,
+                snippet: lines.join('\n'),
+                publishedDate: new Date().toUTCString(),
+                domain: 'coinbase.com',
+                liveVerified: true,
+              };
+            } catch {
+              return null;
+            }
+          })(),
+          (async (): Promise<LiveSource | null> => {
+            try {
+              const quoteResults = await Promise.all(
+                activeCoins.map(async (coin) => {
+                  const res = await fetch(
+                    `https://api.binance.com/api/v3/ticker/24hr?symbol=${coin.binancePair}`,
+                    { signal: AbortSignal.timeout(CRYPTO_TIMEOUT_MS) }
+                  );
+                  if (!res.ok) return null;
+                  const data = await res.json();
+                  const price = Number(data?.lastPrice);
+                  if (!Number.isFinite(price) || price <= 0) return null;
+                  const pct = Number(data?.priceChangePercent || 0);
+                  return `${coin.name} (${coin.symbol}): $${price.toLocaleString('en-US', { maximumFractionDigits: 2 })} USD (24h: ${pct.toFixed(2)}%)`;
+                })
+              );
+              const lines = quoteResults.filter((l): l is string => Boolean(l));
+              if (lines.length === 0) return null;
+              return {
+                title: 'Binance Live Crypto Spot Ticker (USD)',
+                url: `https://www.binance.com/en/price/${activeCoins[0].cgId}`,
+                snippet: lines.join('\n'),
+                publishedDate: new Date().toUTCString(),
+                domain: 'binance.com',
+                liveVerified: true,
+              };
+            } catch {
+              return null;
+            }
+          })(),
+          (async (): Promise<LiveSource | null> => {
+            try {
+              const pairQuery = activeCoins.map((c) => c.krakenPair).join(',');
+              const res = await fetch(
+                `https://api.kraken.com/0/public/Ticker?pair=${encodeURIComponent(pairQuery)}`,
+                { signal: AbortSignal.timeout(CRYPTO_TIMEOUT_MS) }
+              );
+              if (!res.ok) return null;
+              const json = await res.json();
+              const resultObj = json?.result && typeof json.result === 'object' ? json.result : null;
+              if (!resultObj) return null;
+              const lines: string[] = [];
+              for (const [pairKey, ticker] of Object.entries<any>(resultObj)) {
+                const last = Number(ticker?.c?.[0]);
+                if (!Number.isFinite(last) || last <= 0) continue;
+                const matched = activeCoins.find(
+                  (c) =>
+                    pairKey.toUpperCase().includes(c.symbol) ||
+                    pairKey.toUpperCase().includes(c.krakenPair)
+                );
+                const label = matched ? `${matched.name} (${matched.symbol})` : pairKey;
+                lines.push(`${label}: $${last.toLocaleString('en-US', { maximumFractionDigits: 2 })} USD`);
+              }
+              if (lines.length === 0) return null;
+              return {
+                title: 'Kraken Live Crypto Spot Ticker (USD)',
+                url: `https://www.kraken.com/prices/${activeCoins[0].cgId}`,
+                snippet: lines.join('\n'),
+                publishedDate: new Date().toUTCString(),
+                domain: 'kraken.com',
+                liveVerified: true,
+              };
+            } catch {
+              return null;
+            }
+          })(),
+        ]);
+
+        const available = [cgSource, coinbaseSource, binanceSource, krakenSource].filter(
+          (s): s is LiveSource => Boolean(s)
+        );
+        if (available.length === 0) return null;
+
+        // Combine all responding live exchange feeds into one authoritative multi-source spot summary
+        // so CoinGecko, Coinbase, Binance, or Kraken outages fail over seamlessly.
+        const primary = available[0];
+        if (available.length === 1) return primary;
+        const combinedSnippet = available
+          .map((src) => `[${src.domain}]: ${src.snippet}`)
+          .join('\n\n')
+          .slice(0, 1800);
+        return {
+          ...primary,
+          title: `Live Crypto Spot Prices (${available.map((s) => s.domain).join(', ')})`,
+          snippet: combinedSnippet,
+          publishedDate: new Date().toUTCString(),
+          liveVerified: true,
+        };
       })()
     );
   }

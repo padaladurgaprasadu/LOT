@@ -92,7 +92,10 @@ export async function searchCloudMemoriesWithToken(
   if (!cfg || !bearerToken || !UUID_REGEX.test(userId) || !clean) return [];
 
   try {
-    const { embedding } = await generateSemanticEmbedding(clean, "query");
+    const { embedding, model } = await generateSemanticEmbedding(clean, "query");
+    if (!Array.isArray(embedding) || embedding.length === 0 || model.startsWith("deterministic")) {
+      return [];
+    }
     const res = await fetch(`${cfg.url}/rest/v1/rpc/match_vector_documents`, {
       method: "POST",
       headers: makeRestHeaders(cfg.anonKey, bearerToken),
