@@ -1275,7 +1275,47 @@ Rules:
 - Complete, runnable code only. No "// TODO" or "// rest of code" placeholders. Include types and error handling.
 - When the task is done, call finish. Do not keep going.`;
 
+function extractBalancedJsonObjectFromIndex(text: string, braceStart: number): string | undefined {
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  for (let i = braceStart; i < text.length; i++) {
+    const ch = text[i];
+    if (escaped) {
+      escaped = false;
+      continue;
+    }
+    if (ch === "\\" && inString) {
+      escaped = true;
+      continue;
+    }
+    if (ch === "\"") {
+      inString = !inString;
+      continue;
+    }
+    if (!inString) {
+      if (ch === "{") depth++;
+      else if (ch === "}") {
+        depth--;
+        if (depth === 0) {
+          return text.slice(braceStart, i + 1);
+        }
+      }
+    }
+  }
+  return undefined;
+}
+
 function extractAttr(attrs: string, key: string): string | undefined {
+  // Handle JSON-wrapped attribute values even when inner quotes are unescaped (`name="{"toolName":"edit_file",...}"`)
+  const jsonStartMatch = attrs.match(new RegExp(`(?:^|\\s)${key}\\s*=\\s*["']?(\\{)`, "i"));
+  if (jsonStartMatch && typeof jsonStartMatch.index === "number") {
+    const braceIdx = attrs.indexOf("{", jsonStartMatch.index);
+    if (braceIdx !== -1) {
+      const balanced = extractBalancedJsonObjectFromIndex(attrs, braceIdx);
+      if (balanced) return balanced;
+    }
+  }
   const dq = attrs.match(new RegExp(`(?:^|\\s)${key}\\s*=\\s*"([^"]*)"`, "i"));
   if (dq) return dq[1];
   const sq = attrs.match(new RegExp(`(?:^|\\s)${key}\\s*=\\s*'([^']*)'`, "i"));
@@ -1366,13 +1406,38 @@ export function stripInternalAgentMarkup(text: string): string {
     .trim();
 }
 
-function parseSingleToolCallPayload(rawJson: string, thought: string): ParsedAction | null {
+function parseSingleToolCallPayload(
+  rawJson: string,
+  thought: string,
+  depth = 0
+): ParsedAction | null {
   const payload = repairRelaxedJson(rawJson);
   if (!payload) return null;
-  const args = (payload.args || payload.arguments || payload.input || {}) as Record<string, any>;
-  const rawName = String(payload.toolName || payload.name || "").trim();
+  const outerArgs = (payload.args || payload.arguments || payload.input || {}) as Record<string, any>;
+  const rawName = String(
+    payload.toolName || payload.toolname || payload.tool_name || payload.name || ""
+  ).trim();
+  if (!rawName) return null;
+
+  if (rawName.startsWith("{") && depth < 3) {
+    const unwrapped = parseSingleToolCallPayload(rawName, thought, depth + 1);
+    if (unwrapped) {
+      const mergedArgs =
+        outerArgs && typeof outerArgs === "object" && !Array.isArray(outerArgs)
+          ? { ...(unwrapped.rawArgs || {}), ...outerArgs }
+          : unwrapped.rawArgs;
+      return {
+        ...unwrapped,
+        path: unwrapped.path ?? mergedArgs?.path,
+        content: unwrapped.content ?? mergedArgs?.content,
+        rawArgs: mergedArgs,
+        body: unwrapped.body || String(mergedArgs?.content ?? mergedArgs?.patch ?? mergedArgs?.prompt ?? ""),
+      };
+    }
+  }
+
   let name = rawName.toLowerCase();
-  if (!name) return null;
+  const args = outerArgs;
   let inferredPath = args.path;
   if (
     !inferredPath &&

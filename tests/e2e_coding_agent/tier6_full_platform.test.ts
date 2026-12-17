@@ -1758,12 +1758,33 @@ registerTest({
     assertIncludes(cleaned.cleanMarkdown, "**Balanced:**");
     assertIncludes(cleaned.cleanMarkdown, "'**keep**'");
 
-    // 4. Filename-as-action XML/tool fallback coerces cleanly to edit_file
+    // 4. Filename-as-action XML & nested JSON-stringified toolName (lowercase/camelCase) unwrap cleanly
     const filenameAct = engineMod.parseActions(
       `<action name="style.css">body { background: #111; }</action>`
     );
     assertEqual(filenameAct[0].name, "edit_file");
     assertEqual(filenameAct[0].path, "style.css");
+
+    const nestedToolCall = engineMod.parseActions(
+      `<tool_call>${JSON.stringify({
+        id: "outer",
+        toolName: JSON.stringify({
+          id: "call-7b8e",
+          toolname: "edit_file",
+          args: { path: "style.css", content: "body { color: #fff; }" },
+        }),
+        args: {},
+      })}</tool_call>`
+    );
+    assertEqual(nestedToolCall[0].name, "edit_file");
+    assertEqual(nestedToolCall[0].path, "style.css");
+    assertIncludes(nestedToolCall[0].body, "color: #fff");
+
+    const nestedXmlAttr = engineMod.parseActions(
+      `<action name="{"id":"1","toolname":"edit_file","args":{"path":"script.js","content":"let t = 0;"}}"></action>`
+    );
+    assertEqual(nestedXmlAttr[0].name, "edit_file");
+    assertEqual(nestedXmlAttr[0].path, "script.js");
 
     // 5. Verification error parsing & TS strict guidance checks
     assertIncludes(pageSrc, "seenErrKeys");

@@ -183,6 +183,45 @@ function safeParseToolArgs(raw: string): Record<string, unknown> {
   }
 }
 
+/**
+ * Unwraps nested JSON-stringified tool calls occasionally emitted inside OpenAI
+ * `function.name` (e.g. `{"id":"call-...","toolName":"edit_file","args":{...}}`).
+ */
+function buildNormalizedNativeToolCall(
+  id: string,
+  rawName: string,
+  rawArgs: string
+): NativeToolCall {
+  let name = rawName.trim();
+  let args = safeParseToolArgs(rawArgs);
+  let resolvedId = id;
+
+  for (let depth = 0; depth < 3 && name.startsWith("{"); depth++) {
+    const inner = safeParseToolArgs(name);
+    const innerName = String(
+      inner.toolName || inner.toolname || inner.tool_name || inner.name || ""
+    ).trim();
+    if (!innerName) break;
+    if (typeof inner.id === "string" && inner.id.trim()) {
+      resolvedId = inner.id.trim();
+    }
+    const innerArgsRaw = inner.args || inner.arguments || inner.input;
+    if (innerArgsRaw && typeof innerArgsRaw === "object" && !Array.isArray(innerArgsRaw)) {
+      args = { ...(innerArgsRaw as Record<string, unknown>), ...args };
+    } else if (typeof innerArgsRaw === "string") {
+      args = { ...safeParseToolArgs(innerArgsRaw), ...args };
+    }
+    name = innerName;
+  }
+
+  return {
+    id: resolvedId,
+    name,
+    arguments: args,
+    rawArguments: rawArgs,
+  };
+}
+
 function normalizeCustomCompletionsUrl(rawBase: string): string {
   const clean = rawBase.trim().replace(/\/+$/, "");
   if (!clean) return "";
@@ -405,12 +444,11 @@ async function executeSingleCandidateNonStreaming(
       .filter((tc: any) => tc && tc.function && typeof tc.function.name === "string")
       .map((tc: any, idx: number) => {
         const rawArgs = typeof tc.function.arguments === "string" ? tc.function.arguments : JSON.stringify(tc.function.arguments ?? {});
-        return {
-          id: String(tc.id || `call_${Date.now()}_${idx}`),
-          name: String(tc.function.name).trim(),
-          arguments: safeParseToolArgs(rawArgs),
-          rawArguments: rawArgs,
-        };
+        return buildNormalizedNativeToolCall(
+          String(tc.id || `call_${Date.now()}_${idx}`),
+          String(tc.function.name),
+          rawArgs
+        );
       });
 
     if (!content && toolCalls.length === 0) {
@@ -553,12 +591,7 @@ async function executeSingleCandidateStreaming(
 
     const toolCalls: NativeToolCall[] = Array.from(toolAcc.entries())
       .sort(([a], [b]) => a - b)
-      .map(([, acc]) => ({
-        id: acc.id,
-        name: acc.name.trim(),
-        arguments: safeParseToolArgs(acc.rawArguments),
-        rawArguments: acc.rawArguments,
-      }))
+      .map(([, acc]) => buildNormalizedNativeToolCall(acc.id, acc.name, acc.rawArguments))
       .filter((tc) => tc.name.length > 0);
 
     if (!content && toolCalls.length === 0) {
