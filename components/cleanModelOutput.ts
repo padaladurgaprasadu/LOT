@@ -31,7 +31,9 @@ const HINGLISH_PROSE_TOKEN_RE =
 const INDIC_PROSE_CHAR_RE = /[\u0900-\u0D7F]+/g;
 
 function stripUnbalancedBoldTokens(prose: string): string {
-  return prose
+  // Clean broken timestamp bolding like `14:**27:**05` first
+  const cleanedTimestamps = prose.replace(/(\b\d{1,2}:)\*\*(\d{2}:)\*\*(\d{2}\b)/g, "$1$2$3");
+  return cleanedTimestamps
     .split("\n")
     .map((line) => {
       const matches = line.match(/\*\*/g);

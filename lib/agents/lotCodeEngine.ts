@@ -1370,12 +1370,22 @@ function parseSingleToolCallPayload(rawJson: string, thought: string): ParsedAct
   const payload = repairRelaxedJson(rawJson);
   if (!payload) return null;
   const args = (payload.args || payload.arguments || payload.input || {}) as Record<string, any>;
-  const name = String(payload.toolName || payload.name || "").trim().toLowerCase();
+  const rawName = String(payload.toolName || payload.name || "").trim();
+  let name = rawName.toLowerCase();
   if (!name) return null;
+  let inferredPath = args.path;
+  if (
+    !inferredPath &&
+    /\.(?:html?|css|scss|tsx?|jsx?|mjs|cjs|json|py|md|svg)$/i.test(rawName) &&
+    (args.content !== undefined || payload.body !== undefined)
+  ) {
+    inferredPath = rawName;
+    name = "edit_file";
+  }
   return {
     thought,
     name,
-    path: args.path,
+    path: inferredPath,
     query: args.query,
     search: args.search,
     replace: args.replace,
@@ -1407,14 +1417,23 @@ function parseSingleXmlAction(attrs: string, rawBody: string, thought: string): 
     const unwrapped = parseSingleToolCallPayload(rawName, thought);
     if (unwrapped) return unwrapped;
   }
-  const name = rawName.toLowerCase();
+  let name = rawName.toLowerCase();
+  let inferredPath = extractAttr(attrs, "path");
+  if (
+    !inferredPath &&
+    /\.(?:html?|css|scss|tsx?|jsx?|mjs|cjs|json|py|md|svg)$/i.test(rawName) &&
+    body.trim().length > 0
+  ) {
+    inferredPath = rawName;
+    name = "edit_file";
+  }
   const targetFilesAttr =
     extractAttr(attrs, "targetFiles") ?? extractAttr(attrs, "target_files") ?? extractAttr(attrs, "files");
 
   return {
     thought,
     name,
-    path: extractAttr(attrs, "path"),
+    path: inferredPath,
     query: extractAttr(attrs, "query"),
     search: extractAttr(attrs, "search"),
     replace: extractAttr(attrs, "replace"),
@@ -1788,8 +1807,9 @@ export class LotCodeEngine {
       (config.useNativeTools
         ? createLotCodeCompleteAdapter({
             extraTools: mcpToolsForModel,
+            parallelToolCalls: true,
             temperature: 0.2,
-            maxTokens: 4096,
+            maxTokens: 6144,
             timeoutMs: defaultPerCallTimeoutMs,
             totalTimeoutMs: Math.min(48000, totalBudgetMs),
             sessionId: resolvedSessionId,
@@ -2080,7 +2100,7 @@ export class LotCodeEngine {
 
     const virtualWorkspaceRule =
       ws.mode === "virtual" || fileList.length === 0
-        ? `\n\nWORKSPACE RULE: Virtual workspace creates parent directories automatically when calling edit_file — NEVER call run_bash with "mkdir" or shell setup commands, and NEVER call run_bash or spawn_subagent to check whether newly created files exist (staged edits are already tracked and visible via read_file/list_files). Write complete, runnable code directly using edit_file. When creating multiple independent new files (such as index.html, style.css, and script.js), batch their edit_file calls together cleanly and ensure every requested file (including JS logic like script.js) is created before calling finish.`
+        ? `\n\nWORKSPACE RULE: Virtual workspace creates parent directories automatically when calling edit_file — NEVER call run_bash with "mkdir" or shell setup commands, and NEVER call run_bash or spawn_subagent to check whether newly created files exist (staged edits are already tracked and visible via read_file/list_files). MULTI-FILE OVERRIDE FOR VIRTUAL APPS: Emit multiple edit_file calls (for example index.html, style.css, AND script.js) together in ONE single reply so all required files are created cleanly within serverless time limits. Always create any JS logic file (e.g. script.js) referenced by index.html before calling finish.`
         : "";
     const modeHint =
       (!allowWrite

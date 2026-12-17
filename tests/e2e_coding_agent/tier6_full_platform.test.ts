@@ -1746,17 +1746,26 @@ registerTest({
       assertEqual((out.match(/<thought>/g) || []).length, 1, "Adapter must not double-wrap <thought>");
     });
 
-    // 3. cleanModelOutput repairs unbalanced trailing ** while keeping balanced **bold** & code blocks
+    // 3. cleanModelOutput repairs unbalanced trailing ** & broken timestamp ** while keeping balanced **bold** & code blocks
     const cleaned = cleanMod.cleanModelOutput(
-      "Bitcoin (BTC): $45,344 USD** [1]\n**Balanced:** ok\n```ts\nconst x = '**keep**';\n```",
+      "Bitcoin (BTC): $45,344 USD** [1]\nCurrent Bitcoin Price (as of 17 December 2026, 14:**27:**05 GMT):\n**Balanced:** ok\n```ts\nconst x = '**keep**';\n```",
       "BTC price"
     );
     assertNotIncludes(cleaned.cleanMarkdown, "USD**");
+    assertNotIncludes(cleaned.cleanMarkdown, "14:**27:**05");
+    assertIncludes(cleaned.cleanMarkdown, "14:27:05 GMT");
     assertIncludes(cleaned.cleanMarkdown, "$45,344 USD [1]");
     assertIncludes(cleaned.cleanMarkdown, "**Balanced:**");
     assertIncludes(cleaned.cleanMarkdown, "'**keep**'");
 
-    // 4. Verification error parsing & TS strict guidance checks
+    // 4. Filename-as-action XML/tool fallback coerces cleanly to edit_file
+    const filenameAct = engineMod.parseActions(
+      `<action name="style.css">body { background: #111; }</action>`
+    );
+    assertEqual(filenameAct[0].name, "edit_file");
+    assertEqual(filenameAct[0].path, "style.css");
+
+    // 5. Verification error parsing & TS strict guidance checks
     assertIncludes(pageSrc, "seenErrKeys");
     assertIncludes(ideSrc, "slice(0, 2)");
     assertIncludes(repairSrc, "TS2339, TS7006, TS2345");

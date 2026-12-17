@@ -715,6 +715,7 @@ export function createLotCodeCompleteAdapter(options?: {
   tools?: OpenAIToolDefinition[];
   extraTools?: OpenAIToolDefinition[];
   toolChoice?: OpenAIToolChoice;
+  parallelToolCalls?: boolean;
   temperature?: number;
   maxTokens?: number;
   timeoutMs?: number;
@@ -736,6 +737,7 @@ export function createLotCodeCompleteAdapter(options?: {
       messages,
       tools: mergedTools,
       toolChoice: options?.toolChoice ?? "auto",
+      parallelToolCalls: options?.parallelToolCalls,
       temperature: options?.temperature ?? 0.2,
       maxTokens: options?.maxTokens ?? 3072,
       timeoutMs: options?.timeoutMs ?? DEFAULT_NATIVE_ATTEMPT_TIMEOUT_MS,
