@@ -192,7 +192,7 @@ export async function POST(req: Request) {
                 learnedHints: learnedHints.length > 0 ? learnedHints : undefined,
                 sessionId: typeof body.sessionId === "string" ? body.sessionId : transactionId,
                 maxIterations: 10,
-                totalBudgetMs: 90000,
+                totalBudgetMs: process.env.VERCEL ? 54000 : 90000,
                 onStreamEvent: (ev: CodingStreamEvent) => {
                   if (ev.type === "done") {
                     bufferedDoneEvent = ev;

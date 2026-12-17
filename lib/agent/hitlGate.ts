@@ -39,6 +39,8 @@ export interface TwoStageContext {
   stage2Confirmed?: boolean;
   approvalToken?: string;
   workspaceRoot?: string;
+  /** Verified remote MCP tool names registered for this session (`mcp__*` or `mcp_code_exec`). */
+  allowedMcpTools?: ReadonlySet<string>;
 }
 
 export type TwoStageDecision = "ALLOW" | "REQUIRE_CONFIRMATION" | "DENY";
@@ -416,16 +418,27 @@ export class HitlPermissionGate {
     toolCall: TwoStageToolCall,
     context: TwoStageContext = {}
   ): TwoStageEvaluationResult {
-    const toolName = String(toolCall?.toolName || "").trim().toLowerCase();
+    const rawToolName = String(toolCall?.toolName || "").trim();
+    const toolName = rawToolName.toLowerCase();
     const args = stripReasoningKeys(toolCall?.args);
 
     const isRead = READ_TOOLS.has(toolName);
     const isWrite = WRITE_TOOLS.has(toolName);
     const isExecute = EXECUTE_TOOLS.has(toolName);
     const isSubagent = SUBAGENT_TOOLS.has(toolName);
+    const isAllowedMcp = Boolean(
+      context.allowedMcpTools &&
+        (context.allowedMcpTools.has(toolName) || context.allowedMcpTools.has(rawToolName))
+    );
+    const isReadOnlyMcp =
+      isAllowedMcp &&
+      toolName !== "mcp_code_exec" &&
+      /\b(?:search|find|get|list|fetch|read|query|inspect|describe|lookup)\b/i.test(
+        toolName.replace(/[_-]+/g, " ")
+      );
 
     // 1. Unknown tool -> hard Stage 1 DENY
-    if (!toolName || (!isRead && !isWrite && !isExecute && !isSubagent)) {
+    if (!toolName || (!isRead && !isWrite && !isExecute && !isSubagent && !isAllowedMcp)) {
       return {
         stage: 1,
         decision: "DENY",
@@ -504,7 +517,9 @@ export class HitlPermissionGate {
     const subagentRole = String(args.role || "researcher").trim().toLowerCase();
     const isReadOnlySubagent = isSubagent && READ_ONLY_SUBAGENT_ROLES.has(subagentRole);
 
-    if (isReadOnlyMode && (isWrite || isExecute || (isSubagent && !isReadOnlySubagent))) {
+    const isMutatingMcp = isAllowedMcp && !isReadOnlyMcp;
+
+    if (isReadOnlyMode && (isWrite || isExecute || isMutatingMcp || (isSubagent && !isReadOnlySubagent))) {
       return {
         stage: 1,
         decision: "DENY",
@@ -514,7 +529,7 @@ export class HitlPermissionGate {
     }
 
     // 5. Tier 1 read-only tools -> Stage 1 ALLOW
-    if (isRead || isReadOnlySubagent) {
+    if (isRead || isReadOnlySubagent || isReadOnlyMcp) {
       return {
         stage: 1,
         decision: "ALLOW",

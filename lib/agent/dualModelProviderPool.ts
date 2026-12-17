@@ -29,6 +29,7 @@ export type ProviderName =
   | "huggingface"
   | "groq"
   | "openrouter"
+  | "custom"
   | "sovereign";
 export type CircuitState = "CLOSED" | "OPEN" | "HALF_OPEN";
 
@@ -116,6 +117,11 @@ export const DEFAULT_PROVIDER_CONFIGS: Record<
   openrouter: {
     envKey: "OPENROUTER_API_KEY",
     baseUrl: "https://openrouter.ai/api/v1/chat/completions",
+    defaultHeaderKey: "Authorization",
+  },
+  custom: {
+    envKey: "LOT_CUSTOM_API_KEY",
+    baseUrl: (process.env.LOT_CUSTOM_BASE_URL || process.env.VLLM_BASE_URL || "").trim(),
     defaultHeaderKey: "Authorization",
   },
 };
@@ -238,17 +244,33 @@ export const DEFAULT_EDITOR_CASCADE: ModelCandidate[] = [
   },
   {
     provider: "huggingface",
-    model: VERIFIED_HF_CODING_MODELS.PRIMARY_CODER,
+    model: VERIFIED_HF_CODING_MODELS.TRIAGE_CRITIC_FAST,
     role: "editor",
     priority: 6,
     baseUrl: `${HF_ROUTER_BASE_URL}/chat/completions`,
     envKey: "HF_TOKEN",
   },
   {
+    provider: "huggingface",
+    model: VERIFIED_HF_CODING_MODELS.PRIMARY_CODER,
+    role: "editor",
+    priority: 7,
+    baseUrl: `${HF_ROUTER_BASE_URL}/chat/completions`,
+    envKey: "HF_TOKEN",
+  },
+  {
+    provider: "openrouter",
+    model: "qwen/qwen4-35b-a3b",
+    role: "editor",
+    priority: 7,
+    baseUrl: "https://openrouter.ai/api/v1/chat/completions",
+    envKey: "OPENROUTER_API_KEY",
+  },
+  {
     provider: "openrouter",
     model: "meta-llama/llama-3.3-70b-instruct",
     role: "editor",
-    priority: 6,
+    priority: 8,
     baseUrl: "https://openrouter.ai/api/v1/chat/completions",
     envKey: "OPENROUTER_API_KEY",
   },
@@ -256,7 +278,7 @@ export const DEFAULT_EDITOR_CASCADE: ModelCandidate[] = [
     provider: "sovereign",
     model: "lot-editor-sovereign-patcher",
     role: "editor",
-    priority: 7,
+    priority: 9,
   },
 ];
 
@@ -277,6 +299,7 @@ export class CircuitBreakerRegistry {
       huggingface: this.createInitialHealth(),
       groq: this.createInitialHealth(),
       openrouter: this.createInitialHealth(),
+      custom: this.createInitialHealth(),
       sovereign: this.createInitialHealth(),
     };
   }
@@ -403,6 +426,9 @@ export class DualModelProviderPool {
     if (provider === "openrouter") {
       return process.env.OPENROUTER_API_KEY || "";
     }
+    if (provider === "custom") {
+      return process.env.LOT_CUSTOM_API_KEY || "";
+    }
     return "";
   }
 
@@ -418,6 +444,10 @@ export class DualModelProviderPool {
    */
   public isProviderReady(provider: ProviderName): boolean {
     if (provider === "sovereign") return true;
+    if (provider === "custom") {
+      const hasUrl = Boolean((this.baseUrls.custom || process.env.LOT_CUSTOM_BASE_URL || process.env.VLLM_BASE_URL || "").trim());
+      return hasUrl && this.circuitBreaker.isHealthy("custom");
+    }
     const key = this.getApiKey(provider);
     if (!key || key.trim().length === 0) return false;
     return this.circuitBreaker.isHealthy(provider);
@@ -471,7 +501,10 @@ export class DualModelProviderPool {
 
       // Check provider readiness & circuit breaker
       const apiKey = this.getApiKey(candidate.provider);
-      if (!apiKey || apiKey.trim().length === 0) {
+      if (candidate.provider === "custom") {
+        const customUrl = (this.baseUrls.custom || candidate.baseUrl || process.env.LOT_CUSTOM_BASE_URL || process.env.VLLM_BASE_URL || "").trim();
+        if (!customUrl || !candidate.model) continue;
+      } else if (!apiKey || apiKey.trim().length === 0) {
         // Missing API key, skip candidate without penalizing circuit breaker
         continue;
       }
@@ -561,8 +594,10 @@ export class DualModelProviderPool {
 
     const headers: Record<string, string> = {
       "Content-Type": "application/json",
-      Authorization: `Bearer ${apiKey}`,
     };
+    if (apiKey) {
+      headers.Authorization = `Bearer ${apiKey}`;
+    }
 
     if (candidate.provider === "openrouter") {
       headers["HTTP-Referer"] = "https://lot-ai.org";

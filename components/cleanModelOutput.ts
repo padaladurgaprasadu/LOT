@@ -16,14 +16,14 @@ const ALLOWED_HERO_TYPES = new Set([
 ]);
 
 const WATERMARK_LINE_RE =
-  /^(?:web\s+grounded|powered\s+by|generated\s+by|model:|provider:)[^\n]*(?:nvidia|nemotron|deepseek|llama|groq|openai|gpt-?4|anthropic|claude|google|gemini|qwen|cursor|pollinations|chatgpt|minimax|browser-use)[^\n]*$/gim;
+  /^(?:web\s+grounded|powered\s+by|generated\s+by|model:|provider:)[^\n]*(?:nvidia|nemotron|deepseek|llama|groq|openai|gpt-?4|anthropic|claude|fable|google|gemini|qwen|cursor|pollinations|chatgpt|minimax|browser-use)[^\n]*$/gim;
 
 // Strip leaked self-identification / upstream provider attribution clauses without corrupting factual brand mentions (e.g., "Stripe, OpenAI, Twitter").
 const WATERMARK_ATTRIBUTION_RE =
-  /\b(?:(?:powered|generated|trained|developed|built|created)\s+by|via|using)\s+(?:NVIDIA\s+NIM|Groq|OpenAI(?:\s+GPT-?4o?)?|Anthropic(?:\s+Claude(?:\s+[\d.]+)?)?|Google\s+Gemini|Pollinations(?:\.AI)?|ChatGPT)(?:\s+(?:and|or|,|using|via)\s+(?:NVIDIA\s+NIM|Nemotron(?:\s*[-–]?\s*[\d.a-z]+)*|DeepSeek[-\s]*R1|Llama[-\s]*3\.3[-\s]*70B|Groq|OpenAI(?:\s+GPT-?4o?)?|GPT-?4o?|Anthropic(?:\s+Claude(?:\s+[\d.]+)?)?|Claude(?:\s+[\d.]+)?|Google\s+Gemini|Gemini(?:\s+[\d.]+\s+\w+)?|Qwen[-\s]*2\.5[-\s]*Coder|Cursor\s+Diff|Pollinations(?:\.AI)?|ChatGPT))*/gi;
+  /\b(?:(?:powered|generated|trained|developed|built|created)\s+by|via|using)\s+(?:NVIDIA\s+NIM|Groq|OpenAI(?:\s+GPT-?4o?)?|Anthropic(?:\s+(?:Claude|Fable)(?:\s+[\d.]+)?)?|Fable\s+5|Google\s+Gemini|Pollinations(?:\.AI)?|ChatGPT)(?:\s+(?:and|or|,|using|via)\s+(?:NVIDIA\s+NIM|Nemotron(?:\s*[-–]?\s*[\d.a-z]+)*|DeepSeek[-\s]*R1|Llama[-\s]*3\.3[-\s]*70B|Groq|OpenAI(?:\s+GPT-?4o?)?|GPT-?4o?|Anthropic(?:\s+(?:Claude|Fable)(?:\s+[\d.]+)?)?|Claude(?:\s+[\d.]+)?|Fable\s+5|Google\s+Gemini|Gemini(?:\s+[\d.]+\s+\w+)?|Qwen[-\s]*2\.5[-\s]*Coder|Cursor\s+Diff|Pollinations(?:\.AI)?|ChatGPT))*/gi;
 
 const WATERMARK_TOKEN_RE =
-  /\b(?:NVIDIA\s+NIM|Nemotron(?:\s*[-–]?\s*[\d.a-z]+)*|DeepSeek[-\s]*R1|Llama[-\s]*3\.3[-\s]*70B|OpenAI\s+GPT-?4o?|GPT-?4o?|Google\s+Gemini|Qwen[-\s]*2\.5[-\s]*Coder|Cursor\s+Diff|Pollinations\.AI|Pollinations)\b/gi;
+  /\b(?:NVIDIA\s+NIM|Nemotron(?:\s*[-–]?\s*[\d.a-z]+)*|DeepSeek[-\s]*R1|Llama[-\s]*3\.3[-\s]*70B|OpenAI\s+GPT-?4o?|GPT-?4o?|Anthropic\s+Fable(?:\s+[\d.]+)?|Claude\s+Fable(?:\s+[\d.]+)?|Google\s+Gemini|Qwen[-\s]*2\.5[-\s]*Coder|Cursor\s+Diff|Pollinations\.AI|Pollinations)\b/gi;
 
 const HINGLISH_PROSE_TOKEN_RE =
   /\b(?:bhai|yaar|bilkul|mast|karo|dekho|kya\s+hota(?:\s+hai)?|likho|samjhao|achha|theek\s+hai|aapka|isko|ye\s+code)\b/gi;

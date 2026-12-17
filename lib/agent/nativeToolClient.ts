@@ -62,7 +62,7 @@ export interface NativeToolMessage {
 }
 
 export interface NativeProviderCandidate {
-  provider: "nvidia" | "huggingface" | "deepseek" | "groq" | "openrouter";
+  provider: "nvidia" | "huggingface" | "deepseek" | "groq" | "openrouter" | "custom";
   model: string;
   endpointUrl: string;
   apiKey: string;
@@ -99,6 +99,10 @@ export interface NativeToolRequestOptions {
   reasoningEffort?: "minimal" | "none" | "low" | "medium" | "high" | "xhigh" | "max";
   /** Optional user BYOK Hugging Face Inference token. */
   hfToken?: string;
+  /** Optional custom OpenAI-compatible inference base URL (vLLM / llama-server / Ollama). */
+  customBaseUrl?: string;
+  /** Optional API key for the custom OpenAI-compatible endpoint. */
+  customApiKey?: string;
   /** If true and provider rejects `tools` parameter with HTTP 400, retry once without `tools` and flag `fallbackUsed: true`. */
   allowSchemaFallback?: boolean;
   onTextDelta?: (delta: string) => void;
@@ -179,10 +183,20 @@ function safeParseToolArgs(raw: string): Record<string, unknown> {
   }
 }
 
+function normalizeCustomCompletionsUrl(rawBase: string): string {
+  const clean = rawBase.trim().replace(/\/+$/, "");
+  if (!clean) return "";
+  if (clean.endsWith("/chat/completions")) return clean;
+  if (clean.endsWith("/v1")) return `${clean}/chat/completions`;
+  return `${clean}/v1/chat/completions`;
+}
+
 export function resolveNativeToolCandidates(options?: {
   preferredProvider?: NativeProviderCandidate["provider"];
   preferredModel?: string;
   hfToken?: string;
+  customBaseUrl?: string;
+  customApiKey?: string;
 }): NativeProviderCandidate[] {
   const candidates: NativeProviderCandidate[] = [];
   const nimKeys = getNimApiKeyPool();
@@ -190,6 +204,34 @@ export function resolveNativeToolCandidates(options?: {
   const deepseekKey = (process.env.DEEPSEEK_API_KEY || "").trim();
   const groqKey = (process.env.GROQ_API_KEY || "").trim();
   const openrouterKey = (process.env.OPENROUTER_API_KEY || "").trim();
+  const customBase = (
+    options?.customBaseUrl ||
+    process.env.LOT_CUSTOM_BASE_URL ||
+    process.env.VLLM_BASE_URL ||
+    ""
+  ).trim();
+  const customModel = (
+    (options?.preferredProvider === "custom" ? options.preferredModel : "") ||
+    process.env.LOT_CUSTOM_MODEL ||
+    ""
+  ).trim();
+  const customApiKey = (
+    options?.customApiKey ||
+    process.env.LOT_CUSTOM_API_KEY ||
+    ""
+  ).trim();
+
+  if (customBase && customModel) {
+    const endpointUrl = normalizeCustomCompletionsUrl(customBase);
+    if (endpointUrl) {
+      candidates.push({
+        provider: "custom",
+        model: customModel,
+        endpointUrl,
+        apiKey: customApiKey,
+      });
+    }
+  }
 
   if (nimKeys.length > 0) {
     const preferCustomNimModel =
@@ -258,15 +300,21 @@ export function resolveNativeToolCandidates(options?: {
   }
 
   if (openrouterKey) {
-    candidates.push({
-      provider: "openrouter",
-      model:
-        options?.preferredProvider === "openrouter" && options.preferredModel
-          ? options.preferredModel
-          : "meta-llama/llama-3.3-70b-instruct",
-      endpointUrl: "https://openrouter.ai/api/v1/chat/completions",
-      apiKey: openrouterKey,
-    });
+    const orModels =
+      options?.preferredProvider === "openrouter" && options.preferredModel
+        ? [options.preferredModel, "qwen/qwen4-35b-a3b", "meta-llama/llama-3.3-70b-instruct"]
+        : ["qwen/qwen4-35b-a3b", "meta-llama/llama-3.3-70b-instruct"];
+    const seenOr = new Set<string>();
+    for (const model of orModels) {
+      if (!model || seenOr.has(model)) continue;
+      seenOr.add(model);
+      candidates.push({
+        provider: "openrouter",
+        model,
+        endpointUrl: "https://openrouter.ai/api/v1/chat/completions",
+        apiKey: openrouterKey,
+      });
+    }
   }
 
   if (options?.preferredProvider) {
@@ -322,8 +370,10 @@ async function executeSingleCandidateNonStreaming(
   try {
     const headers: Record<string, string> = {
       "Content-Type": "application/json",
-      Authorization: `Bearer ${candidate.apiKey}`,
     };
+    if (candidate.apiKey) {
+      headers.Authorization = `Bearer ${candidate.apiKey}`;
+    }
     if (candidate.provider === "openrouter") {
       headers["HTTP-Referer"] = "https://lot-ai.org";
       headers["X-Title"] = "LOT AI Coding Engine";
@@ -397,8 +447,10 @@ async function executeSingleCandidateStreaming(
   try {
     const headers: Record<string, string> = {
       "Content-Type": "application/json",
-      Authorization: `Bearer ${candidate.apiKey}`,
     };
+    if (candidate.apiKey) {
+      headers.Authorization = `Bearer ${candidate.apiKey}`;
+    }
     if (candidate.provider === "openrouter") {
       headers["HTTP-Referer"] = "https://lot-ai.org";
       headers["X-Title"] = "LOT AI Coding Engine";
@@ -550,6 +602,9 @@ async function executeCandidateCascade(
   const candidates = resolveNativeToolCandidates({
     preferredProvider: options.provider,
     preferredModel: options.model,
+    hfToken: options.hfToken,
+    customBaseUrl: options.customBaseUrl,
+    customApiKey: options.customApiKey,
   });
 
   if (candidates.length === 0) {

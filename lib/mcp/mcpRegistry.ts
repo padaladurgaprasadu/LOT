@@ -56,6 +56,8 @@ export interface McpRuntimeConfig {
   hfMcpEnabled?: boolean;
   hfToken?: string;
   customServers?: McpCustomServerInput[];
+  /** Consolidate >5 MCP tool schemas behind a single compact `mcp_code_exec` runner (OpenCode Code Mode). */
+  codeMode?: boolean;
 }
 
 export interface McpServerStatus {
@@ -292,4 +294,125 @@ export async function callMcpToolByRoute(
     options?.fetchFn
   );
   return client.callTool(entry.originalName, args);
+}
+
+export const MCP_CODE_EXEC_TOOL_NAME = "mcp_code_exec";
+
+export interface McpCodeModeCallItem {
+  tool: string;
+  args?: Record<string, unknown>;
+}
+
+/**
+ * OpenCode-style Code Mode wrapper: collapses large multi-server MCP tool lists into
+ * a single compact OpenAI tool schema to preserve KV-cache/prompt token budget.
+ */
+export function buildMcpCodeModeTool(openAiTools: OpenAIMcpToolDefinition[]): OpenAIMcpToolDefinition {
+  const sampleNames = openAiTools
+    .slice(0, 12)
+    .map((t) => t.function.name)
+    .join(", ");
+  return {
+    type: "function",
+    function: {
+      name: MCP_CODE_EXEC_TOOL_NAME,
+      description:
+        `[MCP Code Mode] Execute up to 6 connected remote MCP tools sequentially in one turn (${openAiTools.length} available, e.g. ${sampleNames}).`,
+      parameters: {
+        type: "object",
+        properties: {
+          calls: {
+            type: "array",
+            description: "Ordered list of MCP tool calls to invoke (max 6).",
+            items: {
+              type: "object",
+              properties: {
+                tool: { type: "string", description: "Registered MCP tool name." },
+                args: { type: "object", description: "Arguments for the MCP tool." },
+              },
+              required: ["tool"],
+            },
+          },
+        },
+        required: ["calls"],
+      },
+    },
+  };
+}
+
+export function formatMcpCodeModeDirectory(routeMap: Map<string, McpToolRouteEntry>, limit = 25): string {
+  const lines: string[] = [];
+  let count = 0;
+  for (const entry of routeMap.values()) {
+    if (count >= limit) {
+      lines.push(`- ... (+${routeMap.size - limit} more MCP tools)`);
+      break;
+    }
+    const desc = (entry.tool.description || entry.originalName).replace(/\s+/g, " ").slice(0, 120);
+    lines.push(`- ${entry.openAiName} (${entry.server.name}): ${desc}`);
+    count++;
+  }
+  return lines.join("\n");
+}
+
+export async function executeMcpCodeModeBatch(
+  routeMap: Map<string, McpToolRouteEntry>,
+  calls: McpCodeModeCallItem[],
+  options?: {
+    timeoutMs?: number;
+    maxCalls?: number;
+    fetchFn?: typeof fetch;
+    authorizeCall?: (toolName: string, args: Record<string, unknown>) => { allowed: boolean; reason?: string };
+  }
+): Promise<{
+  ok: boolean;
+  results: Array<{ tool: string; ok: boolean; text: string; durationMs: number }>;
+}> {
+  const maxCalls = Math.max(1, Math.min(options?.maxCalls ?? 6, 10));
+  const bounded = Array.isArray(calls) ? calls.slice(0, maxCalls) : [];
+  const results: Array<{ tool: string; ok: boolean; text: string; durationMs: number }> = [];
+  let allOk = bounded.length > 0;
+
+  for (const item of bounded) {
+    const toolName = String(item?.tool || "").trim();
+    const args = item?.args && typeof item.args === "object" && !Array.isArray(item.args) ? item.args : {};
+    if (!toolName) {
+      allOk = false;
+      results.push({ tool: "(empty)", ok: false, text: "Missing MCP tool name.", durationMs: 0 });
+      continue;
+    }
+
+    if (options?.authorizeCall) {
+      const auth = options.authorizeCall(toolName, args);
+      if (!auth.allowed) {
+        allOk = false;
+        results.push({
+          tool: toolName,
+          ok: false,
+          text: auth.reason || `Blocked by HITL Guard: ${toolName}`,
+          durationMs: 0,
+        });
+        continue;
+      }
+    }
+
+    try {
+      const res = await callMcpToolByRoute(routeMap, toolName, args, {
+        timeoutMs: options?.timeoutMs ?? 15_000,
+        fetchFn: options?.fetchFn,
+      });
+      if (!res.ok) allOk = false;
+      results.push({ tool: toolName, ok: res.ok, text: res.text, durationMs: res.durationMs });
+    } catch (err: any) {
+      allOk = false;
+      results.push({
+        tool: toolName,
+        ok: false,
+        text: err?.message || "MCP call failed",
+        durationMs: 0,
+      });
+    }
+  }
+
+  return { ok: allOk, results };
 }

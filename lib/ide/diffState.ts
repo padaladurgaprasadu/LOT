@@ -91,6 +91,49 @@ export function beginIdeTransaction(
   };
 }
 
+/**
+ * Session Fork helper: isolates a full deep-cloned IDE workspace state for speculative
+ * branching without mutating the parent session's files or pending diffs.
+ */
+export function forkIdeSessionState(
+  state: IdeAgentSessionState,
+  forkLabel: string = "Forked session"
+): IdeAgentSessionState {
+  return {
+    files: cloneAgentFiles(state.files),
+    baseFiles: cloneAgentFiles(state.baseFiles),
+    fileDiffs: Object.fromEntries(
+      Object.entries(state.fileDiffs).map(([path, rec]) => [
+        path,
+        {
+          ...rec,
+          hunks: rec.hunks.map((h) => ({ ...h })),
+        },
+      ])
+    ),
+    planSteps: state.planSteps.map((s) => ({ ...s })),
+    timeline: [...state.timeline],
+    transactions: [
+      ...state.transactions.slice(-14).map((t) => ({
+        ...t,
+        baseFiles: cloneAgentFiles(t.baseFiles),
+        checkpoints: t.checkpoints.map((c) => ({ ...c })),
+      })),
+      {
+        transactionId: `fork-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        label: forkLabel,
+        createdAt: Date.now(),
+        baseFiles: cloneAgentFiles(state.files),
+        checkpoints: [],
+      },
+    ],
+    pendingHitl: state.pendingHitl ? { ...state.pendingHitl } : null,
+    verification: state.verification ? { ...state.verification, errors: [...state.verification.errors] } : null,
+    fallbackUsed: state.fallbackUsed,
+    verificationOutput: state.verificationOutput ? { ...state.verificationOutput } : undefined,
+  };
+}
+
 function cloneAgentFiles(
   files: Record<string, AgentFile>
 ): Record<string, AgentFile> {

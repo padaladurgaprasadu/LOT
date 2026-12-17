@@ -18,6 +18,9 @@ export interface ContextBuildResult {
   messages: ChatMessage[];
   updatedSummary: string;
   cacheBreakpointIndex: 0;
+  tokenEstimate?: number;
+  compactionRatio?: number;
+  backgroundSummaryReady?: boolean;
 }
 
 const MAX_RECENT_MESSAGES = 8; // Keep last 8 turns verbatim when not compacting
@@ -88,8 +91,10 @@ export function buildFastInfiniteContext(
     safeMessages.reduce((acc, m) => acc + estimateTokens(m.content), 0);
 
   const maxRecent = options.maxRecentMessages ?? MAX_RECENT_MESSAGES;
+  const compactionRatio = budget > 0 ? totalTokens / budget : 0;
   const needsCompaction =
     safeMessages.length > maxRecent || totalTokens >= compactionTriggerTokens;
+  const backgroundPreCompact = !needsCompaction && compactionRatio >= 0.65 && safeMessages.length > 4;
 
   // Immutable index-0 system prompt (never mutated with summaries or volatile metadata)
   const immutableSystemMessage: ChatMessage = {
@@ -114,11 +119,18 @@ export function buildFastInfiniteContext(
       ? [immutableSystemMessage, postMsg, ...safeMessages]
       : [immutableSystemMessage, ...safeMessages];
 
+    const precomputed = backgroundPreCompact
+      ? precomputeBackgroundCompaction(safeMessages, cleanExistingSummary, 4)
+      : cleanExistingSummary;
+
     return {
       optimizedMessages,
       messages: optimizedMessages,
-      updatedSummary: cleanExistingSummary,
+      updatedSummary: precomputed,
       cacheBreakpointIndex: 0,
+      tokenEstimate: totalTokens,
+      compactionRatio,
+      backgroundSummaryReady: backgroundPreCompact,
     };
   }
 
@@ -173,6 +185,46 @@ export function buildFastInfiniteContext(
     messages: optimizedMessages,
     updatedSummary: newSummary,
     cacheBreakpointIndex: 0,
+    tokenEstimate: totalTokens,
+    compactionRatio,
+    backgroundSummaryReady: true,
+  };
+}
+
+/**
+ * OpenCode V2 Background Compaction helper: summarizes older turns ahead of the
+ * hard threshold without discarding current in-context messages yet.
+ */
+export function precomputeBackgroundCompaction(
+  messages: ChatMessage[],
+  existingSummary: string = "",
+  keepRecent: number = 4
+): string {
+  const safe = Array.isArray(messages) ? messages : [];
+  if (safe.length <= keepRecent) return existingSummary ? redactSecrets(existingSummary) : "";
+  const older = safe.slice(0, safe.length - keepRecent).slice(-10);
+  const deltaSummary = older
+    .map((m) => `${m.role === "user" ? "User" : "LOT"}: ${pruneVerboseOlderMessage(m.content, 200)}`)
+    .join("\n");
+  const cleanExisting = existingSummary ? redactSecrets(existingSummary) : "";
+  if (!cleanExisting) return deltaSummary.slice(-2400);
+  return deltaSummary ? `${cleanExisting}\n${deltaSummary}`.slice(-2400) : cleanExisting.slice(-2400);
+}
+
+/**
+ * Session Fork Context helper: snapshots an isolated message history + summary
+ * so speculative sub-branches never mutate the parent thread.
+ */
+export function prepareForkedContext(
+  messages: ChatMessage[],
+  summary: string = ""
+): { messages: ChatMessage[]; summary: string } {
+  return {
+    messages: (Array.isArray(messages) ? messages : []).map((m) => ({
+      role: m.role,
+      content: redactSecrets(m.content || ""),
+    })),
+    summary: redactSecrets(summary || ""),
   };
 }
 

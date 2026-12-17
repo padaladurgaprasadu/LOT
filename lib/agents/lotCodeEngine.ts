@@ -43,7 +43,15 @@ import {
   hasEnabledMcpConfig,
 } from "../agent/nativeToolClient";
 import type { McpToolRouteEntry, OpenAIMcpToolDefinition } from "../mcp/mcpClient";
-import { callMcpToolByRoute, discoverMcpToolsForConfig, type McpRuntimeConfig } from "../mcp/mcpRegistry";
+import {
+  MCP_CODE_EXEC_TOOL_NAME,
+  buildMcpCodeModeTool,
+  callMcpToolByRoute,
+  discoverMcpToolsForConfig,
+  executeMcpCodeModeBatch,
+  formatMcpCodeModeDirectory,
+  type McpRuntimeConfig,
+} from "../mcp/mcpRegistry";
 import {
   buildCodingDiffHunks,
   type CodingCheckpointRef,
@@ -1761,12 +1769,23 @@ export class LotCodeEngine {
     });
 
     let nativeFallbackFlag = false;
+    const useMcpCodeMode = Boolean(
+      mcpOpenAiTools.length > 0 &&
+        (config.mcpConfig?.codeMode === true || (config.mcpConfig?.codeMode !== false && mcpOpenAiTools.length > 5))
+    );
+    const mcpToolsForModel = useMcpCodeMode ? [buildMcpCodeModeTool(mcpOpenAiTools)] : mcpOpenAiTools;
+    const allowedMcpTools = new Set<string>([
+      ...(useMcpCodeMode ? [MCP_CODE_EXEC_TOOL_NAME] : []),
+      ...Array.from(mcpRouteMap.keys()).map((k) => k.toLowerCase()),
+      ...Array.from(mcpRouteMap.values()).map((v) => v.originalName.toLowerCase()),
+    ]);
+
     const defaultPerCallTimeoutMs = Math.min(28000, Math.max(8000, totalBudgetMs));
     const complete =
       config.complete ??
       (config.useNativeTools
         ? createLotCodeCompleteAdapter({
-            extraTools: mcpOpenAiTools,
+            extraTools: mcpToolsForModel,
             temperature: 0.2,
             maxTokens: 4096,
             timeoutMs: defaultPerCallTimeoutMs,
@@ -2068,12 +2087,16 @@ export class LotCodeEngine {
 
     const mcpHint =
       mcpOpenAiTools.length > 0
-        ? `\n\nCONNECTED REMOTE MCP TOOLS (${mcpOpenAiTools.length}):\n` +
-          mcpOpenAiTools
-            .slice(0, 20)
-            .map((t) => `- ${t.function.name}: ${t.function.description.slice(0, 140)}`)
-            .join("\n") +
-          `\nYou may invoke any connected MCP tool via <tool_call>{"toolName":"<name>","args":{...}}</tool_call> or <action name="<name>">{...json args...}</action>.`
+        ? useMcpCodeMode
+          ? `\n\nCONNECTED REMOTE MCP TOOLS (${mcpOpenAiTools.length}, Code Mode active):\n` +
+            `${formatMcpCodeModeDirectory(mcpRouteMap, 25)}\n` +
+            `Use \`mcp_code_exec\` with \`{"calls":[{"tool":"<name>","args":{...}}]}\` to invoke connected MCP tools cleanly in a batch (max 6 calls).`
+          : `\n\nCONNECTED REMOTE MCP TOOLS (${mcpOpenAiTools.length}):\n` +
+            mcpOpenAiTools
+              .slice(0, 20)
+              .map((t) => `- ${t.function.name}: ${t.function.description.slice(0, 140)}`)
+              .join("\n") +
+            `\nYou may invoke any connected MCP tool via <tool_call>{"toolName":"<name>","args":{...}}</tool_call> or <action name="<name>">{...json args...}</action>.`
         : "";
 
     emit({
@@ -2112,6 +2135,20 @@ export class LotCodeEngine {
     const alreadyRolledBackFiles = new Set<string>();
     const stagedFileContents = new Map<string, string>();
     let latestVerification: DiffVerificationSummary | undefined;
+    let lastTurnToolSignature = "";
+    let consecutiveIdenticalTurns = 0;
+
+    const buildActionSignature = (act: ParsedAction): string =>
+      JSON.stringify({
+        name: act.name,
+        path: act.path || "",
+        query: act.query || "",
+        command: act.command || "",
+        search: (act.search || "").slice(0, 120),
+        replace: (act.replace || "").slice(0, 120),
+        rawArgs: act.rawArgs || null,
+        body: act.body ? act.body.slice(0, 180) : "",
+      });
 
     const executeReadOnlyAction = async (
       act: ParsedAction,
@@ -2336,6 +2373,29 @@ export class LotCodeEngine {
       }
       malformedStreak = 0;
 
+      // OpenCode-style Doom-Loop Guard: abort 3 consecutive identical non-finish tool turns
+      const nonFinishActions = actions.filter((a) => a.parsed && a.name !== "finish");
+      if (nonFinishActions.length > 0) {
+        const turnSig = nonFinishActions.map(buildActionSignature).join("|");
+        if (turnSig === lastTurnToolSignature) {
+          consecutiveIdenticalTurns++;
+        } else {
+          lastTurnToolSignature = turnSig;
+          consecutiveIdenticalTurns = 1;
+        }
+        if (consecutiveIdenticalTurns >= 3) {
+          const repeatedTool = nonFinishActions[0].name;
+          const loopMsg = `Doom-loop guard triggered: "${repeatedTool}" was called 3 consecutive times with identical inputs.`;
+          emit({ type: "thought", message: loopMsg });
+          emit({ type: "tool_result", toolName: repeatedTool, ok: false, message: loopMsg });
+          history.push({
+            role: "user",
+            content: `<observation>DOOM-LOOP GUARD: ${loopMsg} Stop repeating this exact call. Inspect a different file/symbol with query_graph/search_code, change your patch approach, or call <action name="finish"> with what you have verified.</observation>`,
+          });
+          continue;
+        }
+      }
+
       // Execute actions: contiguous runs of >= 2 read-only tools execute concurrently via Promise.all;
       // write/exec/subagent/MCP/finish actions execute strictly sequentially & HITL-gated.
       const turnObservations: string[] = [];
@@ -2452,7 +2512,7 @@ export class LotCodeEngine {
 
         const stage2Confirmed = isExecAction
           ? config.stage2Confirmed
-          : isWriteAction || isMutatingSubagent
+          : isWriteAction || isMutatingSubagent || allowedMcpTools.has(normalizedToolName)
             ? config.stage2Confirmed ?? (autoApply ? true : undefined)
             : undefined;
 
@@ -2463,6 +2523,7 @@ export class LotCodeEngine {
             stage2Confirmed,
             approvalToken: config.approvalToken,
             workspaceRoot: ws.rootDir,
+            allowedMcpTools,
           }
         );
 
@@ -3097,6 +3158,79 @@ export class LotCodeEngine {
           break;
         }
 
+        case MCP_CODE_EXEC_TOOL_NAME: {
+          const callId = nextCallId(MCP_CODE_EXEC_TOOL_NAME);
+          const rawCalls = Array.isArray(action.rawArgs?.calls)
+            ? (action.rawArgs!.calls as Array<{ tool: string; args?: Record<string, unknown> }>)
+            : [];
+          emit({
+            type: "tool_call",
+            callId,
+            toolName: MCP_CODE_EXEC_TOOL_NAME,
+            toolArgs: { callCount: rawCalls.length },
+            message: `Running MCP Code Mode batch (${rawCalls.length} call(s))`,
+          });
+
+          if (hitlDecision.decision === "REQUIRE_CONFIRMATION") {
+            emit({
+              type: "hitl_request",
+              requestId: hitlDecision.requestId || `hitl_mcp_${Date.now()}`,
+              toolName: MCP_CODE_EXEC_TOOL_NAME,
+              target: rawCalls.map((c) => c?.tool || "").filter(Boolean).join(", ") || MCP_CODE_EXEC_TOOL_NAME,
+              reason: hitlDecision.reason,
+              policyRule: hitlDecision.policyRule,
+              message: `MCP Code Mode batch requires Stage 2 confirmation`,
+            });
+            observation = `MCP Code Mode batch paused pending Stage 2 confirmation: ${hitlDecision.reason}`;
+            break;
+          }
+
+          if (rawCalls.length === 0) {
+            emit({
+              type: "tool_result",
+              callId,
+              toolName: MCP_CODE_EXEC_TOOL_NAME,
+              ok: false,
+              message: "No MCP calls supplied.",
+            });
+            observation = `mcp_code_exec requires a non-empty "calls" array: [{"tool":"<name>","args":{...}}].`;
+            break;
+          }
+
+          const batchRes = await executeMcpCodeModeBatch(mcpRouteMap, rawCalls, {
+            timeoutMs: 15_000,
+            maxCalls: 6,
+            authorizeCall: (innerTool, innerArgs) => {
+              const innerGate = evaluateTwoStage(
+                { toolName: innerTool, args: innerArgs },
+                {
+                  mode: config.mode,
+                  stage2Confirmed,
+                  approvalToken: config.approvalToken,
+                  workspaceRoot: ws.rootDir,
+                  allowedMcpTools,
+                }
+              );
+              return innerGate.decision === "ALLOW"
+                ? { allowed: true }
+                : { allowed: false, reason: `${innerGate.policyRule}: ${innerGate.reason}` };
+            },
+          });
+
+          emit({
+            type: "tool_result",
+            callId,
+            toolName: MCP_CODE_EXEC_TOOL_NAME,
+            ok: batchRes.ok,
+            outputSummary: `Executed ${batchRes.results.length} MCP call(s)`,
+            message: `MCP Code Mode executed ${batchRes.results.length} call(s)`,
+          });
+          observation = batchRes.results
+            .map((r) => `[MCP ${r.tool} (${r.ok ? "ok" : "error"}, ${r.durationMs}ms)]:\n${clip(r.text, 1200)}`)
+            .join("\n\n");
+          break;
+        }
+
         default: {
           let mcpEntry: McpToolRouteEntry | undefined;
           for (const entry of mcpRouteMap.values()) {
@@ -3128,10 +3262,17 @@ export class LotCodeEngine {
               message: `Calling MCP tool ${mcpEntry.originalName} (${mcpEntry.server.name})`,
             });
 
-            if (config.stage2Confirmed === false) {
-              const blockedMsg = `MCP tool "${mcpEntry.originalName}" rejected at Stage 2 confirmation.`;
-              emit({ type: "tool_result", callId, toolName: mcpEntry.openAiName, ok: false, message: blockedMsg });
-              observation = blockedMsg;
+            if (hitlDecision.decision === "REQUIRE_CONFIRMATION") {
+              emit({
+                type: "hitl_request",
+                requestId: hitlDecision.requestId || `hitl_mcp_${Date.now()}`,
+                toolName: mcpEntry.openAiName,
+                target: mcpEntry.originalName,
+                reason: hitlDecision.reason,
+                policyRule: hitlDecision.policyRule,
+                message: `MCP tool "${mcpEntry.originalName}" requires Stage 2 confirmation`,
+              });
+              observation = `MCP tool "${mcpEntry.originalName}" paused pending Stage 2 confirmation: ${hitlDecision.reason}`;
               break;
             }
 
