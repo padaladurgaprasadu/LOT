@@ -1436,6 +1436,22 @@ function parseSingleToolCallPayload(
     }
   }
 
+  const recoveredJsonName = rawName.startsWith("{")
+    ? rawName.match(/"(?:toolName|toolname|tool_name|name)"\s*:\s*"([A-Za-z0-9_-]+)"/i)?.[1]?.trim()
+    : undefined;
+  if (recoveredJsonName) {
+    const recoveredPath = rawName.match(/"path"\s*:\s*"([^"\r\n]+)"/i)?.[1];
+    const fallbackBody = String(outerArgs?.content ?? outerArgs?.patch ?? payload.body ?? "");
+    return {
+      thought,
+      name: recoveredJsonName.toLowerCase(),
+      path: outerArgs?.path ?? recoveredPath,
+      rawArgs: outerArgs && typeof outerArgs === "object" && !Array.isArray(outerArgs) ? outerArgs : {},
+      body: fallbackBody,
+      parsed: Boolean(fallbackBody.trim() || outerArgs?.path || recoveredPath),
+    };
+  }
+
   let name = rawName.toLowerCase();
   const args = outerArgs;
   let inferredPath = args.path;
@@ -1482,6 +1498,22 @@ function parseSingleXmlAction(attrs: string, rawBody: string, thought: string): 
     const unwrapped = parseSingleToolCallPayload(rawName, thought);
     if (unwrapped) return unwrapped;
   }
+  const nameMatch =
+    rawName.startsWith("{")
+      ? rawName.match(/"(?:toolName|toolname|tool_name|name)"\s*:\s*"([A-Za-z0-9_-]+)"/i)
+      : null;
+  const recoveredXmlName = nameMatch?.[1]?.trim();
+  if (recoveredXmlName) {
+    const recoveredPath = rawName.match(/"path"\s*:\s*"([^"\r\n]+)"/i)?.[1];
+    return {
+      thought,
+      name: recoveredXmlName.toLowerCase(),
+      path: recoveredPath ?? extractAttr(attrs, "path"),
+      body,
+      parsed: Boolean(body.trim() || recoveredPath),
+    };
+  }
+
   let name = rawName.toLowerCase();
   let inferredPath = extractAttr(attrs, "path");
   if (
@@ -1570,11 +1602,65 @@ export function parseActions(reply: string): ParsedAction[] {
     return results;
   }
 
-  // 2. Collect all XML <action name="..." ...>BODY</action> blocks
-  const actionGlobal = /<action\b([^>]*)>([\s\S]*?)<\/action>/gi;
-  let actMatch: RegExpExecArray | null;
-  while ((actMatch = actionGlobal.exec(reply)) !== null) {
-    results.push(parseSingleXmlAction(actMatch[1] || "", actMatch[2] || "", results.length === 0 ? thought : ""));
+  // 2. Collect all XML <action name="..." ...>BODY</action> blocks safely (ignoring `>` inside {...} or quotes)
+  const lowerReply = reply.toLowerCase();
+  let scanIdx = 0;
+  while (scanIdx < reply.length) {
+    const openStart = lowerReply.indexOf("<action", scanIdx);
+    if (openStart === -1) break;
+    const afterKeyword = reply[openStart + 7];
+    if (afterKeyword && !/\s|>/.test(afterKeyword)) {
+      scanIdx = openStart + 7;
+      continue;
+    }
+    let braceDepth = 0;
+    let inString = false;
+    let stringQuote = "";
+    let escaped = false;
+    let tagEnd = -1;
+    for (let k = openStart + 7; k < reply.length; k++) {
+      const ch = reply[k];
+      if (escaped) {
+        escaped = false;
+        continue;
+      }
+      if (ch === "\\" && inString) {
+        escaped = true;
+        continue;
+      }
+      if (!inString && (ch === "\"" || ch === "'")) {
+        // Inside JSON attribute values `{...}`, double quotes delimit JSON strings
+        inString = true;
+        stringQuote = ch;
+        continue;
+      }
+      if (inString && ch === stringQuote && braceDepth === 0) {
+        inString = false;
+        stringQuote = "";
+        continue;
+      }
+      if (inString && stringQuote === "\"" && ch === "\"" && braceDepth > 0) {
+        // Check whether a `{...}` JSON block follows the outer `name="` attribute
+        const nextChar = reply[k + 1] || "";
+        if ((nextChar === " " || nextChar === ">" || nextChar === "\n") && braceDepth === 0) {
+          inString = false;
+          stringQuote = "";
+        }
+      }
+      if (ch === "{") braceDepth++;
+      else if (ch === "}" && braceDepth > 0) braceDepth--;
+      else if (ch === ">" && braceDepth === 0 && !inString) {
+        tagEnd = k;
+        break;
+      }
+    }
+    if (tagEnd === -1) break;
+    const closeStart = lowerReply.indexOf("</action>", tagEnd + 1);
+    if (closeStart === -1) break;
+    const attrs = reply.slice(openStart + 7, tagEnd);
+    const body = reply.slice(tagEnd + 1, closeStart);
+    results.push(parseSingleXmlAction(attrs, body, results.length === 0 ? thought : ""));
+    scanIdx = closeStart + "</action>".length;
   }
   if (results.length > 0) {
     return results;
@@ -2321,7 +2407,7 @@ export class LotCodeEngine {
           });
           const obs = readRes.found
             ? clip(readRes.content, clipLimit)
-            : readRes.error || `File not found: ${fp}`;
+            : `${readRes.error || `File not found: ${fp}`}. If "${fp}" is a new file you are creating, do NOT read it first — call edit_file directly with path="${fp}" and full runnable content.`;
           return prefixLabel ? `${label}read_file(${fp}):\n${obs}` : obs;
         }
         if (normalizedBatchTool === "query_graph") {

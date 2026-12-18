@@ -1786,10 +1786,19 @@ registerTest({
     assertEqual(nestedXmlAttr[0].name, "edit_file");
     assertEqual(nestedXmlAttr[0].path, "script.js");
 
-    // 5. Verification error parsing & TS strict guidance checks
+    // 5. Balanced <action name="{...}"> containing CSS/HTML `>` does not truncate or trigger UNKNOWN_TOOL
+    const cssWithGtAction = engineMod.parseActions(
+      `<action name="{"id":"call-css","toolname":"edit_file","args":{"path":"style.css","content":".box > .btn { color: #fff; }"}}"></action>`
+    );
+    assertEqual(cssWithGtAction[0].name, "edit_file");
+    assertEqual(cssWithGtAction[0].path, "style.css");
+
+    // 6. Verification error parsing, TS strict guidance & table KaTeX checks
     assertIncludes(pageSrc, "seenErrKeys");
     assertIncludes(ideSrc, "slice(0, 2)");
     assertIncludes(repairSrc, "TS2339, TS7006, TS2345");
+    const msgSrc = readRepoFile("components/MessageItem.tsx").replace(/\r\n/g, "\n");
+    assertIncludes(msgSrc, "<td className=\"px-4 py-2.5 border-b border-zinc-900/80 text-zinc-300 font-normal leading-relaxed\" {...props}>\n                    {renderMathTextNodes(children)}");
   },
 });
 

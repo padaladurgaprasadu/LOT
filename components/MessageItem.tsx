@@ -805,14 +805,14 @@ export const MessageItem: React.FC<MessageItemProps> = ({
               th({ node, children, ...props }) {
                 return (
                   <th className="px-4 py-3 font-semibold tracking-wide text-zinc-100" {...props}>
-                    {children}
+                    {renderMathTextNodes(children)}
                   </th>
                 );
               },
               td({ node, children, ...props }) {
                 return (
                   <td className="px-4 py-2.5 border-b border-zinc-900/80 text-zinc-300 font-normal leading-relaxed" {...props}>
-                    {children}
+                    {renderMathTextNodes(children)}
                   </td>
                 );
               },

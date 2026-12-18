@@ -201,7 +201,16 @@ function buildNormalizedNativeToolCall(
     const innerName = String(
       inner.toolName || inner.toolname || inner.tool_name || inner.name || ""
     ).trim();
-    if (!innerName) break;
+    if (!innerName) {
+      // Regex recovery when inner JSON string was truncated or had unescaped quotes
+      const nameMatch = name.match(/"(?:toolName|toolname|tool_name|name)"\s*:\s*"([A-Za-z0-9_-]+)"/i);
+      if (nameMatch?.[1]) {
+        const pathMatch = name.match(/"path"\s*:\s*"([^"\r\n]+)"/i);
+        if (pathMatch?.[1] && !args.path) args.path = pathMatch[1];
+        name = nameMatch[1].trim();
+      }
+      break;
+    }
     if (typeof inner.id === "string" && inner.id.trim()) {
       resolvedId = inner.id.trim();
     }
