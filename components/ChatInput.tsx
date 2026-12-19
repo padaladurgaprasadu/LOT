@@ -812,11 +812,11 @@ export const ChatInput: React.FC<ChatInputProps> = ({
             aria-label="Reasoning mode"
             value={deepResearch ? "deep_analysis" : "thinking"}
             onChange={(e) => updateDeepResearch(e.target.value === "deep_analysis")}
-            className="bg-[#18181B] border border-zinc-800 hover:border-zinc-600 text-zinc-200 text-[11px] font-medium rounded-lg px-2 py-1 focus:outline-none focus:border-zinc-500 cursor-pointer"
+            className="bg-transparent border-0 text-zinc-400 hover:text-zinc-200 text-xs font-medium px-1 py-0.5 focus:outline-none focus:ring-0 cursor-pointer"
             title="Select Thinking or Deep Analysis mode"
           >
-            <option value="thinking">Thinking</option>
-            <option value="deep_analysis">Deep Analysis</option>
+            <option value="thinking" className="bg-[#111114] text-zinc-200">Thinking</option>
+            <option value="deep_analysis" className="bg-[#111114] text-zinc-200">Deep Analysis</option>
           </select>
 
           {/* Voice Input Button */}
