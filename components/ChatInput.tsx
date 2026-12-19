@@ -104,6 +104,7 @@ export const ChatInput: React.FC<ChatInputProps> = ({
   const [isTranscribing, setIsTranscribing] = useState(false);
   const [isScanningFile, setIsScanningFile] = useState(false);
   const [plusMenuOpen, setPlusMenuOpen] = useState(false);
+  const [thinkingMenuOpen, setThinkingMenuOpen] = useState(false);
   const [deepResearchState, setDeepResearchState] = useState(Boolean(controlledDeepResearch));
   const [forceWebSearchState, setForceWebSearchState] = useState(Boolean(controlledForceWebSearch));
   const [editorialDiagramState, setEditorialDiagramState] = useState(Boolean(controlledEditorialDiagram));
@@ -808,16 +809,48 @@ export const ChatInput: React.FC<ChatInputProps> = ({
 
         {/* Right Action Icons: Thinking/Deep Analysis Dropdown, Microphone & Send/Stop */}
         <div className="flex items-center space-x-1.5 mb-0.5 shrink-0 ml-1">
-          <select
-            aria-label="Reasoning mode"
-            value={deepResearch ? "deep_analysis" : "thinking"}
-            onChange={(e) => updateDeepResearch(e.target.value === "deep_analysis")}
-            className="bg-transparent border-0 text-zinc-400 hover:text-zinc-200 text-xs font-medium px-1 py-0.5 focus:outline-none focus:ring-0 cursor-pointer"
-            title="Select Thinking or Deep Analysis mode"
-          >
-            <option value="thinking" className="bg-[#111114] text-zinc-200">Thinking</option>
-            <option value="deep_analysis" className="bg-[#111114] text-zinc-200">Deep Analysis</option>
-          </select>
+          <div className="relative">
+            <button
+              type="button"
+              aria-label="Reasoning mode"
+              onClick={() => setThinkingMenuOpen((prev) => !prev)}
+              className="inline-flex items-center gap-1 bg-transparent border-0 text-zinc-400 hover:text-white text-xs font-medium px-1.5 py-1 focus:outline-none cursor-pointer transition-colors"
+              title="Select Thinking or Deep Analysis mode"
+            >
+              <span>{deepResearch ? "Deep Analysis" : "Thinking"}</span>
+              <svg className="w-3 h-3 opacity-70" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <path d="m6 9 6 6 6-6" />
+              </svg>
+            </button>
+            {thinkingMenuOpen && (
+              <div className="absolute bottom-9 right-0 w-36 rounded-xl border border-zinc-800 bg-[#141418] py-1 z-50">
+                <button
+                  type="button"
+                  onClick={() => {
+                    updateDeepResearch(false);
+                    setThinkingMenuOpen(false);
+                  }}
+                  className={`w-full text-left px-3 py-1.5 text-xs transition-colors ${
+                    !deepResearch ? "text-white font-medium" : "text-zinc-400 hover:text-white"
+                  }`}
+                >
+                  Thinking
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    updateDeepResearch(true);
+                    setThinkingMenuOpen(false);
+                  }}
+                  className={`w-full text-left px-3 py-1.5 text-xs transition-colors ${
+                    deepResearch ? "text-white font-medium" : "text-zinc-400 hover:text-white"
+                  }`}
+                >
+                  Deep Analysis
+                </button>
+              </div>
+            )}
+          </div>
 
           {/* Voice Input Button */}
           <button
