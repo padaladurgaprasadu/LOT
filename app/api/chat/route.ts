@@ -45,6 +45,9 @@ import {
 } from "@/lib/agents/lotCodeEngine";
 import OpenAI from "openai";
 import { buildInfiniteContext } from "@/lib/contextManager";
+import { prepareInfiniteWindowSync } from "@/lib/intelligence/contextCompactor";
+import { buildSystem2VerifyRefineDirective } from "@/lib/intelligence/system2Engine";
+import { resolveAgencyPersona } from "@/lib/intelligence/agencyCatalog";
 import { AgentId, planAgentSwarmPipeline, LOT_DOMAIN_AGENTS } from "@/lib/lotSwarmOrchestrator";
 import { executeInstantWebSearch, LiveSource } from "@/lib/liveWebSearch";
 import { rewriteSearchQuery } from "@/lib/queryRewriter";
@@ -831,8 +834,30 @@ ADDITIONAL RESPONSE & CITATION RULES:
       );
     }
     if (isDeepAnalysisMode) {
+      const s2 = buildSystem2VerifyRefineDirective("deep_analysis");
+      modeDirectives.push(s2.directive);
+    } else if (body.thinkingMode === "thinking") {
+      const s2 = buildSystem2VerifyRefineDirective("thinking");
+      modeDirectives.push(s2.directive);
+    }
+
+    const agencyPersona = resolveAgencyPersona(query);
+    if (agencyPersona) {
       modeDirectives.push(
-        `[DEEP ANALYSIS MODE]: Reason rigorously step-by-step like an expert human engineer/researcher. Never guess or fabricate figures, APIs, or URLs; ground every factual claim in verified context or clearly state uncertainty.`
+        `[ACTIVE SPECIALIST PERSONA: ${agencyPersona.name} (${agencyPersona.division})]:\n${agencyPersona.instructions}`
+      );
+    }
+
+    const compactedWindow = prepareInfiniteWindowSync(
+      body.summary || body.existingSummary || null,
+      rawMessages.map((m) => ({
+        role: m.role,
+        content: typeof m.content === "string" ? m.content : "",
+      }))
+    );
+    if (compactedWindow.compactedThisTurn && compactedWindow.l2Snapshot) {
+      modeDirectives.push(
+        `[L2 THREAD STATE SNAPSHOT — INFINITE MEMORY]:\n${compactedWindow.l2Snapshot}`
       );
     }
     const enrichedBasePrompt =

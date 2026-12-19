@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "lot-deskdive": {
+      "command": "deskdive",
+      "args": ["mcp", "--config", "./deskdive.toml", "--mode", "guide"],
+      "description": "LOT AI /desktop agent powered by lymvista/DeskDive (~17 MB Rust)"
+    }
+  }
+}

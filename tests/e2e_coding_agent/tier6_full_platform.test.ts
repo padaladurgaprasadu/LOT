@@ -1854,7 +1854,8 @@ registerTest({
     assertIncludes(webSrc, "finance.yahoo.com");
     const routeSrc = readRepoFile("app/api/chat/route.ts");
     assertIncludes(routeSrc, "PLACE & TRAVEL ENRICHMENT");
-    assertIncludes(routeSrc, "DEEP ANALYSIS MODE");
+    assertIncludes(routeSrc, "buildSystem2VerifyRefineDirective");
+    assertIncludes(routeSrc, "prepareInfiniteWindowSync");
 
     // 5. Monochrome UI & notebook UX checks
     const welcomeSrc = readRepoFile("components/WelcomeHero.tsx");
@@ -1871,6 +1872,67 @@ registerTest({
     );
     const streamSrc = readRepoFile("components/CognitiveStream.tsx");
     assertIncludes(streamSrc, "isLatestAssistant && !hasSubsequentUser && !isLoading");
+  },
+});
+
+registerTest({
+  id: "T6-21",
+  tier: 6,
+  category: "v2_integration",
+  description:
+    "v2 Integration: L2 Context Compactor, System-2 Engine, Agency Catalog, Self-Learning, /api/feedback, /api/export/pdf, ml-router-cv & preserved logo",
+  timeoutMs: 10000,
+  fn: async () => {
+    const { prepareInfiniteWindowSync, DEFAULT_CONTEXT_BUDGET_TOKENS } = await import(
+      "../../lib/intelligence/contextCompactor"
+    );
+    const { buildSystem2VerifyRefineDirective } = await import(
+      "../../lib/intelligence/system2Engine"
+    );
+    const { AGENCY_CATALOG, resolveAgencyPersona } = await import(
+      "../../lib/intelligence/agencyCatalog"
+    );
+    const { buildLearningRecord, scrubPiiAndSecrets } = await import(
+      "../../lib/intelligence/selfLearning"
+    );
+
+    // 1. L2 Rolling Context Compactor triggers at >=65% budget while preserving L1 recent 8 turns
+    const longTurns = Array.from({ length: 16 }, (_, i) => ({
+      role: i % 2 === 0 ? "user" : "assistant",
+      content: `Turn ${i}: ` + "x".repeat(5200),
+    }));
+    const compacted = prepareInfiniteWindowSync(null, longTurns, DEFAULT_CONTEXT_BUDGET_TOKENS);
+    assertEqual(compacted.compactedThisTurn, true);
+    assertEqual(compacted.l1Recent.length, 8);
+    assert(Boolean(compacted.l2Snapshot), "Expected L2 snapshot when crossing 65% budget");
+
+    // 2. System-2 Verify-Refine & Agency Catalog
+    const s2 = buildSystem2VerifyRefineDirective("deep_analysis");
+    assertEqual(s2.enabled, true);
+    assertEqual(s2.steps.length, 3);
+    assert(AGENCY_CATALOG.length >= 7, "Expected >=7 specialist personas");
+    assertEqual(resolveAgencyPersona("/agent superpowers-tdd")?.slug, "superpowers-tdd");
+
+    // 3. Self-learning PII scrubbing
+    const scrubbed = scrubPiiAndSecrets("email padala@example.com key nvapi-1234567890abcdef");
+    assert(!scrubbed.includes("padala@example.com"), "Email must be scrubbed");
+    assert(!scrubbed.includes("nvapi-"), "API key must be scrubbed");
+    const rec = buildLearningRecord({
+      userId: "user-123456",
+      prompt: "test prompt",
+      response: "ok",
+      signal: "up",
+      isSystem2: true,
+    });
+    assertEqual(rec.sessionGroup, "u_user1234");
+
+    // 4. API routes, ML router CV pipeline, RLS migration & preserved logo
+    assertIncludes(readRepoFile("app/api/agents/route.ts"), "AGENCY_CATALOG");
+    assertIncludes(readRepoFile("app/api/feedback/route.ts"), "enforceStrictApiSecurity");
+    assertIncludes(readRepoFile("app/api/export/pdf/route.ts"), "typstSource");
+    assertIncludes(readRepoFile("ml-router-cv/train_router_cv.py"), "StratifiedGroupKFold");
+    assertIncludes(readRepoFile("supabase/migrations/002_v2_snapshots_learning_rls.sql"), "thread_snapshots");
+    assertIncludes(readRepoFile("components/Header.tsx"), "/lot-logo.png");
   },
 });
 

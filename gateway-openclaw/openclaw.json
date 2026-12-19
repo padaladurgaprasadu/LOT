@@ -1,0 +1,21 @@
+{
+  "gateway": {
+    "name": "LOT AI Omnichannel Gateway (OpenClaw)",
+    "mode": "bridge-only",
+    "channels": {
+      "whatsapp": { "enabled": true },
+      "telegram": { "enabled": true },
+      "discord": { "enabled": false }
+    }
+  },
+  "provider": {
+    "type": "openai-compatible",
+    "baseURL": "http://rust-core:8080/v1",
+    "apiKeyEnv": "INTERNAL_SERVICE_TOKEN",
+    "defaultModel": "lot-1-pro"
+  },
+  "memory": {
+    "delegatedToBackend": true,
+    "note": "Memory, RLS, PII scrubbing, and Mem0 remain owned exclusively by LOT AI Rust Core."
+  }
+}

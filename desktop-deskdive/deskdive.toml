@@ -1,0 +1,21 @@
+# LOT Dive (powered by lymvista/DeskDive, Apache-2.0, ~17 MB Rust)
+# Routes frames & actions strictly through your private LOT AI Rust gateway.
+
+[provider]
+kind = "openai-compatible"
+base_url = "https://api.lotai.in/v1"
+model = "lot-1-vision"
+# Auth token is fetched from OS Keychain (Supabase session JWT) — never raw NIM keys
+
+[capture]
+target_fps = 10
+max_latency_ms = 6
+exclude_windows = ["1Password", "Bitwarden", "Keychain Access", "KeePass", "Lock Screen"]
+
+[safety]
+default_mode = "guide"          # Read-only by default; opt-in to "act"
+require_physical_confirm = true # Destructive actions require physical click
+kill_switch = "Esc+Esc"         # Double-Esc or mouse movement revokes control
+
+[voice]
+engine = "open-whisper"         # whisper-rs local transcription
