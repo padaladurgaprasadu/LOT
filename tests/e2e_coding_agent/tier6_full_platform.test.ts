@@ -1802,6 +1802,78 @@ registerTest({
   },
 });
 
+registerTest({
+  id: "T6-20",
+  tier: 6,
+  category: "platform_architecture",
+  description:
+    "Architecture upgrade: Rust core, 5-fold CV predictor, Amplify config, gold/stock live quotes, monochrome UI & UX",
+  timeoutMs: 10000,
+  fn: async () => {
+    const { predictBestModelForQuery, runCrossValidationBenchmark } = await import(
+      "../../lib/intelligence/modelPrediction"
+    );
+    const { redactSensitiveTokens } = await import("../../lib/intelligence/rustBridge");
+
+    // 1. Model prediction & hero-image gating
+    const codePred = predictBestModelForQuery("Write binarySearch in TypeScript");
+    assertEqual(codePred.tier, "coding_specialist");
+    assertEqual(codePred.allowHeroImages, false);
+
+    const placePred = predictBestModelForQuery("Tirupati temple timings and nearby attractions");
+    assertEqual(placePred.tier, "places_academic");
+    assertEqual(placePred.allowHeroImages, true);
+
+    const goldPred = predictBestModelForQuery("Live gold price today in USD and INR");
+    assertEqual(goldPred.tier, "live_grounded");
+    assertEqual(goldPred.allowHeroImages, false);
+
+    const deepPred = predictBestModelForQuery("Compare Raft vs Paxos consensus safety", {
+      thinkingMode: "deep_analysis",
+    });
+    assertEqual(deepPred.tier, "deep_reasoning");
+
+    // 2. 5-fold stratified cross-validation without data leakage
+    const cv = runCrossValidationBenchmark();
+    assertEqual(cv.kFolds, 5);
+    assertEqual(cv.leakageFree, true);
+    assert(cv.meanAccuracy >= 0.9, `Expected CV meanAccuracy >= 0.9, got ${cv.meanAccuracy}`);
+    assert(cv.macroF1 >= 0.9, `Expected CV macroF1 >= 0.9, got ${cv.macroF1}`);
+
+    // 3. Rust core + zero-leakage secret redaction + AWS Amplify config
+    const redacted = redactSensitiveTokens("nim=nvapi-abcdefgh1234 openai=sk-secret123456");
+    assert(!redacted.includes("nvapi-"), "NIM key must be redacted");
+    assert(!redacted.includes("sk-secret"), "OpenAI key must be redacted");
+    assertIncludes(readRepoFile("rust-core/Cargo.toml"), "lot_rust_core");
+    assertIncludes(readRepoFile("rust-core/src/lib.rs"), "estimate_kv_budget");
+    assertIncludes(readRepoFile("amplify.yml"), "baseDirectory: .next");
+
+    // 4. Live gold/stock quotes & places enrichment
+    const webSrc = readRepoFile("lib/liveWebSearch.ts");
+    assertIncludes(webSrc, "PAXG-USD");
+    assertIncludes(webSrc, "finance.yahoo.com");
+    const routeSrc = readRepoFile("app/api/chat/route.ts");
+    assertIncludes(routeSrc, "PLACE & TRAVEL ENRICHMENT");
+    assertIncludes(routeSrc, "DEEP ANALYSIS MODE");
+
+    // 5. Monochrome UI & notebook UX checks
+    const welcomeSrc = readRepoFile("components/WelcomeHero.tsx");
+    assertIncludes(welcomeSrc, "Where should we begin?");
+    const inputSrc = readRepoFile("components/ChatInput.tsx");
+    assertIncludes(inputSrc, "Deep Analysis");
+    assert(!/\b(bg-red-|text-red-|bg-amber-|text-amber-)/.test(inputSrc), "ChatInput must stay monochrome");
+    const msgUiSrc = readRepoFile("components/MessageItem.tsx");
+    assertIncludes(msgUiSrc, ".md");
+    assertIncludes(msgUiSrc, ".pdf");
+    assert(
+      !/\b(text-emerald-400|text-red-400|text-amber-400|text-blue-400)\b/.test(msgUiSrc),
+      "MessageItem must stay monochrome"
+    );
+    const streamSrc = readRepoFile("components/CognitiveStream.tsx");
+    assertIncludes(streamSrc, "isLatestAssistant && !hasSubsequentUser && !isLoading");
+  },
+});
+
 // Support standalone execution: `npx tsx tests/e2e_coding_agent/tier6_full_platform.test.ts`
 const invokedDirectly =
   typeof process !== "undefined" &&

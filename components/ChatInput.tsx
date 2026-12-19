@@ -715,28 +715,28 @@ export const ChatInput: React.FC<ChatInputProps> = ({
             </button>
           </div>
         )}
-        {/* Row 1 (Internal): Clean Listening Status */}
+        {/* Row 1 (Internal): Clean Listening Status (strict monochrome) */}
         {isListening && (
-          <div className="w-full flex items-center gap-2 px-2.5 py-1.5 bg-red-950/30 border border-red-800/50 rounded-xl mb-1.5">
-            <span className="w-2 h-2 rounded-full bg-red-500 shrink-0" />
-            <span className="text-xs font-medium text-red-200 truncate">
+          <div className="w-full flex items-center gap-2 px-2.5 py-1.5 bg-zinc-900 border border-zinc-700 rounded-xl mb-1.5">
+            <span className="w-2 h-2 rounded-full bg-zinc-100 shrink-0" />
+            <span className="text-xs font-medium text-zinc-200 truncate">
               Listening to voice... speak freely
             </span>
             <div className="flex-1" />
             <button
               type="button"
               onClick={toggleSpeechRecognition}
-              className="text-[11px] font-medium px-2 py-0.5 rounded-md bg-red-900/50 hover:bg-red-800/60 text-red-100 border border-red-700/60 transition-colors shrink-0"
+              className="text-[11px] font-medium px-2 py-0.5 rounded-md bg-zinc-800 hover:bg-zinc-700 text-zinc-100 border border-zinc-600 transition-colors shrink-0"
             >
               Finish Speaking
             </button>
           </div>
         )}
 
-        {/* Row 3 (Internal): Transcribing Indicator */}
+        {/* Row 3 (Internal): Transcribing Indicator (strict monochrome) */}
         {isTranscribing && (
           <div className="w-full flex items-center gap-2 px-2.5 py-1 bg-zinc-900 border border-zinc-700 rounded-xl mb-1.5">
-            <span className="w-2 h-2 rounded-full bg-amber-400 shrink-0" />
+            <span className="w-2 h-2 rounded-full bg-zinc-300 shrink-0" />
             <span className="text-xs font-medium text-zinc-200">
               LOT Voice is transcribing your audio...
             </span>
@@ -806,15 +806,26 @@ export const ChatInput: React.FC<ChatInputProps> = ({
           className="flex-1 bg-transparent border-0 resize-none text-zinc-100 placeholder-zinc-500 focus:outline-none focus:ring-0 text-[15px] sm:text-base leading-relaxed px-2 py-1 max-h-[160px] custom-scrollbar font-sans"
         />
 
-        {/* Right Action Icons: Microphone (LOT Voice) & Upward Arrow Send/Stop */}
-        <div className="flex items-center space-x-1 mb-0.5 shrink-0 ml-1">
+        {/* Right Action Icons: Thinking/Deep Analysis Dropdown, Microphone & Send/Stop */}
+        <div className="flex items-center space-x-1.5 mb-0.5 shrink-0 ml-1">
+          <select
+            aria-label="Reasoning mode"
+            value={deepResearch ? "deep_analysis" : "thinking"}
+            onChange={(e) => updateDeepResearch(e.target.value === "deep_analysis")}
+            className="bg-[#18181B] border border-zinc-800 hover:border-zinc-600 text-zinc-200 text-[11px] font-medium rounded-lg px-2 py-1 focus:outline-none focus:border-zinc-500 cursor-pointer"
+            title="Select Thinking or Deep Analysis mode"
+          >
+            <option value="thinking">Thinking</option>
+            <option value="deep_analysis">Deep Analysis</option>
+          </select>
+
           {/* Voice Input Button */}
           <button
             type="button"
             onClick={toggleSpeechRecognition}
             className={`p-1.5 rounded-lg transition-colors duration-150 ${
               isListening
-                ? "bg-red-700 text-white border border-red-500"
+                ? "bg-white text-black border border-zinc-300"
                 : "text-zinc-400 hover:text-white hover:bg-zinc-800/60"
             }`}
             title={isListening ? "Stop listening" : "Voice Input (Continuous)"}

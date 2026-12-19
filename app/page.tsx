@@ -1638,6 +1638,8 @@ export default function Home() {
             portableMemories,
             searchFocus: activeFocus,
             forceWebSearch: options?.forceWebSearch,
+            deepResearch: options?.deepResearch ?? deepResearch,
+            thinkingMode: (options?.deepResearch ?? deepResearch) ? "deep_analysis" : "thinking",
             editorialDiagram: options?.editorialDiagram,
             mcpConfig,
             stream: true,
@@ -2586,6 +2588,7 @@ export default function Home() {
             setAuthOpen(true);
           }}
           onLogout={handleSignOut}
+          onNewChat={handleNewChat}
         />
 
         {/* Main Cognitive & Super-Agent Workspace */}

@@ -64,7 +64,7 @@ const TECH_DOCS_OR_RELEASE_REGEX =
   /\b(nextjs|next\.js|react|typescript|javascript|python|rust|golang|docs|documentation|tutorial|highlights|features|changelog|release\s+notes|github|npm|api|sdk)\b/i;
 
 const LIVE_TICKER_REGEX =
-  /\b(price|rate|weather|score|stock|gold|usd|inr|bitcoin|btc|ethereum|eth|solana|sol|dogecoin|doge|crypto|temperature|forecast|live)\b/i;
+  /\b(price|rate|weather|score|stock|share|gold|silver|xau|xag|usd|inr|bitcoin|btc|ethereum|eth|solana|sol|dogecoin|doge|crypto|temperature|forecast|live|nasdaq|nyse|nifty|sensex|aapl|nvda|msft|tsla|googl|amzn|reliance|tcs|infy)\b/i;
 
 // 2. Short-TTL Edge Cache (3 minutes) to save API credits on repeated lookups
 const searchCache = new Map<string, { expires: number; data: SearchOutput }>();
@@ -761,6 +761,98 @@ async function fetchDirectLiveTickerSources(query: string): Promise<LiveSource[]
   }
 
   if (tasks.length === 0) return [];
+  // 4. Global Gold (PAXG-USD / PAXG-INR spot proxy) when gold/xau/bullion asked
+  if (/\b(gold|xau|bullion|24k|22k)\b/i.test(query)) {
+    tasks.push(
+      (async (): Promise<LiveSource | null> => {
+        try {
+          const [usdRes, inrRes] = await Promise.all([
+            fetch('https://api.coinbase.com/v2/prices/PAXG-USD/spot', {
+              signal: AbortSignal.timeout(3000),
+            }),
+            fetch('https://api.coinbase.com/v2/prices/PAXG-INR/spot', {
+              signal: AbortSignal.timeout(3000),
+            }),
+          ]);
+          const usdData = usdRes.ok ? await usdRes.json() : null;
+          const inrData = inrRes.ok ? await inrRes.json() : null;
+          const usdVal = Number(usdData?.data?.amount);
+          const inrVal = Number(inrData?.data?.amount);
+          if (!Number.isFinite(usdVal) || usdVal <= 0) return null;
+          const inrText =
+            Number.isFinite(inrVal) && inrVal > 0
+              ? ` | ₹${inrVal.toLocaleString('en-IN', { maximumFractionDigits: 0 })} INR / troy oz`
+              : '';
+          return {
+            title: 'Coinbase Live Gold Spot (XAU/PAXG 1 Troy Oz)',
+            url: 'https://www.coinbase.com/price/pax-gold',
+            snippet: `Gold Spot (1 troy oz / ~31.1035g): $${usdVal.toLocaleString('en-US', { maximumFractionDigits: 2 })} USD${inrText}.`,
+            publishedDate: new Date().toUTCString(),
+            domain: 'coinbase.com',
+            liveVerified: true,
+          };
+        } catch {
+          return null;
+        }
+      })()
+    );
+  }
+
+  // 5. Live Equity / Stock / Index Quotes via Yahoo Finance chart API
+  if (
+    /\b(stock|share|shares|equity|ticker|nasdaq|nyse|nifty|sensex|aapl|nvda|msft|tsla|googl|amzn|meta|reliance|tcs|infy)\b/i.test(
+      query
+    )
+  ) {
+    tasks.push(
+      (async (): Promise<LiveSource | null> => {
+        try {
+          const tickerMatch = query
+            .toUpperCase()
+            .match(/\b(AAPL|NVDA|MSFT|TSLA|GOOGL|AMZN|META|NFLX|AMD|RELIANCE\.NS|TCS\.NS|INFY\.NS)\b/);
+          let symbol = tickerMatch?.[1] || '';
+          if (!symbol) {
+            if (/\breliance\b/i.test(query)) symbol = 'RELIANCE.NS';
+            else if (/\btcs\b/i.test(query)) symbol = 'TCS.NS';
+            else if (/\binfy|infosys\b/i.test(query)) symbol = 'INFY.NS';
+            else if (/\bnifty\b/i.test(query)) symbol = '^NSEI';
+            else if (/\bsensex\b/i.test(query)) symbol = '^BSESN';
+            else if (/\bnasdaq\b/i.test(query)) symbol = '^IXIC';
+            else symbol = 'NVDA';
+          }
+          const res = await fetch(
+            `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?range=1d&interval=1d`,
+            {
+              headers: { 'User-Agent': 'Mozilla/5.0' },
+              signal: AbortSignal.timeout(3500),
+            }
+          );
+          if (!res.ok) return null;
+          const json = await res.json();
+          const meta = json?.chart?.result?.[0]?.meta;
+          const price = Number(meta?.regularMarketPrice);
+          const prevClose = Number(meta?.chartPreviousClose || meta?.previousClose);
+          if (!Number.isFinite(price) || price <= 0) return null;
+          const currency = meta?.currency || 'USD';
+          const changePct =
+            Number.isFinite(prevClose) && prevClose > 0
+              ? (((price - prevClose) / prevClose) * 100).toFixed(2)
+              : '0.00';
+          return {
+            title: `Yahoo Finance Live Quote — ${symbol}`,
+            url: `https://finance.yahoo.com/quote/${encodeURIComponent(symbol)}`,
+            snippet: `${symbol}: ${price.toLocaleString('en-US', { maximumFractionDigits: 2 })} ${currency} (${Number(changePct) >= 0 ? '+' : ''}${changePct}% vs prev close).`,
+            publishedDate: new Date().toUTCString(),
+            domain: 'finance.yahoo.com',
+            liveVerified: true,
+          };
+        } catch {
+          return null;
+        }
+      })()
+    );
+  }
+
   const settled = await Promise.allSettled(tasks);
   return settled
     .filter((r): r is PromiseFulfilledResult<LiveSource | null> => r.status === 'fulfilled')

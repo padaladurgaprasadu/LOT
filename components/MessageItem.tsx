@@ -20,6 +20,8 @@ import {
   ChevronRight,
   ChevronDown,
   ScanSearch,
+  Download,
+  FileText,
 } from "lucide-react";
 import katex from "katex";
 import { Message } from "@/lib/types";
@@ -484,7 +486,7 @@ export const MessageItem: React.FC<MessageItemProps> = ({
             className="p-1 text-white hover:text-zinc-300 rounded-md hover:bg-zinc-800/40 transition-all duration-150 active:scale-95"
             title="Copy prompt"
           >
-            {copied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5 text-white" />}
+            {copied ? <Check className="w-3.5 h-3.5 text-white" /> : <Copy className="w-3.5 h-3.5 text-white" />}
           </button>
           <button
             type="button"
@@ -938,7 +940,7 @@ export const MessageItem: React.FC<MessageItemProps> = ({
                           className="flex items-center space-x-1 text-zinc-300 hover:text-white px-2 py-1 rounded hover:bg-zinc-800/60 transition-all duration-150 active:scale-95 disabled:opacity-50"
                           title="Run code in LOT sandbox"
                         >
-                          <Play className={`w-3.5 h-3.5 ${isRunning ? "animate-spin text-amber-400" : "text-emerald-400"}`} />
+                          <Play className={`w-3.5 h-3.5 ${isRunning ? "animate-spin text-zinc-300" : "text-zinc-200"}`} />
                           <span className="text-[11px]">{isRunning ? "Running..." : "Run"}</span>
                         </button>
 
@@ -948,7 +950,7 @@ export const MessageItem: React.FC<MessageItemProps> = ({
                           className="flex items-center space-x-1 text-zinc-300 hover:text-white px-2 py-1 rounded hover:bg-zinc-800/60 transition-all duration-150 active:scale-95"
                           title="Run Strix static security audit"
                         >
-                          <ShieldAlert className="w-3.5 h-3.5 text-blue-400" />
+                          <ShieldAlert className="w-3.5 h-3.5 text-zinc-300" />
                           <span className="text-[11px]">Audit</span>
                         </button>
 
@@ -958,7 +960,7 @@ export const MessageItem: React.FC<MessageItemProps> = ({
                           className="flex items-center space-x-1 text-zinc-300 hover:text-white px-2 py-1 rounded hover:bg-zinc-800/60 transition-all duration-150 active:scale-95"
                           title="Copy code to clipboard"
                         >
-                          {copied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5 text-white" />}
+                          {copied ? <Check className="w-3.5 h-3.5 text-white" /> : <Copy className="w-3.5 h-3.5 text-white" />}
                           <span className="text-[11px]">{copied ? "Copied" : "Copy"}</span>
                         </button>
                       </div>
@@ -1085,7 +1087,7 @@ export const MessageItem: React.FC<MessageItemProps> = ({
                 }
               }}
               className={`p-1 rounded-md hover:bg-zinc-800/60 transition-colors ${
-                liked === true ? "text-emerald-400" : "text-zinc-400 hover:text-white"
+                liked === true ? "text-white bg-white/10" : "text-zinc-400 hover:text-white"
               }`}
               title="Good response (save verified pattern)"
             >
@@ -1100,12 +1102,56 @@ export const MessageItem: React.FC<MessageItemProps> = ({
                 }
               }}
               className={`p-1 rounded-md hover:bg-zinc-800/60 transition-colors ${
-                liked === false ? "text-red-400" : "text-zinc-400 hover:text-white"
+                liked === false ? "text-white bg-white/10" : "text-zinc-400 hover:text-white"
               }`}
               title="Bad response"
             >
               <ThumbsDown className="w-3.5 h-3.5" />
             </button>
+            {!isStreaming && normalizedContent && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const blob = new Blob([normalizedContent], { type: "text/markdown;charset=utf-8" });
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement("a");
+                    a.href = url;
+                    a.download = `lot-response-${Date.now()}.md`;
+                    a.click();
+                    URL.revokeObjectURL(url);
+                  }}
+                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[11px] font-medium text-zinc-400 hover:text-white hover:bg-zinc-800/60 transition-colors"
+                  title="Download Markdown (.md)"
+                >
+                  <Download className="w-3 h-3" />
+                  <span>.md</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const win = window.open("", "_blank", "width=860,height=720");
+                    if (win) {
+                      const escaped = normalizedContent
+                        .replace(/&/g, "&amp;")
+                        .replace(/</g, "&lt;")
+                        .replace(/>/g, "&gt;");
+                      win.document.write(
+                        `<!doctype html><html><head><title>LOT AI Export</title><style>body{font-family:system-ui,sans-serif;max-width:760px;margin:40px auto;padding:0 20px;color:#111;line-height:1.6;}pre{white-space:pre-wrap;font-family:inherit;}</style></head><body><pre>${escaped}</pre></body></html>`
+                      );
+                      win.document.close();
+                      win.focus();
+                      win.print();
+                    }
+                  }}
+                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[11px] font-medium text-zinc-400 hover:text-white hover:bg-zinc-800/60 transition-colors"
+                  title="Export PDF (.pdf)"
+                >
+                  <FileText className="w-3 h-3" />
+                  <span>.pdf</span>
+                </button>
+              </>
+            )}
             {onReviewMessage && !isStreaming && (
               <button
                 type="button"

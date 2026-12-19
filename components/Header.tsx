@@ -1,7 +1,7 @@
 "use client";
 
-import React from "react";
-import { PanelLeft, Code2, Eye, LogOut } from "lucide-react";
+import React, { useState, useRef, useEffect } from "react";
+import { PanelLeft, Code2, Eye, LogOut, SquarePen, FileText } from "lucide-react";
 import { LotUser } from "@/lib/authClient";
 
 interface HeaderProps {
@@ -14,6 +14,7 @@ interface HeaderProps {
   user?: LotUser | null;
   onOpenAuth?: () => void;
   onLogout?: () => void;
+  onNewChat?: () => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -25,8 +26,21 @@ export const Header: React.FC<HeaderProps> = ({
   theme = "dark",
   user,
   onLogout,
+  onNewChat,
 }) => {
   const isLight = theme === "light";
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const onOutside = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setMenuOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", onOutside);
+    return () => document.removeEventListener("mousedown", onOutside);
+  }, []);
 
   return (
     <header
@@ -104,6 +118,53 @@ export const Header: React.FC<HeaderProps> = ({
             <span>Sign out</span>
           </button>
         )}
+        <div className="relative" ref={menuRef}>
+          <button
+            type="button"
+            onClick={() => setMenuOpen((v) => !v)}
+            aria-label="More options"
+            className={`p-1.5 rounded-lg border transition-colors ${
+              isLight
+                ? "bg-black/[0.04] border-black/10 text-zinc-700 hover:text-black"
+                : "bg-white/[0.04] border-white/10 text-zinc-300 hover:text-white hover:border-white/25"
+            }`}
+            title="More options"
+          >
+            <svg className="w-4 h-4" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <circle cx="5" cy="12" r="1.75" />
+              <circle cx="12" cy="12" r="1.75" />
+              <circle cx="19" cy="12" r="1.75" />
+            </svg>
+          </button>
+          {menuOpen && (
+            <div className="absolute right-0 mt-1.5 w-44 rounded-xl border border-zinc-800 bg-[#121215] py-1 z-50">
+              {onNewChat && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onNewChat();
+                    setMenuOpen(false);
+                  }}
+                  className="w-full flex items-center gap-2 px-3 py-1.5 text-xs text-zinc-300 hover:text-white hover:bg-white/[0.06] text-left"
+                >
+                  <SquarePen className="w-3.5 h-3.5" />
+                  <span>New Chat</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setMenuOpen(false);
+                  window.print();
+                }}
+                className="w-full flex items-center gap-2 px-3 py-1.5 text-xs text-zinc-300 hover:text-white hover:bg-white/[0.06] text-left"
+              >
+                <FileText className="w-3.5 h-3.5" />
+                <span>Print / Save PDF</span>
+              </button>
+            </div>
+          )}
+        </div>
       </div>
     </header>
   );

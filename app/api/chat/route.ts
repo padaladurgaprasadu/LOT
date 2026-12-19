@@ -381,6 +381,7 @@ export interface ChatApiRequest {
   enableGrounding?: boolean;
   forceWebSearch?: boolean;
   deepResearch?: boolean;
+  thinkingMode?: "thinking" | "deep_analysis";
   searchFocus?: SearchFocusMode;
   portableMemories?: string[];
   stream?: boolean;
@@ -813,6 +814,32 @@ ADDITIONAL RESPONSE & CITATION RULES:
       ? `${masterSystemPrompt}\n\n[USER CUSTOM INSTRUCTION]:\n${body.customPrompt}`
       : masterSystemPrompt;
 
+    const isDeepAnalysisMode =
+      body.thinkingMode === "deep_analysis" || body.deepResearch === true;
+    const isPlaceTravelPrompt =
+      !/\b(typescript|javascript|python|rust|react|next\.js|sql|algorithm|binary\s*search|refactor|bug|stack\s*trace|code)\b/i.test(
+        query
+      ) &&
+      /\b(tirupati|temple|city|place|visit|travel|tourism|attractions|airport|train|station|hotel|resort|accommodation|things to do|trekking|darshan|pooja)\b/i.test(
+        query
+      );
+
+    const modeDirectives: string[] = [];
+    if (isPlaceTravelPrompt) {
+      modeDirectives.push(
+        `[PLACE & TRAVEL ENRICHMENT]: When answering about a city, temple, landmark, or travel destination, include clearly structured sections for:\n- Nearby Attractions\n- Opening & Closing Times (verify or note seasonal/darshan hours clearly)\n- Nearest Airport & Train Stations + Accommodation options\n- Things to Do (e.g., darshan/pooja, trekking, sightseeing, local experiences)`
+      );
+    }
+    if (isDeepAnalysisMode) {
+      modeDirectives.push(
+        `[DEEP ANALYSIS MODE]: Reason rigorously step-by-step like an expert human engineer/researcher. Never guess or fabricate figures, APIs, or URLs; ground every factual claim in verified context or clearly state uncertainty.`
+      );
+    }
+    const enrichedBasePrompt =
+      modeDirectives.length > 0
+        ? `${baseSystemPrompt}\n\n${modeDirectives.join("\n\n")}`
+        : baseSystemPrompt;
+
     // Intent-Driven Domain Agent Specialization (strictly gated so casual Q&A isn't hijacked):
     let domainDirective = "";
     try {
@@ -1026,7 +1053,7 @@ STRICT CITATION & ACCURACY RULES:
       }
 
       const fullSystemPrompt =
-        baseSystemPrompt +
+        enrichedBasePrompt +
         domainDirective +
         groundingSystemContent +
         attachmentContextBlock +
@@ -1082,7 +1109,8 @@ STRICT CITATION & ACCURACY RULES:
       const isDeepIntent =
         intentClassification.intent === "ACADEMIC_RESEARCH" ||
         intentClassification.requiresWebSearch === true ||
-        body.deepResearch === true;
+        body.deepResearch === true ||
+        body.thinkingMode === "deep_analysis";
 
       const modeCandidates = hasImageAttachment
         ? [

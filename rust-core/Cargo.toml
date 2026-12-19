@@ -1,20 +1,12 @@
 [package]
-name = "lot-ai-rust-core"
-version = "0.2.0"
+name = "lot_rust_core"
+version = "0.1.0"
 edition = "2021"
-license = "MIT"
-description = "LOT AI — High-performance Rust backend (Direct NVIDIA NIM, 25ms Qdrant 3-stage RAG, CAG, ACP, MCP, HITL, SearXNG, Cross-Device Sync; zero LiteLLM, zero Ollama)"
+description = "High-speed Rust core for LOT AI: token/KV-cache budgeting, PII/secret redaction, and safe query routing."
+
+[lib]
+name = "lot_rust_core"
+crate-type = ["rlib"]
 
 [dependencies]
-axum = "0.8"
-tokio = { version = "1", features = ["full"] }
-reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls"] }
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-tower-http = { version = "0.6", features = ["cors", "trace"] }
-futures-util = "0.3"
-dotenvy = "0.15"
-tracing = "0.1"
-tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-uuid = { version = "1", features = ["v4", "serde"] }
-sqlx = { version = "0.8", features = ["runtime-tokio", "tls-rustls", "postgres", "uuid", "chrono"] }
+serde = { version = "1.0", features = ["derive"] }
