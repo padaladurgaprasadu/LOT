@@ -251,36 +251,18 @@ export function AuthModal({
             className="w-9 h-9 object-contain shrink-0"
           />
           <span className="text-base font-semibold tracking-tight text-white">LOT AI</span>
-          <span className="text-xs font-mono text-zinc-500">LOTai.in</span>
         </div>
 
-        <div className="max-w-lg space-y-5">
+        <div className="max-w-lg">
           <p className="text-[11px] font-mono uppercase tracking-[0.22em] text-zinc-500">
             PRECISION INTELLIGENCE · ZERO NOISE
           </p>
-          <h1 className="text-3xl xl:text-4xl font-semibold tracking-tight leading-tight text-white">
+          <h1 className="mt-4 text-3xl xl:text-4xl font-semibold tracking-tight leading-tight text-white">
             Engineered for clarity, verified facts, and zero data leakage.
           </h1>
-          <p className="text-sm leading-relaxed text-zinc-400">
-            Rust core orchestration, bounded agent loops, strict input/output guardrails, and
-            tenant-isolated memory—wrapped in a calm monochrome workspace.
-          </p>
         </div>
 
-        <div className="grid grid-cols-3 gap-6 pt-6 border-t border-zinc-900">
-          <div>
-            <div className="text-sm font-mono font-semibold text-white">25ms</div>
-            <div className="text-xs text-zinc-500 mt-0.5">Tenant RAG</div>
-          </div>
-          <div>
-            <div className="text-sm font-mono font-semibold text-white">0%</div>
-            <div className="text-xs text-zinc-500 mt-0.5">Chromatic Noise</div>
-          </div>
-          <div>
-            <div className="text-sm font-mono font-semibold text-white">RLS + PKCE</div>
-            <div className="text-xs text-zinc-500 mt-0.5">Fail-Closed Auth</div>
-          </div>
-        </div>
+        <div />
       </div>
 
       {/* Right Strict Auth Panel */}
@@ -301,16 +283,15 @@ export function AuthModal({
           <div className="flex lg:hidden items-center gap-2.5 mb-8 select-none">
             <img src="/lot-logo.png" alt="LOT Logo" className="w-8 h-8 object-contain" />
             <span className="text-base font-semibold tracking-tight text-white">LOT AI</span>
-            <span className="text-xs font-mono text-zinc-500">LOTai.in</span>
           </div>
 
           <div className="mb-6">
             <h2 className="text-xl font-semibold tracking-tight text-white">
               {mode === "login" ? "Sign in to LOT AI" : "Create your LOT AI account"}
             </h2>
-            <p className="mt-1 text-xs text-zinc-500">
-              {reasonMessage || "Supabase Auth · PKCE · Strict Session Isolation"}
-            </p>
+            {reasonMessage && (
+              <p className="mt-1 text-xs text-zinc-500">{reasonMessage}</p>
+            )}
           </div>
 
           {/* Minimal Underlined Tabs */}
@@ -456,15 +437,10 @@ export function AuthModal({
               </p>
             )}
 
-            <div className="flex items-center justify-between pt-1 text-[11px] font-mono text-zinc-500">
-              <span>Strict Email + Password Auth</span>
-              <span>HttpOnly JWT</span>
-            </div>
-
             <button
               type="submit"
               disabled={loading}
-              className="w-full rounded-xl bg-white py-2.5 text-xs font-semibold text-black hover:bg-zinc-200 disabled:opacity-50 transition active:scale-[0.99]"
+              className="mt-2 w-full rounded-xl bg-white py-2.5 text-xs font-semibold text-black hover:bg-zinc-200 disabled:opacity-50 transition active:scale-[0.99]"
             >
               {loading ? "Please wait..." : "Continue"}
             </button>
