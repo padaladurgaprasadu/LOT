@@ -118,10 +118,10 @@ export const Header: React.FC<HeaderProps> = ({
             onClick={() => setMenuOpen((v) => !v)}
             aria-label="More options"
             aria-expanded={menuOpen}
-            className={`min-h-[44px] min-w-[44px] sm:min-h-[36px] sm:min-w-[36px] flex items-center justify-center rounded-lg border transition-colors ${
+            className={`min-h-[44px] min-w-[44px] sm:min-h-[36px] sm:min-w-[36px] inline-flex items-center justify-center bg-transparent border-0 transition-colors ${
               isLight
-                ? "bg-black/[0.04] border-black/10 text-zinc-700 hover:text-black"
-                : "bg-white/[0.04] border-white/10 text-zinc-300 hover:text-white hover:border-white/25"
+                ? "text-zinc-600 hover:text-black"
+                : "text-zinc-400 hover:text-white"
             }`}
             title="More options"
           >
