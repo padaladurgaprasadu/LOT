@@ -38,8 +38,17 @@ export const Header: React.FC<HeaderProps> = ({
         setMenuOpen(false);
       }
     };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setMenuOpen(false);
+      }
+    };
     document.addEventListener("mousedown", onOutside);
-    return () => document.removeEventListener("mousedown", onOutside);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onOutside);
+      document.removeEventListener("keydown", onKeyDown);
+    };
   }, []);
 
   return (
@@ -103,27 +112,13 @@ export const Header: React.FC<HeaderProps> = ({
             <Eye className="w-3.5 h-3.5" />
           </button>
         )}
-        {user && onLogout && (
-          <button
-            type="button"
-            onClick={onLogout}
-            className={`inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-1 rounded-lg border text-[11px] sm:text-xs font-medium transition-colors ${
-              isLight
-                ? "bg-black/[0.04] border-black/10 text-zinc-700 hover:text-black hover:bg-black/[0.08]"
-                : "bg-white/[0.04] border-white/10 text-zinc-300 hover:text-white hover:border-white/25 hover:bg-white/[0.08]"
-            }`}
-            title="Sign out"
-          >
-            <LogOut className="w-3.5 h-3.5" />
-            <span>Sign out</span>
-          </button>
-        )}
         <div className="relative" ref={menuRef}>
           <button
             type="button"
             onClick={() => setMenuOpen((v) => !v)}
             aria-label="More options"
-            className={`p-1.5 rounded-lg border transition-colors ${
+            aria-expanded={menuOpen}
+            className={`min-h-[44px] min-w-[44px] sm:min-h-[36px] sm:min-w-[36px] flex items-center justify-center rounded-lg border transition-colors ${
               isLight
                 ? "bg-black/[0.04] border-black/10 text-zinc-700 hover:text-black"
                 : "bg-white/[0.04] border-white/10 text-zinc-300 hover:text-white hover:border-white/25"
@@ -137,7 +132,7 @@ export const Header: React.FC<HeaderProps> = ({
             </svg>
           </button>
           {menuOpen && (
-            <div className="absolute right-0 mt-1.5 w-44 rounded-xl border border-zinc-800 bg-[#121215] py-1 z-50">
+            <div className="absolute right-0 mt-1.5 w-48 rounded-xl border border-zinc-800 bg-[#121215] py-1 z-50">
               {onNewChat && (
                 <button
                   type="button"
@@ -145,7 +140,7 @@ export const Header: React.FC<HeaderProps> = ({
                     onNewChat();
                     setMenuOpen(false);
                   }}
-                  className="w-full flex items-center gap-2 px-3 py-1.5 text-xs text-zinc-300 hover:text-white hover:bg-white/[0.06] text-left"
+                  className="w-full min-h-[44px] sm:min-h-[36px] flex items-center gap-2.5 px-3 py-2 text-xs text-zinc-300 hover:text-white hover:bg-white/[0.06] text-left"
                 >
                   <SquarePen className="w-3.5 h-3.5" />
                   <span>New Chat</span>
@@ -157,11 +152,24 @@ export const Header: React.FC<HeaderProps> = ({
                   setMenuOpen(false);
                   window.print();
                 }}
-                className="w-full flex items-center gap-2 px-3 py-1.5 text-xs text-zinc-300 hover:text-white hover:bg-white/[0.06] text-left"
+                className="w-full min-h-[44px] sm:min-h-[36px] flex items-center gap-2.5 px-3 py-2 text-xs text-zinc-300 hover:text-white hover:bg-white/[0.06] text-left"
               >
                 <FileText className="w-3.5 h-3.5" />
                 <span>Print / Save PDF</span>
               </button>
+              {user && onLogout && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    onLogout();
+                  }}
+                  className="w-full min-h-[44px] sm:min-h-[36px] flex items-center gap-2.5 px-3 py-2 text-xs text-zinc-300 hover:text-white hover:bg-white/[0.06] text-left border-t border-zinc-800/80"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  <span>Sign out</span>
+                </button>
+              )}
             </div>
           )}
         </div>
