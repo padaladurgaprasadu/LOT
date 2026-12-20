@@ -48,6 +48,11 @@ import { buildInfiniteContext } from "@/lib/contextManager";
 import { prepareInfiniteWindowSync } from "@/lib/intelligence/contextCompactor";
 import { buildSystem2VerifyRefineDirective } from "@/lib/intelligence/system2Engine";
 import { resolveAgencyPersona } from "@/lib/intelligence/agencyCatalog";
+import {
+  evaluateUserPrompt,
+  isHealthOrSafetyQuery,
+  buildAccuracyAndSafetyDirective,
+} from "@/lib/intelligence/safetyGuardrails";
 import { AgentId, planAgentSwarmPipeline, LOT_DOMAIN_AGENTS } from "@/lib/lotSwarmOrchestrator";
 import { executeInstantWebSearch, LiveSource } from "@/lib/liveWebSearch";
 import { rewriteSearchQuery } from "@/lib/queryRewriter";
@@ -520,6 +525,21 @@ export async function POST(req: Request): Promise<Response> {
 
     const intentClassification: IntentClassification = classifyQueryIntent(query, mode);
 
+    // 3b. Pre-routing Safety, Crisis Helpline & Sexual/Under-18/Porn Gate
+    const safetyDecision = evaluateUserPrompt(query);
+    if (safetyDecision.kind !== "Allow") {
+      return NextResponse.json(
+        {
+          message: safetyDecision.message,
+          intent: intentClassification.intent,
+          modelUsed: "lot-safety-guardrail",
+          provider: "local-guardrail",
+          searchResults: [],
+        },
+        { status: 200, headers: rateHeaders }
+      );
+    }
+
     const nimPool = getNimApiKeyPool();
     const apiKey = nimPool[0];
     const openaiClient = apiKey
@@ -827,7 +847,9 @@ ADDITIONAL RESPONSE & CITATION RULES:
         query
       );
 
-    const modeDirectives: string[] = [];
+    const modeDirectives: string[] = [
+      buildAccuracyAndSafetyDirective(isHealthOrSafetyQuery(query)),
+    ];
     if (isPlaceTravelPrompt) {
       modeDirectives.push(
         `[PLACE & TRAVEL ENRICHMENT]: When answering about a city, temple, landmark, or travel destination, include clearly structured sections for:\n- Nearby Attractions\n- Opening & Closing Times (verify or note seasonal/darshan hours clearly)\n- Nearest Airport & Train Stations + Accommodation options\n- Things to Do (e.g., darshan/pooja, trekking, sightseeing, local experiences)`

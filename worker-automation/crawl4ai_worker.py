@@ -18,8 +18,20 @@ class ScrapeRequest(BaseModel):
     max_chars: int = 4000
 
 
+BLOCKED_ADULT_DOMAINS = (
+    "pornhub.com", "xvideos.com", "xnxx.com", "xhamster.com", "redtube.com",
+    "youporn.com", "onlyfans.com", "chaturbate.com", "stripchat.com",
+    "bongacams.com", "brazzers.com", "spankbang.com", "eporner.com",
+    "rule34.xxx", "nhentai.net", "hanime.tv",
+)
+BLOCKED_ADULT_TLDS = (".xxx", ".porn", ".sex", ".adult", ".cam")
+
+
 def validate_public_url(raw_url: str) -> str:
     parsed = urlparse(raw_url)
+    host_l = (parsed.hostname or "").lower()
+    if any(d in host_l for d in BLOCKED_ADULT_DOMAINS) or host_l.endswith(BLOCKED_ADULT_TLDS):
+        raise HTTPException(status_code=403, detail="Blocked: adult/pornographic websites are restricted in LOT AI")
     if parsed.scheme not in ("http", "https") or not parsed.hostname:
         raise HTTPException(status_code=400, detail="Only http/https URLs are permitted")
     try:

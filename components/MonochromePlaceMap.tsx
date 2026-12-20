@@ -23,21 +23,10 @@ function latLonToTileFloat(lat: number, lon: number, zoom: number) {
   return { xFloat, yFloat, n };
 }
 
-function getTileUrl(provider: number, z: number, x: number, y: number): string {
-  const sub = ["a", "b", "c", "d"][(x + y) & 3];
-  if (provider === 0) {
-    // CARTO Dark Matter — native dark monochrome raster tiles, zero API key, no iframe
-    return `https://${sub}.basemaps.cartocdn.com/dark_all/${z}/${x}/${y}@2x.png`;
-  }
-  // OpenStreetMap standard raster tiles fallback (styled monochrome via CSS)
-  return `https://tile.openstreetmap.org/${z}/${x}/${y}.png`;
-}
-
 export function MonochromePlaceMap({ place }: { place: PlaceMapData }) {
   const [zoom, setZoom] = useState(13);
   const [pan, setPan] = useState({ x: 0, y: 0 });
-  const [provider, setProvider] = useState(0);
-  const [offlineFallback, setOfflineFallback] = useState(false);
+  const [hiddenTiles, setHiddenTiles] = useState<Record<string, boolean>>({});
   const dragRef = useRef<{
     active: boolean;
     startX: number;
@@ -64,7 +53,7 @@ export function MonochromePlaceMap({ place }: { place: PlaceMapData }) {
     if (ty < 0 || ty >= n) continue;
     for (let dx = -2; dx <= 2; dx++) {
       const tx = (((centerTileX + dx) % n) + n) % n;
-      tiles.push({ key: `${provider}-${zoom}-${tx}-${ty}`, dx, dy, x: tx, y: ty });
+      tiles.push({ key: `${zoom}-${tx}-${ty}`, dx, dy, x: tx, y: ty });
     }
   }
 
@@ -91,13 +80,7 @@ export function MonochromePlaceMap({ place }: { place: PlaceMapData }) {
     dragRef.current.active = false;
   };
 
-  const handleTileError = () => {
-    if (provider === 0) {
-      setProvider(1);
-    } else {
-      setOfflineFallback(true);
-    }
-  };
+  const allFailed = tiles.length > 0 && tiles.every((t) => hiddenTiles[t.key]);
 
   const osmUrl = `https://www.openstreetmap.org/?mlat=${place.lat}&mlon=${place.lon}#map=${zoom}/${place.lat}/${place.lon}`;
   const googleDirUrl =
@@ -114,30 +97,27 @@ export function MonochromePlaceMap({ place }: { place: PlaceMapData }) {
         onPointerCancel={handlePointerUp}
         aria-label={`Interactive map of ${place.name}`}
       >
-        {!offlineFallback ? (
+        {!allFailed ? (
           <div className="absolute inset-0 pointer-events-none">
-            {tiles.map((t) => (
-              <img
-                key={t.key}
-                src={getTileUrl(provider, zoom, t.x, t.y)}
-                alt=""
-                draggable={false}
-                referrerPolicy="no-referrer"
-                onError={handleTileError}
-                style={{
-                  position: "absolute",
-                  width: `${TILE_SIZE}px`,
-                  height: `${TILE_SIZE}px`,
-                  left: `calc(50% - ${offsetX}px + ${t.dx * TILE_SIZE + pan.x}px)`,
-                  top: `calc(50% - ${offsetY}px + ${t.dy * TILE_SIZE + pan.y}px)`,
-                }}
-                className={
-                  provider === 0
-                    ? "grayscale contrast-110"
-                    : "grayscale invert-[0.92] contrast-90"
-                }
-              />
-            ))}
+            {tiles.map((t) =>
+              hiddenTiles[t.key] ? null : (
+                <img
+                  key={t.key}
+                  src={`/api/map-tile/${zoom}/${t.x}/${t.y}`}
+                  alt=""
+                  draggable={false}
+                  onError={() => setHiddenTiles((prev) => ({ ...prev, [t.key]: true }))}
+                  style={{
+                    position: "absolute",
+                    width: `${TILE_SIZE}px`,
+                    height: `${TILE_SIZE}px`,
+                    left: `calc(50% - ${offsetX}px + ${t.dx * TILE_SIZE + pan.x}px)`,
+                    top: `calc(50% - ${offsetY}px + ${t.dy * TILE_SIZE + pan.y}px)`,
+                  }}
+                  className="grayscale contrast-110"
+                />
+              )
+            )}
           </div>
         ) : (
           <div

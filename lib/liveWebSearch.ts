@@ -17,6 +17,7 @@ import {
   verifyAndDeduplicateSources,
 } from './intelligence/policyGuard';
 import { getDistributedJsonCache, setDistributedJsonCache } from './cache';
+import { isBlockedAdultDomain } from './intelligence/safetyGuardrails';
 import { compressSnippetsForQuery } from './intelligence/contextCompressor';
 import { rerankPassages } from './intelligence/reranker';
 
@@ -923,6 +924,13 @@ export async function executeInstantWebSearch(
   query: string,
   options: SearchOptions = {}
 ): Promise<SearchOutput> {
+  if (isBlockedAdultDomain(query)) {
+    return {
+      sources: [],
+      contextPrompt: '',
+      provider: 'none',
+    };
+  }
   const focus = options.focus || 'all';
   const cacheKey = `lot:web:${focus}:${query.trim().toLowerCase()}`;
   const cached = searchCache.get(cacheKey);

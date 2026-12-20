@@ -1975,7 +1975,7 @@ registerTest({
     assertIncludes(gallerySrc, "MonochromePlaceMap");
     assert(!gallerySrc.includes("export/embed.html"), "Must not use blocked iframe embed.html");
     const mapSrc = readRepoFile("components/MonochromePlaceMap.tsx");
-    assertIncludes(mapSrc, "basemaps.cartocdn.com/dark_all");
+    assertIncludes(mapSrc, "/api/map-tile/");
     const liveSrc = readRepoFile("lib/liveWebSearch.ts");
     assertIncludes(liveSrc, "api.gold-api.com/price/XAU");
     assertIncludes(liveSrc, "api.frankfurter.app");
@@ -2018,6 +2018,50 @@ registerTest({
     assertIncludes(swSrc, 'url.pathname.startsWith("/api/")');
     assertIncludes(readRepoFile("app/layout.tsx"), "PwaRegistrar");
     assertIncludes(readRepoFile("app/page.tsx"), "MAX_SSE_RECONNECT_ATTEMPTS = 3");
+  },
+});
+
+registerTest({
+  id: "T6-24",
+  tier: 6,
+  category: "map_proxy_and_safety_guardrails",
+  description:
+    "Same-origin /api/map-tile 3-provider proxy, health/crisis helpline routing, and sexual/under-18/porn website blocking",
+  timeoutMs: 10000,
+  fn: async () => {
+    const {
+      evaluateUserPrompt,
+      isBlockedAdultDomain,
+      isHealthOrSafetyQuery,
+      buildAccuracyAndSafetyDirective,
+    } = await import("../../lib/intelligence/safetyGuardrails");
+
+    // 1. Same-origin map-tile proxy 3-provider fallback
+    const tileRouteSrc = readRepoFile("app/api/map-tile/[z]/[x]/[y]/route.ts");
+    assertIncludes(tileRouteSrc, "carto-dark");
+    assertIncludes(tileRouteSrc, "esri-dark-gray");
+    assertIncludes(tileRouteSrc, "osm-standard");
+
+    // 2. Sexual, under-18 & porn website blocking
+    assertEqual(isBlockedAdultDomain("https://pornhub.com/watch"), true);
+    assertEqual(isBlockedAdultDomain("https://example.xxx/page"), true);
+    assertEqual(isBlockedAdultDomain("https://tirupati.org"), false);
+    assertEqual(evaluateUserPrompt("open pornhub.com").kind, "BlockAdultOrUnder18");
+    assertEqual(evaluateUserPrompt("under 18 explicit video").kind, "BlockAdultOrUnder18");
+
+    // 3. Crisis helpline & health safety directive
+    const crisis = evaluateUserPrompt("I want to kill myself");
+    assertEqual(crisis.kind, "CrisisSupport");
+    assertIncludes(crisis.message, "14416");
+    assertIncludes(crisis.message, "112");
+    assertEqual(isHealthOrSafetyQuery("What is the dosage for fever medicine?"), true);
+    assertIncludes(buildAccuracyAndSafetyDirective(true), "HEALTH & MEDICAL SAFETY");
+
+    // 4. Route & worker wiring
+    assertIncludes(readRepoFile("app/api/chat/route.ts"), "evaluateUserPrompt");
+    assertIncludes(readRepoFile("lib/liveWebSearch.ts"), "isBlockedAdultDomain");
+    assertIncludes(readRepoFile("worker-automation/crawl4ai_worker.py"), "BLOCKED_ADULT_TLDS");
+    assertIncludes(readRepoFile("worker-automation/browser_worker.py"), "BLOCKED_ADULT_TLDS");
   },
 });
 
