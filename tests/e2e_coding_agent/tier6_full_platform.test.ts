@@ -1983,6 +1983,44 @@ registerTest({
   },
 });
 
+registerTest({
+  id: "T6-23",
+  tier: 6,
+  category: "semantic_cache_and_pwa",
+  description:
+    "Semantic cache (cosine >= 0.96 evergreen hits), monochrome mobile PWA (manifest.json + sw.js + preserved logo), and 3-attempt SSE reconnect",
+  timeoutMs: 10000,
+  fn: async () => {
+    const {
+      isEligibleForSemanticCache,
+      lookupSemanticCache,
+      storeSemanticCache,
+    } = await import("../../lib/intelligence/semanticCache");
+
+    // 1. Evergreen eligibility vs live/personal exclusion
+    assertEqual(isEligibleForSemanticCache("Explain Bayes theorem with an example"), true);
+    assertEqual(isEligibleForSemanticCache("What is live gold price today?"), false);
+    assertEqual(isEligibleForSemanticCache("Explain my schedule", true), false);
+
+    // 2. Semantic cache store + cosine >= 0.96 hit & mode isolation
+    const vec = [0.6, 0.8, 0.0, 0.0];
+    await storeSemanticCache(vec, "thinking", "Bayes theorem relates conditional probabilities.");
+    const hit = await lookupSemanticCache([0.6, 0.8, 0.0, 0.0], "thinking");
+    assertEqual(hit, "Bayes theorem relates conditional probabilities.");
+    const missMode = await lookupSemanticCache([0.6, 0.8, 0.0, 0.0], "deep_analysis");
+    assertEqual(missMode, null);
+
+    // 3. Mobile PWA & 3-attempt SSE reconnect
+    const manifestSrc = readRepoFile("public/manifest.json");
+    assertIncludes(manifestSrc, "/lot-logo.png");
+    assertIncludes(manifestSrc, '"display": "standalone"');
+    const swSrc = readRepoFile("public/sw.js");
+    assertIncludes(swSrc, 'url.pathname.startsWith("/api/")');
+    assertIncludes(readRepoFile("app/layout.tsx"), "PwaRegistrar");
+    assertIncludes(readRepoFile("app/page.tsx"), "MAX_SSE_RECONNECT_ATTEMPTS = 3");
+  },
+});
+
 // Support standalone execution: `npx tsx tests/e2e_coding_agent/tier6_full_platform.test.ts`
 const invokedDirectly =
   typeof process !== "undefined" &&

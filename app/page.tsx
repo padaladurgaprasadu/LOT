@@ -1646,18 +1646,38 @@ export default function Home() {
             stream: true,
           };
 
-      // Connect to unified /api/chat or specialized /api/agent
+      // Connect to unified /api/chat or specialized /api/agent with 3-attempt automatic SSE reconnect
       const authHeaders = await getAuthHeaders();
-      const response = await fetch(endpoint, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "Accept": "text/event-stream, application/json",
-          ...authHeaders,
-        },
-        body: JSON.stringify(requestBody),
-        signal: controller.signal,
-      });
+      const MAX_SSE_RECONNECT_ATTEMPTS = 3;
+      let response: Response | null = null;
+      let lastFetchErr: unknown = null;
+      for (let attempt = 1; attempt <= MAX_SSE_RECONNECT_ATTEMPTS; attempt++) {
+        try {
+          const res = await fetch(endpoint, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "Accept": "text/event-stream, application/json",
+              ...authHeaders,
+            },
+            body: JSON.stringify(requestBody),
+            signal: controller.signal,
+          });
+          if (res.status < 500 || attempt === MAX_SSE_RECONNECT_ATTEMPTS) {
+            response = res;
+            break;
+          }
+        } catch (fetchErr: any) {
+          lastFetchErr = fetchErr;
+          if (fetchErr?.name === "AbortError" || controller.signal.aborted || attempt === MAX_SSE_RECONNECT_ATTEMPTS) {
+            throw fetchErr;
+          }
+        }
+        await new Promise((r) => setTimeout(r, 350 * attempt));
+      }
+      if (!response) {
+        throw lastFetchErr instanceof Error ? lastFetchErr : new Error("Failed to connect to LOT stream");
+      }
 
       if (response.status === 401) {
         const errJson = await response.json().catch(() => ({}));
