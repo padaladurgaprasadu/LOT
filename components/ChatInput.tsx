@@ -152,6 +152,7 @@ export const ChatInput: React.FC<ChatInputProps> = ({
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const plusMenuRef = useRef<HTMLDivElement>(null);
+  const thinkingMenuRef = useRef<HTMLDivElement>(null);
   const recognitionRef = useRef<any>(null);
   const isListeningRef = useRef<boolean>(false);
   const baseInputRef = useRef<string>("");
@@ -186,6 +187,9 @@ export const ChatInput: React.FC<ChatInputProps> = ({
     function handleClickOutside(event: MouseEvent) {
       if (plusMenuRef.current && !plusMenuRef.current.contains(event.target as Node)) {
         setPlusMenuOpen(false);
+      }
+      if (thinkingMenuRef.current && !thinkingMenuRef.current.contains(event.target as Node)) {
+        setThinkingMenuOpen(false);
       }
     }
     document.addEventListener("mousedown", handleClickOutside);
@@ -809,7 +813,7 @@ export const ChatInput: React.FC<ChatInputProps> = ({
 
         {/* Right Action Icons: Thinking/Deep Analysis Dropdown, Microphone & Send/Stop */}
         <div className="flex items-center space-x-1.5 mb-0.5 shrink-0 ml-1">
-          <div className="relative">
+          <div className="relative" ref={thinkingMenuRef}>
             <button
               type="button"
               aria-label="Reasoning mode"

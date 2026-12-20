@@ -326,7 +326,7 @@ export function LotAgentIDE({
   ).length;
 
   return (
-    <div className="w-full lg:w-[50%] xl:w-[52%] h-full pt-[60px] border-l border-zinc-800/80 bg-[#09090b] flex flex-col text-zinc-100 select-none overflow-hidden shrink-0">
+    <div className="fixed inset-0 z-40 lg:static lg:inset-auto w-full lg:w-[50%] xl:w-[52%] h-full pt-[56px] lg:pt-[60px] border-l border-zinc-800/80 bg-[#09090b] flex flex-col text-zinc-100 select-none overflow-hidden shrink-0">
       {/* Top Bar: Clean Single-Strip Command Header */}
       <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 border-b border-zinc-800/80 bg-[#09090b]">
         <div className="flex flex-wrap items-center gap-0.5 bg-[#111114] p-0.5 rounded-lg border border-zinc-800/80">

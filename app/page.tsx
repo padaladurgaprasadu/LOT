@@ -41,6 +41,7 @@ import {
   isTabSessionExplicitlyCleared,
 } from "@/lib/chatStorage";
 import { extractMermaidAndDiagramToIr } from "@/lib/diagrams/diagramVerifier";
+import { shouldActivateCodingAgent } from "@/lib/intelligence/modelPrediction";
 import {
   pushSessionToCloud,
   deleteSessionFromCloud,
@@ -1491,19 +1492,14 @@ export default function Home() {
       const currentAgentFiles = ideSessionRef.current.files;
 
       // Check if this is an autonomous coding agent query or self-healing patch
+      // (strict mutual-exclusion gate: never hijack plain nouns/places like "Tirupati")
       const isAutoHealTurn = content.startsWith("[AUTONOMOUS SELF-HEAL]");
-      const hasCoderPrefix = /^\s*(?:\[Coder Mode\]:|\/code(?:\s|$))/i.test(content);
       const hasExplicitNonCodingIntent =
         Boolean(options?.forceWebSearch) ||
         Boolean(options?.deepResearch) ||
         Boolean(options?.editorialDiagram) ||
         Boolean(options?.goldfishReview) ||
         /^\s*\/(?:web|deep|editorial|diagram|review|remember)\b/i.test(content);
-      const hasCodingMarkup = /<lot(?:Diff|File)\b/i.test(content);
-      const isFollowUpEdit =
-        Object.keys(currentAgentFiles).length > 0 &&
-        !hasExplicitNonCodingIntent &&
-        !likelyWebQuery;
       const isWorkspaceArtifactPrompt =
         /\b(build|create|code|make|develop|implement|write|generate|refactor|debug)\s+(?:a|an|the|my|this|that|some)?\s*(?:[a-z0-9._-]+\s+){0,5}?\b(app|web\s*app|game|tool|timer|stopwatch|calculator|dashboard|site|website|ui|component|page|project|form|card|modal|table|chart|widget)\b/i.test(
           content
@@ -1513,11 +1509,16 @@ export default function Home() {
         (/\b[a-z0-9_/-]+\.(?:tsx?|jsx?|css|html?|py|json|md)\b/i.test(content) ||
           /\b(?:in|for|across)\s+(?:the|this|my|our)\s+(?:repo|workspace|codebase|project|app|file)\b/i.test(content));
       const isCodingAgentQuery =
-        isAutoHealTurn ||
-        hasCoderPrefix ||
-        hasCodingMarkup ||
-        (!hasExplicitNonCodingIntent &&
-          (isWorkspaceArtifactPrompt || isWorkspaceScopedCodeEdit || isFollowUpEdit));
+        !hasExplicitNonCodingIntent &&
+        (isWorkspaceArtifactPrompt ||
+          isWorkspaceScopedCodeEdit ||
+          shouldActivateCodingAgent(content, Object.keys(currentAgentFiles), {
+            forceWebSearch: options?.forceWebSearch,
+            deepResearch: options?.deepResearch,
+            editorialDiagram: options?.editorialDiagram,
+            goldfishReview: options?.goldfishReview,
+            likelyWebQuery,
+          }));
 
       if (isAutoHealTurn) {
         setAutoHealAttempts((prev) => prev + 1);
@@ -2244,7 +2245,10 @@ export default function Home() {
           );
         }
       } else {
-        const errorMsg = `\n\n⚠️ **Error**: ${err?.message || "Failed to stream response from LOT agent."}`;
+        const hasSubstantialPartial = extracted.content.trim().length >= 40;
+        const errorMsg = hasSubstantialPartial
+          ? ""
+          : `\n\n⚠️ **Error**: ${err?.message || "Failed to stream response from LOT agent."}`;
         updateConversations(
           (prev) =>
             prev.map((c) => {

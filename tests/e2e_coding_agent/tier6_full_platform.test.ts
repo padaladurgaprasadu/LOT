@@ -1936,6 +1936,44 @@ registerTest({
   },
 });
 
+registerTest({
+  id: "T6-22",
+  tier: 6,
+  category: "routing_and_mobile",
+  description:
+    "Mutual-exclusion coding gate prevents Tirupati hijack with sticky workspace files, and mobile UI uses responsive drawer/wrapping",
+  timeoutMs: 10000,
+  fn: async () => {
+    const { shouldActivateCodingAgent } = await import("../../lib/intelligence/modelPrediction");
+
+    // 1. Plain place/noun queries NEVER hijack into LOT CODE even when workspace files exist
+    assertEqual(
+      shouldActivateCodingAgent("Tirupati", ["binarySearch.ts", "demo.ts"]),
+      false,
+      "Tirupati must never activate LOT CODE when prior workspace files exist"
+    );
+    assertEqual(
+      shouldActivateCodingAgent("Who is Srinivasa Ramanujan", ["App.tsx"]),
+      false
+    );
+
+    // 2. Explicit coding & scoped workspace edits DO activate LOT CODE
+    assertEqual(
+      shouldActivateCodingAgent("/code build a stopwatch", ["binarySearch.ts"]),
+      true
+    );
+    assertEqual(
+      shouldActivateCodingAgent("Fix bug in binarySearch.ts", ["binarySearch.ts", "demo.ts"]),
+      true
+    );
+
+    // 3. Mobile responsiveness invariants
+    assertIncludes(readRepoFile("components/LotAgentIDE.tsx"), "fixed inset-0 z-40 lg:static");
+    assertIncludes(readRepoFile("components/MessageItem.tsx"), "flex-wrap items-center");
+    assertIncludes(readRepoFile("components/Header.tsx"), "hidden sm:inline");
+  },
+});
+
 // Support standalone execution: `npx tsx tests/e2e_coding_agent/tier6_full_platform.test.ts`
 const invokedDirectly =
   typeof process !== "undefined" &&

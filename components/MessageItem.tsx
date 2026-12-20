@@ -1063,7 +1063,7 @@ export const MessageItem: React.FC<MessageItemProps> = ({
           {isPrismSiliconOr3D && <ThreeSceneRunner title="PRISM Silicon Die Architecture" />}
 
           {/* Action Bar Below Assistant Response: Copy, Like, Dislike, Share */}
-          <div className="flex items-center space-x-2 mt-3 text-zinc-400">
+          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 mt-3 text-zinc-400">
             <button
               onClick={() => handleCopy(message.content)}
               className="p-1 text-zinc-400 hover:text-white rounded-md hover:bg-zinc-800/60 transition-colors"

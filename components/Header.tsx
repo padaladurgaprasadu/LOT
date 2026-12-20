@@ -86,12 +86,12 @@ export const Header: React.FC<HeaderProps> = ({
       </div>
 
       {/* Right: Contextual Code | Preview & Visible Sign Out */}
-      <div className="flex items-center gap-2 shrink-0">
+      <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
         {showPreviewButton && onTogglePreview && (
           <button
             type="button"
             onClick={onTogglePreview}
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] sm:text-xs font-medium transition-colors ${
+            className={`inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-1 rounded-lg border text-[11px] sm:text-xs font-medium transition-colors ${
               isPreviewOpen
                 ? "bg-white/[0.12] border-white/25 text-white"
                 : "bg-white/[0.04] border-white/10 text-zinc-300 hover:text-white hover:border-white/20"
@@ -99,7 +99,7 @@ export const Header: React.FC<HeaderProps> = ({
             title="Toggle ( Code | Preview ) Web & Android Sandbox"
           >
             <Code2 className="w-3.5 h-3.5" />
-            <span className="hidden xs:inline sm:inline">Code | Preview</span>
+            <span className="hidden sm:inline">Code | Preview</span>
             <Eye className="w-3.5 h-3.5" />
           </button>
         )}
@@ -107,7 +107,7 @@ export const Header: React.FC<HeaderProps> = ({
           <button
             type="button"
             onClick={onLogout}
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] sm:text-xs font-medium transition-colors ${
+            className={`inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-1 rounded-lg border text-[11px] sm:text-xs font-medium transition-colors ${
               isLight
                 ? "bg-black/[0.04] border-black/10 text-zinc-700 hover:text-black hover:bg-black/[0.08]"
                 : "bg-white/[0.04] border-white/10 text-zinc-300 hover:text-white hover:border-white/25 hover:bg-white/[0.08]"

@@ -260,3 +260,81 @@ export function runCrossValidationBenchmark(
     folds: foldMetrics,
   };
 }
+
+/**
+ * Hard Mutual-Exclusion Routing Gate (mirrors `router_gate.rs` in lot-ai-ultimate).
+ *
+ * Prevents sticky workspace state (`currentAgentFiles` from an earlier coding turn)
+ * from blindly hijacking non-coding prompts like `"Tirupati"` into LOT CODE.
+ */
+export function shouldActivateCodingAgent(
+  content: string,
+  currentAgentFileNames: string[] = [],
+  options: {
+    forceWebSearch?: boolean;
+    deepResearch?: boolean;
+    editorialDiagram?: boolean;
+    goldfishReview?: boolean;
+    likelyWebQuery?: boolean;
+  } = {}
+): boolean {
+  const trimmed = (content || "").trim();
+  if (!trimmed) return false;
+
+  // 1. Always allow explicit self-heal, /code, or <lotDiff>/<lotFile> markup
+  if (
+    trimmed.startsWith("[AUTONOMOUS SELF-HEAL]") ||
+    /^\s*(?:\[Coder Mode\]:|\/(?:code|coding)(?:\s|$))/i.test(trimmed) ||
+    /<lot(?:Diff|File)\b/i.test(trimmed)
+  ) {
+    return true;
+  }
+
+  // 2. Explicit non-coding intents never activate LOT CODE
+  if (
+    options.forceWebSearch ||
+    options.deepResearch ||
+    options.editorialDiagram ||
+    options.goldfishReview ||
+    options.likelyWebQuery ||
+    /^\s*\/(?:web|deep|editorial|diagram|review|remember|places|academic|finance|research)\b/i.test(
+      trimmed
+    )
+  ) {
+    return false;
+  }
+
+  // 3. Explicit artifact / workspace creation or scoped code edits
+  const isWorkspaceArtifactPrompt =
+    /\b(build|create|code|make|develop|implement|write|generate|refactor|debug)\s+(?:a|an|the|my|this|that|some)?\s*(?:[a-z0-9._-]+\s+){0,5}?\b(app|web\s*app|game|tool|timer|stopwatch|calculator|dashboard|site|website|ui|component|page|project|form|card|modal|table|chart|widget)\b/i.test(
+      trimmed
+    );
+  const isWorkspaceScopedCodeEdit =
+    /\b(refactor|debug)\b/i.test(trimmed) &&
+    (/\b[a-z0-9_/-]+\.(?:tsx?|jsx?|css|html?|py|json|md)\b/i.test(trimmed) ||
+      /\b(?:in|for|across)\s+(?:the|this|my|our)\s+(?:repo|workspace|codebase|project|app|file)\b/i.test(
+        trimmed
+      ));
+
+  if (isWorkspaceArtifactPrompt || isWorkspaceScopedCodeEdit) {
+    return true;
+  }
+
+  // 4. Follow-up edits against existing workspace files ONLY when the prompt actually
+  //    references code, UI elements, workspace actions, or an existing file name —
+  //    NEVER blindly on plain nouns/places like "Tirupati".
+  if (currentAgentFileNames.length > 0) {
+    const lower = trimmed.toLowerCase();
+    const mentionsExistingFile = currentAgentFileNames.some((fname) => {
+      const base = fname.split("/").pop()?.toLowerCase() || "";
+      return Boolean(base && lower.includes(base));
+    });
+    const hasExplicitFollowUpEditVerb =
+      /\b(file|files|code|bug|error|fix|patch|refactor|update|modify|edit|change|add|remove|delete|rename|test|lint|build|run|style|css|html|js|ts|tsx|jsx|py|component|function|button|page|modal|form|tab|header|footer|preview|sandbox|app|repo|workspace|diff|dark\s*mode|responsive|layout)\b/i.test(
+        trimmed
+      );
+    return mentionsExistingFile || hasExplicitFollowUpEditVerb;
+  }
+
+  return false;
+}
