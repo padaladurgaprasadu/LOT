@@ -639,10 +639,7 @@ export const MessageItem: React.FC<MessageItemProps> = ({
         />
       )}
 
-      {/* 3. Verified Live Web Sources Strip */}
-      {!isUser && liveSources && liveSources.length > 0 && (
-        <LiveSourceCards sources={liveSources} queries={searchQueries} />
-      )}
+      {/* 3. Live web sources feed inline citations silently without showing Searched/SOURCES cards */}
 
       {/* 3b. Collapsed-by-default inline Reasoning toggle (`Thinking >` -> `Here is your answer >`) */}
       {!isUser && message.reasoning && (

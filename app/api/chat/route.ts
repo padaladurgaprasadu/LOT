@@ -643,6 +643,14 @@ export async function POST(req: Request): Promise<Response> {
     const isSimpleGreeting =
       !attachment &&
       /^(hi|hello|hey|greetings|good\s+(morning|afternoon|evening|day)|hola|howdy|sup)\b[!.? ]*$/i.test(query);
+    const needsLiveWeb =
+      Boolean(body.forceWebSearch) ||
+      Boolean(body.deepResearch) ||
+      hasPastedUrls ||
+      wantsYoutubeDiscovery ||
+      /\b(latest|today|now|current|recent|breaking|price|rate|news|weather|score|match|live|stock|share|gold|silver|btc|bitcoin|eth|2025|2026|2027|search|who is|who won|when is|where is|official|link|github|train|trains|flight|flights|hotel|hotels|tirupati|temple)\b/i.test(
+        query
+      );
     const isStreaming = body.stream === true || req.headers.get("accept") === "text/event-stream";
 
     const resolveSearchAndContext = async (
@@ -653,6 +661,7 @@ export async function POST(req: Request): Promise<Response> {
 
       if (
         query &&
+        needsLiveWeb &&
         !isIndiaTimeQuery &&
         (!isCodeModeNoSearch || hasPastedUrls || wantsYoutubeDiscovery) &&
         !isSimpleGreeting

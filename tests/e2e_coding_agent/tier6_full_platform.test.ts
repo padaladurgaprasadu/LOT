@@ -2062,6 +2062,11 @@ registerTest({
     assertIncludes(readRepoFile("lib/liveWebSearch.ts"), "isBlockedAdultDomain");
     assertIncludes(readRepoFile("worker-automation/crawl4ai_worker.py"), "BLOCKED_ADULT_TLDS");
     assertIncludes(readRepoFile("worker-automation/browser_worker.py"), "BLOCKED_ADULT_TLDS");
+
+    // 5. Silent web context (no Searched / SOURCES cards strip) + needsLiveWeb gate
+    const msgUi = readRepoFile("components/MessageItem.tsx");
+    assert(!msgUi.includes("<LiveSourceCards"), "MessageItem must not render Searched/SOURCES cards");
+    assertIncludes(readRepoFile("app/api/chat/route.ts"), "needsLiveWeb");
   },
 });
 
