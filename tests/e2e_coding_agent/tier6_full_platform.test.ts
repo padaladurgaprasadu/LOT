@@ -1972,10 +1972,8 @@ registerTest({
     assertIncludes(readRepoFile("components/MessageItem.tsx"), "flex-wrap items-center");
     assertIncludes(readRepoFile("components/Header.tsx"), "hidden sm:inline");
     const gallerySrc = readRepoFile("components/HeroImageGallery.tsx");
-    assertIncludes(gallerySrc, "MonochromePlaceMap");
+    assert(!gallerySrc.includes("MonochromePlaceMap"), "Places map must be removed from HeroImageGallery");
     assert(!gallerySrc.includes("export/embed.html"), "Must not use blocked iframe embed.html");
-    const mapSrc = readRepoFile("components/MonochromePlaceMap.tsx");
-    assertIncludes(mapSrc, "/api/map-tile/");
     const liveSrc = readRepoFile("lib/liveWebSearch.ts");
     assertIncludes(liveSrc, "api.gold-api.com/price/XAU");
     assertIncludes(liveSrc, "api.frankfurter.app");
@@ -2026,7 +2024,7 @@ registerTest({
   tier: 6,
   category: "map_proxy_and_safety_guardrails",
   description:
-    "Same-origin /api/map-tile 3-provider proxy, health/crisis helpline routing, and sexual/under-18/porn website blocking",
+    "Health/crisis helpline routing, sexual/under-18/porn website blocking, silent web context, and map removal",
   timeoutMs: 10000,
   fn: async () => {
     const {
@@ -2036,11 +2034,11 @@ registerTest({
       buildAccuracyAndSafetyDirective,
     } = await import("../../lib/intelligence/safetyGuardrails");
 
-    // 1. Same-origin map-tile proxy 3-provider fallback
-    const tileRouteSrc = readRepoFile("app/api/map-tile/[z]/[x]/[y]/route.ts");
-    assertIncludes(tileRouteSrc, "carto-dark");
-    assertIncludes(tileRouteSrc, "esri-dark-gray");
-    assertIncludes(tileRouteSrc, "osm-standard");
+    // 1. Places map and /api/map-tile are cleanly removed
+    const fs = await import("node:fs");
+    const path = await import("node:path");
+    assert(!fs.existsSync(path.join(process.cwd(), "components", "MonochromePlaceMap.tsx")), "MonochromePlaceMap.tsx must be removed");
+    assert(!fs.existsSync(path.join(process.cwd(), "app", "api", "map-tile")), "app/api/map-tile must be removed");
 
     // 2. Sexual, under-18 & porn website blocking
     assertEqual(isBlockedAdultDomain("https://pornhub.com/watch"), true);

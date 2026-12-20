@@ -1,7 +1,6 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { MonochromePlaceMap, PlaceMapData } from "./MonochromePlaceMap";
 
 interface HeroImage {
   url: string;
@@ -51,13 +50,11 @@ function toProxiedHeroUrl(rawUrl: string): string {
 
 export function HeroImageGallery({ entity }: { entity: string | null }) {
   const [images, setImages] = useState<HeroImage[]>([]);
-  const [placeMap, setPlaceMap] = useState<PlaceMapData | null>(null);
   const [selectedImage, setSelectedImage] = useState<string | null>(null);
 
   useEffect(() => {
     if (!entity || !entity.trim()) {
       setImages([]);
-      setPlaceMap(null);
       return;
     }
 
@@ -149,23 +146,10 @@ export function HeroImageGallery({ entity }: { entity: string | null }) {
 
         if (isMounted) {
           setImages(collected.length >= 1 ? collected.slice(0, 4) : []);
-          const lat = Number(summaryRes?.coordinates?.lat);
-          const lon = Number(summaryRes?.coordinates?.lon);
-          if (hasCoordinates && Number.isFinite(lat) && Number.isFinite(lon)) {
-            setPlaceMap({
-              name: summaryRes?.title || bestTitle,
-              lat,
-              lon,
-              directions_url: `https://www.openstreetmap.org/?mlat=${lat.toFixed(5)}&mlon=${lon.toFixed(5)}#map=14/${lat.toFixed(5)}/${lon.toFixed(5)}`,
-            });
-          } else {
-            setPlaceMap(null);
-          }
         }
       } catch {
         if (isMounted) {
           setImages([]);
-          setPlaceMap(null);
         }
       }
     }
@@ -253,9 +237,6 @@ export function HeroImageGallery({ entity }: { entity: string | null }) {
           />
         </div>
       )}
-
-      {/* Monochrome Interactive Places Map (Slippy CARTO/OSM Tiles — Never Blocked by X-Frame-Options) */}
-      {placeMap && <MonochromePlaceMap place={placeMap} />}
     </>
   );
 }
