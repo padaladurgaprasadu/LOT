@@ -1972,8 +1972,10 @@ registerTest({
     assertIncludes(readRepoFile("components/MessageItem.tsx"), "flex-wrap items-center");
     assertIncludes(readRepoFile("components/Header.tsx"), "hidden sm:inline");
     const gallerySrc = readRepoFile("components/HeroImageGallery.tsx");
-    assertIncludes(gallerySrc, "openstreetmap.org/export/embed.html");
-    assertIncludes(gallerySrc, "grayscale invert-[0.92]");
+    assertIncludes(gallerySrc, "MonochromePlaceMap");
+    assert(!gallerySrc.includes("export/embed.html"), "Must not use blocked iframe embed.html");
+    const mapSrc = readRepoFile("components/MonochromePlaceMap.tsx");
+    assertIncludes(mapSrc, "basemaps.cartocdn.com/dark_all");
     const liveSrc = readRepoFile("lib/liveWebSearch.ts");
     assertIncludes(liveSrc, "api.gold-api.com/price/XAU");
     assertIncludes(liveSrc, "api.frankfurter.app");

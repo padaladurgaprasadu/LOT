@@ -1,18 +1,11 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
+import { MonochromePlaceMap, PlaceMapData } from "./MonochromePlaceMap";
 
 interface HeroImage {
   url: string;
   title: string;
-}
-
-interface PlaceMapInfo {
-  name: string;
-  lat: number;
-  lon: number;
-  osmEmbedUrl: string;
-  directionsUrl: string;
 }
 
 // Reject Wikipedia pages whose description matches software, coding, or abstract concepts
@@ -58,7 +51,7 @@ function toProxiedHeroUrl(rawUrl: string): string {
 
 export function HeroImageGallery({ entity }: { entity: string | null }) {
   const [images, setImages] = useState<HeroImage[]>([]);
-  const [placeMap, setPlaceMap] = useState<PlaceMapInfo | null>(null);
+  const [placeMap, setPlaceMap] = useState<PlaceMapData | null>(null);
   const [selectedImage, setSelectedImage] = useState<string | null>(null);
 
   useEffect(() => {
@@ -159,13 +152,11 @@ export function HeroImageGallery({ entity }: { entity: string | null }) {
           const lat = Number(summaryRes?.coordinates?.lat);
           const lon = Number(summaryRes?.coordinates?.lon);
           if (hasCoordinates && Number.isFinite(lat) && Number.isFinite(lon)) {
-            const delta = 0.04;
             setPlaceMap({
               name: summaryRes?.title || bestTitle,
               lat,
               lon,
-              osmEmbedUrl: `https://www.openstreetmap.org/export/embed.html?bbox=${(lon - delta).toFixed(5)}%2C${(lat - delta).toFixed(5)}%2C${(lon + delta).toFixed(5)}%2C${(lat + delta).toFixed(5)}&layer=mapnik&marker=${lat.toFixed(5)}%2C${lon.toFixed(5)}`,
-              directionsUrl: `https://www.openstreetmap.org/?mlat=${lat.toFixed(5)}&mlon=${lon.toFixed(5)}#map=14/${lat.toFixed(5)}/${lon.toFixed(5)}`,
+              directions_url: `https://www.openstreetmap.org/?mlat=${lat.toFixed(5)}&mlon=${lon.toFixed(5)}#map=14/${lat.toFixed(5)}/${lon.toFixed(5)}`,
             });
           } else {
             setPlaceMap(null);
@@ -263,30 +254,8 @@ export function HeroImageGallery({ entity }: { entity: string | null }) {
         </div>
       )}
 
-      {/* Monochrome Interactive Places Map (OpenStreetMap — Zero API Billing) */}
-      {placeMap && (
-        <div className="mb-5 w-full max-w-2xl overflow-hidden rounded-2xl border border-zinc-800 bg-[#0d0d10]">
-          <iframe
-            title={`Map of ${placeMap.name}`}
-            src={placeMap.osmEmbedUrl}
-            loading="lazy"
-            className="w-full h-48 sm:h-56 border-0 grayscale invert-[0.92] contrast-90"
-          />
-          <div className="flex items-center justify-between px-3 py-2 text-[11px] text-zinc-400 border-t border-zinc-800/80">
-            <span className="truncate font-mono">
-              {placeMap.name} ({placeMap.lat.toFixed(4)}, {placeMap.lon.toFixed(4)})
-            </span>
-            <a
-              href={placeMap.directionsUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="text-zinc-200 hover:text-white underline underline-offset-2 shrink-0 ml-2"
-            >
-              Directions ↗
-            </a>
-          </div>
-        </div>
-      )}
+      {/* Monochrome Interactive Places Map (Slippy CARTO/OSM Tiles — Never Blocked by X-Frame-Options) */}
+      {placeMap && <MonochromePlaceMap place={placeMap} />}
     </>
   );
 }
