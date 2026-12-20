@@ -761,10 +761,36 @@ async function fetchDirectLiveTickerSources(query: string): Promise<LiveSource[]
   }
 
   if (tasks.length === 0) return [];
-  // 4. Global Gold (PAXG-USD / PAXG-INR spot proxy) when gold/xau/bullion asked
+  // 4. Global Gold (gold-api XAU + frankfurter FX 24K/22K per 10g INR + Coinbase PAXG) when gold/xau/bullion asked
   if (/\b(gold|xau|bullion|24k|22k)\b/i.test(query)) {
     tasks.push(
       (async (): Promise<LiveSource | null> => {
+        try {
+          const [goldRes, fxRes] = await Promise.all([
+            fetch('https://api.gold-api.com/price/XAU', { signal: AbortSignal.timeout(3000) }),
+            fetch('https://api.frankfurter.app/latest?from=USD&to=INR', {
+              signal: AbortSignal.timeout(3000),
+            }),
+          ]);
+          const goldJson = goldRes.ok ? await goldRes.json() : null;
+          const fxJson = fxRes.ok ? await fxRes.json() : null;
+          const xauUsdOz = Number(goldJson?.price);
+          const usdInr = Number(fxJson?.rates?.INR || 85.0);
+          if (Number.isFinite(xauUsdOz) && xauUsdOz > 0) {
+            const inr10g24k = (xauUsdOz * usdInr / 31.1034768) * 10.0;
+            const inr10g22k = inr10g24k * (22.0 / 24.0);
+            return {
+              title: 'Live Spot Gold (XAU/USD & Indicative 24K/22K 10g INR)',
+              url: 'https://www.gold-api.com/',
+              snippet: `Live Spot Gold (XAU): $${xauUsdOz.toFixed(2)}/oz | FX: 1 USD = ₹${usdInr.toFixed(2)} | Indicative Spot 24K (10g): ₹${Math.round(inr10g24k).toLocaleString('en-IN')} | Indicative Spot 22K (10g): ₹${Math.round(inr10g22k).toLocaleString('en-IN')}.`,
+              publishedDate: new Date().toUTCString(),
+              domain: 'gold-api.com',
+              liveVerified: true,
+            };
+          }
+        } catch {
+          // Fall through to Coinbase PAXG spot below
+        }
         try {
           const [usdRes, inrRes] = await Promise.all([
             fetch('https://api.coinbase.com/v2/prices/PAXG-USD/spot', {
@@ -789,6 +815,38 @@ async function fetchDirectLiveTickerSources(query: string): Promise<LiveSource[]
             snippet: `Gold Spot (1 troy oz / ~31.1035g): $${usdVal.toLocaleString('en-US', { maximumFractionDigits: 2 })} USD${inrText}.`,
             publishedDate: new Date().toUTCString(),
             domain: 'coinbase.com',
+            liveVerified: true,
+          };
+        } catch {
+          return null;
+        }
+      })()
+    );
+  }
+
+  // 4b. Live Tech News via Hacker News Algolia (zero-key)
+  if (/\b(tech|ai|llm|nvidia|openai|rust|next\.js|software|developer)\s+(?:news|updates?|latest|trends?)\b/i.test(query)) {
+    tasks.push(
+      (async (): Promise<LiveSource | null> => {
+        try {
+          const res = await fetch(
+            `https://hn.algolia.com/api/v1/search?query=${encodeURIComponent(query)}&hitsPerPage=5`,
+            { signal: AbortSignal.timeout(3000) }
+          );
+          if (!res.ok) return null;
+          const json = await res.json();
+          const hits = Array.isArray(json?.hits) ? json.hits : [];
+          const lines = hits
+            .filter((h: any) => h?.title && h?.url)
+            .slice(0, 5)
+            .map((h: any) => `- ${h.title} (${h.url})`);
+          if (lines.length === 0) return null;
+          return {
+            title: 'Hacker News Live Tech Updates',
+            url: 'https://news.ycombinator.com/',
+            snippet: lines.join('\n'),
+            publishedDate: new Date().toUTCString(),
+            domain: 'news.ycombinator.com',
             liveVerified: true,
           };
         } catch {

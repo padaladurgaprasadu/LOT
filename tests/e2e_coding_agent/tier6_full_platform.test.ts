@@ -1967,10 +1967,17 @@ registerTest({
       true
     );
 
-    // 3. Mobile responsiveness invariants
+    // 3. Mobile responsiveness & monochrome OpenStreetMap Places Map + live feeds
     assertIncludes(readRepoFile("components/LotAgentIDE.tsx"), "fixed inset-0 z-40 lg:static");
     assertIncludes(readRepoFile("components/MessageItem.tsx"), "flex-wrap items-center");
     assertIncludes(readRepoFile("components/Header.tsx"), "hidden sm:inline");
+    const gallerySrc = readRepoFile("components/HeroImageGallery.tsx");
+    assertIncludes(gallerySrc, "openstreetmap.org/export/embed.html");
+    assertIncludes(gallerySrc, "grayscale invert-[0.92]");
+    const liveSrc = readRepoFile("lib/liveWebSearch.ts");
+    assertIncludes(liveSrc, "api.gold-api.com/price/XAU");
+    assertIncludes(liveSrc, "api.frankfurter.app");
+    assertIncludes(liveSrc, "hn.algolia.com");
   },
 });
 
