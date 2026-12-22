@@ -272,7 +272,7 @@ export const CognitiveStream: React.FC<CognitiveStreamProps> = ({
       <div
         ref={scrollContainerRef}
         onScroll={handleContainerScroll}
-        className="flex-1 overflow-y-auto overflow-x-hidden custom-scrollbar px-3 sm:px-4 pt-4 pb-4 space-y-4"
+        className="flex-1 overflow-y-auto overflow-x-clip lot-no-scrollbar px-3 sm:px-4 pt-4 pb-4 space-y-4"
       >
       {(() => {
         const safeMessages = Array.isArray(messages)

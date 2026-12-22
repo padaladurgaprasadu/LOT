@@ -2120,6 +2120,25 @@ registerTest({
   },
 });
 
+registerTest({
+  id: "T6-27",
+  tier: 6,
+  category: "scrollbar_and_upload",
+  description:
+    "Removes horizontal overflow and visible side scrollbars (.lot-no-scrollbar + overflow-x: clip) and exposes /api/upload for images/documents",
+  timeoutMs: 10000,
+  fn: async () => {
+    const cssSrc = readRepoFile("app/globals.css");
+    assertIncludes(cssSrc, ".lot-no-scrollbar");
+    assertIncludes(cssSrc, "overflow-x: clip !important");
+    assertIncludes(readRepoFile("components/CognitiveStream.tsx"), "lot-no-scrollbar");
+    const uploadSrc = readRepoFile("app/api/upload/route.ts");
+    assertIncludes(uploadSrc, "enforceStrictApiSecurity");
+    assertIncludes(uploadSrc, "/convert-document");
+    assertIncludes(readRepoFile("components/ChatInput.tsx"), ".xlsx");
+  },
+});
+
 // Support standalone execution: `npx tsx tests/e2e_coding_agent/tier6_full_platform.test.ts`
 const invokedDirectly =
   typeof process !== "undefined" &&

@@ -781,7 +781,7 @@ export const ChatInput: React.FC<ChatInputProps> = ({
                     type="file"
                     onChange={handleFileUpload}
                     className="hidden"
-                    accept=".pdf,.docx,.pptx,.txt,.js,.ts,.tsx,.jsx,.py,.html,.css,.json,.md,.csv,.rs,.go,.drawio,.excalidraw,.mp3,.wav,.m4a,.ogg,.webm"
+                    accept=".pdf,.docx,.xlsx,.pptx,.rtf,.epub,.txt,.js,.ts,.tsx,.jsx,.py,.html,.css,.json,.md,.csv,.rs,.go,.drawio,.excalidraw,.mp3,.wav,.m4a,.ogg,.webm"
                   />
                 </label>
               </div>
