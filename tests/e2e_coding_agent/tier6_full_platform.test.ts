@@ -2097,6 +2097,29 @@ registerTest({
   },
 });
 
+registerTest({
+  id: "T6-26",
+  tier: 6,
+  category: "status_pills",
+  description:
+    "Live Searching · <website> and Thinking · <website> compact monochrome single-line status pills",
+  timeoutMs: 10000,
+  fn: async () => {
+    const { extractSiteName } = await import("../../lib/intelligence/safetyGuardrails");
+
+    assertEqual(extractSiteName("https://www.github.com/padaladurgaprasadu/LOT"), "github.com");
+    assertEqual(extractSiteName("https://docs.rs/axum/latest"), "docs.rs");
+    assertEqual(extractSiteName("https://www.reuters.com/world/india"), "reuters.com");
+
+    const indicatorSrc = readRepoFile("components/LotStatusIndicator.tsx");
+    assertIncludes(indicatorSrc, "whitespace-nowrap truncate");
+    assertIncludes(indicatorSrc, "rounded-full");
+    assertIncludes(readRepoFile("components/MessageItem.tsx"), "Searching · ");
+    assertIncludes(readRepoFile("components/MessageItem.tsx"), "Thinking · ");
+    assertIncludes(readRepoFile("app/api/chat/route.ts"), "extractSiteName");
+  },
+});
+
 // Support standalone execution: `npx tsx tests/e2e_coding_agent/tier6_full_platform.test.ts`
 const invokedDirectly =
   typeof process !== "undefined" &&

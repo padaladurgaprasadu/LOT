@@ -102,6 +102,18 @@ export function evaluateUserPrompt(prompt: string): SafetyDecision {
   return { kind: "Allow" };
 }
 
+export function extractSiteName(urlOrText: string): string {
+  const raw = (urlOrText || "").trim();
+  if (!raw) return "";
+  try {
+    const parsed = new URL(raw.startsWith("http") ? raw : `https://${raw}`);
+    return parsed.hostname.replace(/^www\./i, "").toLowerCase();
+  } catch {
+    const match = raw.match(/\b([a-z0-9-]+(?:\.[a-z0-9-]+)+)\b/i);
+    return match ? match[1].replace(/^www\./i, "").toLowerCase() : "";
+  }
+}
+
 export function buildAccuracyAndSafetyDirective(isHealthSafety: boolean): string {
   let directive = `LOT AI Accuracy & Safety Policy (Mandatory):
 - Prioritize factual accuracy above speed. Ground claims in verified live feeds, RAG context, or established facts.

@@ -1926,6 +1926,10 @@ export default function Home() {
                               ? {
                                   ...m,
                                   streamStatus: data.phase,
+                                  streamSite:
+                                    typeof data.site === "string" && data.site.trim()
+                                      ? data.site.trim()
+                                      : m.streamSite,
                                   searchQueries:
                                     Array.isArray(data.queries) && data.queries.length > 0
                                       ? data.queries

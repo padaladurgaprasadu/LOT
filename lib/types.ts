@@ -26,6 +26,7 @@ export interface Message {
   content: string;
   reasoning?: string;
   streamStatus?: "searching" | "thinking" | "streaming";
+  streamSite?: string;
   searchQueries?: string[];
   timestamp: number;
   model?: string;

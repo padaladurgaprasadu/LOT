@@ -35,6 +35,7 @@ import { auditCodeSecurity, SecurityVulnerability } from "@/lib/security/strixSe
 import { StreamingText } from "@/components/assistant-ui/elements/streaming-text";
 import { HeroImageGallery } from "./HeroImageGallery";
 import { cleanModelOutput } from "./cleanModelOutput";
+import { LotStatusIndicator } from "./LotStatusIndicator";
 import { LiveSourceCards } from "./LiveSourceCards";
 import { DeepResearchTrace } from "./DeepResearchTrace";
 import { isAllowedGroundedLink } from "@/lib/intelligence/policyGuard";
@@ -660,19 +661,14 @@ export const MessageItem: React.FC<MessageItemProps> = ({
           ) : null
         ) : message.streamStatus === "searching" ? (
           <div className="my-1 text-xs">
-            <button
-              type="button"
-              onClick={() => setSearchDetailsOpen((prev) => !prev)}
-              className="inline-flex items-center gap-1 py-0.5 text-zinc-400 hover:text-zinc-200 transition-colors font-medium select-none"
-              aria-expanded={searchDetailsOpen}
-            >
-              <span>Searching</span>
-              {searchDetailsOpen ? (
-                <ChevronDown className="w-3.5 h-3.5 text-zinc-500" />
-              ) : (
-                <ChevronRight className="w-3.5 h-3.5 text-zinc-500" />
-              )}
-            </button>
+            <div onClick={() => setSearchDetailsOpen((prev) => !prev)} className="cursor-pointer">
+              <LotStatusIndicator
+                phase="searching"
+                statusText={
+                  message.streamSite ? `Searching · ${message.streamSite}` : "Searching"
+                }
+              />
+            </div>
             {searchDetailsOpen && Array.isArray(message.searchQueries) && message.searchQueries.length > 0 && (
               <div className="mt-1 ml-0.5 pl-3 border-l border-white/10 space-y-1 font-mono text-[11px] text-zinc-400">
                 {message.searchQueries.slice(0, 3).map((q, qIdx) => (
@@ -684,10 +680,10 @@ export const MessageItem: React.FC<MessageItemProps> = ({
             )}
           </div>
         ) : !message.reasoning ? (
-          <div className="my-1 inline-flex items-center gap-1 py-0.5 text-xs font-medium text-zinc-400 select-none">
-            <span>Thinking</span>
-            <ChevronRight className="w-3.5 h-3.5 text-zinc-500" />
-          </div>
+          <LotStatusIndicator
+            phase="thinking"
+            statusText={message.streamSite ? `Thinking · ${message.streamSite}` : "Thinking"}
+          />
         ) : null
       ) : (
         /* 3. Fully Structured Real-Time Markdown Stream (Both Live Generation & Final State) */

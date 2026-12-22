@@ -52,6 +52,7 @@ import {
   evaluateUserPrompt,
   isHealthOrSafetyQuery,
   buildAccuracyAndSafetyDirective,
+  extractSiteName,
 } from "@/lib/intelligence/safetyGuardrails";
 import { AgentId, planAgentSwarmPipeline, LOT_DOMAIN_AGENTS } from "@/lib/lotSwarmOrchestrator";
 import { executeInstantWebSearch, LiveSource } from "@/lib/liveWebSearch";
@@ -654,7 +655,7 @@ export async function POST(req: Request): Promise<Response> {
     const isStreaming = body.stream === true || req.headers.get("accept") === "text/event-stream";
 
     const resolveSearchAndContext = async (
-      onStage?: (phase: "searching" | "thinking", queries?: string[]) => void
+      onStage?: (phase: "searching" | "thinking", queries?: string[], site?: string) => void
     ) => {
       let liveSources: LiveSource[] = [];
       let rewrittenQueries: string[] = [];
@@ -680,7 +681,7 @@ export async function POST(req: Request): Promise<Response> {
             );
 
           if (hasPastedUrls) {
-            onStage?.("searching", pastedUrls);
+            onStage?.("searching", pastedUrls, extractSiteName(pastedUrls[0]));
             rewrittenQueries.push(...pastedUrls);
           }
 
@@ -754,6 +755,12 @@ export async function POST(req: Request): Promise<Response> {
               }
             }
             verifiedWebSources = await verifyAndDeduplicateSources(query, rawCollected, 5);
+            const firstSite = verifiedWebSources[0]?.url
+              ? extractSiteName(verifiedWebSources[0].url)
+              : "";
+            if (firstSite) {
+              onStage?.("searching", rewrittenQueries, firstSite);
+            }
 
             // Skip redundant scraping only when live ticker sources already carry verified numeric quotes
             const isTickerPageQuery =
@@ -1198,10 +1205,10 @@ STRICT CITATION & ACCURACY RULES:
       const stream = new ReadableStream({
         async start(controller) {
           try {
-            const emitStatus = (phase: "searching" | "thinking", queries?: string[]) => {
+            const emitStatus = (phase: "searching" | "thinking", queries?: string[], site?: string) => {
               controller.enqueue(
                 encoder.encode(
-                  `data: ${JSON.stringify({ type: "status", phase, queries: queries || [] })}\n\n`
+                  `data: ${JSON.stringify({ type: "status", phase, queries: queries || [], site: site || undefined })}\n\n`
                 )
               );
             };
