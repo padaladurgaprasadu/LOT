@@ -1970,7 +1970,7 @@ registerTest({
     // 3. Mobile responsiveness & monochrome OpenStreetMap Places Map + live feeds
     assertIncludes(readRepoFile("components/LotAgentIDE.tsx"), "fixed inset-0 z-40 lg:static");
     assertIncludes(readRepoFile("components/MessageItem.tsx"), "flex-wrap items-center");
-    assertIncludes(readRepoFile("components/Header.tsx"), "hidden sm:inline");
+    assertIncludes(readRepoFile("components/Header.tsx"), "More options");
     const gallerySrc = readRepoFile("components/HeroImageGallery.tsx");
     assert(!gallerySrc.includes("MonochromePlaceMap"), "Places map must be removed from HeroImageGallery");
     assert(!gallerySrc.includes("export/embed.html"), "Must not use blocked iframe embed.html");
@@ -2156,6 +2156,7 @@ registerTest({
     assertIncludes(browserRouteSrc, "/browser/run");
     assertIncludes(browserRouteSrc, "/browser/fill-form");
     assertIncludes(browserRouteSrc, "isBlockedAdultDomain");
+    assert(!readRepoFile("components/Header.tsx").includes("Code | Preview"), "Header must not render Code | Preview button");
   },
 });
 

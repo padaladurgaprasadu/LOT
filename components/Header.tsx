@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useRef, useEffect } from "react";
-import { PanelLeft, Code2, Eye, LogOut, SquarePen, FileText } from "lucide-react";
+import { PanelLeft, LogOut, SquarePen, FileText } from "lucide-react";
 import { LotUser } from "@/lib/authClient";
 
 interface HeaderProps {
@@ -94,24 +94,8 @@ export const Header: React.FC<HeaderProps> = ({
         </div>
       </div>
 
-      {/* Right: Contextual Code | Preview & Visible Sign Out */}
-      <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-        {showPreviewButton && onTogglePreview && (
-          <button
-            type="button"
-            onClick={onTogglePreview}
-            className={`inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-1 rounded-lg border text-[11px] sm:text-xs font-medium transition-colors ${
-              isPreviewOpen
-                ? "bg-white/[0.12] border-white/25 text-white"
-                : "bg-white/[0.04] border-white/10 text-zinc-300 hover:text-white hover:border-white/20"
-            }`}
-            title="Toggle ( Code | Preview ) Web & Android Sandbox"
-          >
-            <Code2 className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">Code | Preview</span>
-            <Eye className="w-3.5 h-3.5" />
-          </button>
-        )}
+      {/* Right: Borderless three-dots menu only */}
+      <div className="flex items-center shrink-0">
         <div className="relative" ref={menuRef}>
           <button
             type="button"

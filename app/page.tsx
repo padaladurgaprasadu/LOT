@@ -2600,15 +2600,6 @@ export default function Home() {
         <Header
           isSidebarOpen={sidebarOpen}
           onToggleSidebar={() => setSidebarOpen(!sidebarOpen)}
-          showPreviewButton={
-            isAgentWorkspaceOpen ||
-            Object.keys(agentFiles).length > 0 ||
-            agentPlanSteps.length > 0 ||
-            agentDiffs.length > 0 ||
-            activeMode === "app"
-          }
-          isPreviewOpen={isAgentWorkspaceOpen}
-          onTogglePreview={() => setIsAgentWorkspaceOpen((prev) => !prev)}
           theme={theme}
           user={user}
           onOpenAuth={() => {
@@ -2621,7 +2612,7 @@ export default function Home() {
 
         {/* Main Cognitive & Super-Agent Workspace */}
         <main className="flex-1 flex flex-row min-h-0 w-full overflow-hidden relative">
-          <div className="flex-1 flex flex-col min-h-0 h-full overflow-hidden">
+          <div className="flex-1 w-full flex flex-col min-h-0 h-full overflow-hidden">
             <WorkspaceErrorBoundary
               fallbackTitle="Cognitive Stream Recovered"
               onReset={() => {
