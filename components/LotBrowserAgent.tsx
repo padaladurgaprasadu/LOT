@@ -290,7 +290,7 @@ export function LotBrowserAgent({
             onClick={handleReload}
             disabled={isRunning}
             className={`p-1 rounded text-neutral-400 hover:text-white disabled:opacity-30 transition ${
-              isRunning ? "animate-spin text-emerald-400" : ""
+              isRunning ? "animate-spin text-zinc-200" : ""
             }`}
             title="Reload page"
           >
@@ -306,7 +306,7 @@ export function LotBrowserAgent({
           }}
           className="flex-1 max-w-xl mx-2 flex items-center gap-2 rounded-lg bg-neutral-900 px-3 py-1 font-mono text-[11px] text-neutral-200 border border-neutral-800 focus-within:border-neutral-600"
         >
-          <Lock className="w-3 h-3 text-emerald-400 shrink-0" />
+          <Lock className="w-3 h-3 text-zinc-400 shrink-0" />
           <input
             type="text"
             value={urlInput}
@@ -318,8 +318,8 @@ export function LotBrowserAgent({
 
         <div className="flex items-center gap-2">
           {isRunning && (
-            <span className="text-xs text-emerald-400 font-medium flex items-center gap-1">
-              <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+            <span className="text-xs text-zinc-300 font-medium flex items-center gap-1">
+              <span className="h-1.5 w-1.5 rounded-full bg-zinc-200" />
               Browsing Live...
             </span>
           )}
@@ -422,20 +422,20 @@ export function LotBrowserAgent({
           ))}
 
           {pendingHitl && (
-            <div className="rounded-lg bg-amber-950/40 border border-amber-800/80 p-2.5 text-amber-100 font-sans text-xs space-y-2">
-              <div className="flex items-center gap-1.5 font-semibold text-amber-300">
+            <div className="rounded-lg bg-zinc-900 border border-zinc-700 p-2.5 text-zinc-200 font-sans text-xs space-y-2">
+              <div className="flex items-center gap-1.5 font-semibold text-white">
                 <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
                 <span>Approval Required: {pendingHitl.title}</span>
               </div>
               {pendingHitl.details && (
-                <p className="text-[11px] text-amber-200/90 leading-relaxed">{pendingHitl.details}</p>
+                <p className="text-[11px] text-zinc-300 leading-relaxed">{pendingHitl.details}</p>
               )}
               <div className="flex items-center gap-2 pt-1">
                 <button
                   type="button"
                   disabled={hitlBusy}
                   onClick={() => handleHitlDecision("authorize")}
-                  className="inline-flex items-center gap-1 rounded-md bg-emerald-600 hover:bg-emerald-500 px-2.5 py-1 text-[11px] font-semibold text-white disabled:opacity-50"
+                  className="inline-flex items-center gap-1 rounded-md bg-white hover:bg-zinc-200 px-2.5 py-1 text-[11px] font-semibold text-black disabled:opacity-50"
                 >
                   <ShieldCheck className="w-3 h-3" />
                   <span>{hitlBusy ? "Processing..." : "Authorize"}</span>
@@ -453,12 +453,12 @@ export function LotBrowserAgent({
           )}
 
           {finalResult && (
-            <div className="rounded-lg bg-emerald-950/40 border border-emerald-800/80 p-2.5 text-emerald-200 font-sans text-xs">
-              <div className="flex items-center gap-1 font-semibold text-emerald-300 mb-1">
+            <div className="rounded-lg bg-zinc-900 border border-zinc-800 p-2.5 text-zinc-200 font-sans text-xs">
+              <div className="flex items-center gap-1 font-semibold text-white mb-1">
                 <CheckCircle2 className="w-3.5 h-3.5" />
                 <span>Final Result</span>
               </div>
-              <p className="text-[11px] leading-relaxed">{finalResult}</p>
+              <p className="text-[11px] leading-relaxed text-zinc-300">{finalResult}</p>
             </div>
           )}
         </div>

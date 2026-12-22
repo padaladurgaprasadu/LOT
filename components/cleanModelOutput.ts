@@ -327,10 +327,13 @@ export function cleanModelOutput(
               return true;
             });
           } catch {}
-          prose = prose.replace(/\[LOT_SOURCES\][\s\S]*?\[\/LOT_SOURCES\]\s*/g, "");
+          prose = prose.replace(/\[LOT_SOURCES\][\s\S]*?\[\/LOT_SOURCES\]\s*/gi, "");
         }
+        prose = prose
+          .replace(/\[LOT_SOURCES\][\s\S]*?\[\/LOT_SOURCES\]\s*/gi, "")
+          .replace(/\[\/?LOT_SOURCES\]/gi, "");
         if (isLastSegment) {
-          prose = prose.replace(/\[LOT_SOURCES\](?=[\[{])[^\n]*$/g, "");
+          prose = prose.replace(/\[LOT_SOURCES\](?=[\[{])[^\n]*$/gi, "");
         }
 
         // 3. Extract and Strip [HERO: ...] tag (anywhere in non-code text; tolerates rare [HER: ...] typo)
