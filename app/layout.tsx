@@ -5,9 +5,22 @@ import "katex/dist/katex.min.css";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "LOT AI",
-  description: "Next-generation Sovereign Frontier AI Agent & Code Generation Engine",
+  metadataBase: new URL("https://lot-ai.vercel.app"),
+  title: "LOT AI — Monochrome AI Workspace & Coding Platform",
+  description:
+    "LOT AI is a fast, distraction-free AI workspace for research, reasoning, and agentic coding.",
   manifest: "/manifest.json",
+  openGraph: {
+    title: "LOT AI — Monochrome AI Workspace & Coding Platform",
+    description:
+      "LOT AI is a fast, distraction-free AI workspace for research, reasoning, and agentic coding.",
+    url: "https://lot-ai.vercel.app",
+    siteName: "LOT AI",
+    type: "website",
+  },
+  verification: process.env.NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION
+    ? { google: process.env.NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION }
+    : undefined,
   icons: {
     icon: "/favicon.png",
     shortcut: "/favicon.png",
