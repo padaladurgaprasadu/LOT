@@ -20,21 +20,39 @@
   "mcp": {
     "ast-grep": {
       "type": "local",
-      "command": ["ast-grep-mcp"],
+      "command": [
+        "ast-grep-mcp"
+      ],
       "enabled": true,
       "environment": {
         "AST_GREP_DEFAULT_IGNORE": "node_modules,target,.git,dist,.next"
       }
     },
+    "codebase-memory": {
+      "type": "local",
+      "command": [
+        "codebase-memory-mcp"
+      ],
+      "enabled": true,
+      "environment": {
+        "CBM_CACHE_DIR": "/tmp/cbm-cache",
+        "CBM_RUNTIME_DIR": "/tmp/cbm-runtime"
+      }
+    },
     "deskdive": {
       "type": "local",
-      "command": ["deskdive", "mcp", "--config", "/etc/deskdive/deskdive.toml"],
+      "command": [
+        "deskdive",
+        "mcp",
+        "--config",
+        "/etc/deskdive/deskdive.toml"
+      ],
       "enabled": false
     }
   },
   "instructions": [
     "Enforce obra/superpowers engineering discipline: brainstorm requirements, write an explicit implementation plan, isolate edits in a Git worktree, write failing tests first (Red-Green-Refactor TDD), and debug systematically from root-cause evidence.",
-    "Prefer ast-grep MCP structural queries (find_code / find_code_by_rule) over reading entire large files to minimize token usage and prevent syntax regressions.",
+    "Use codebase-memory MCP graph queries (callers, callees, architecture, infra dependencies) and ast-grep MCP structural queries (find_code / find_code_by_rule) before reading entire large files to minimize token usage and prevent regressions.",
     "Pair every implementation pass with a Code Reviewer and Reality Checker audit using real test execution output before declaring done."
   ]
 }

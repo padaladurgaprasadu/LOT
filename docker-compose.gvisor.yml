@@ -1,0 +1,8 @@
+# Production kernel-level sandbox overlay using Google gVisor (runsc).
+# Install gVisor on Linux host: https://gvisor.dev/docs/user_guide/install/
+# Run with: docker compose -f docker-compose.yml -f docker-compose.gvisor.yml --profile coding up --build
+services:
+  opencode-sandbox:
+    runtime: runsc
+  crawl4ai-worker:
+    runtime: runsc

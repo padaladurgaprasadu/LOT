@@ -1,16 +1,19 @@
 """
-Self-hosted `unclecode/crawl4ai` (Apache-2.0) Clean Web-to-Markdown Extraction Service for LOT AI.
-Strips HTML/DOM noise into compact Markdown for token-efficient RAG & live verified research,
-with built-in SSRF validation blocking private/loopback networks.
+Self-hosted `unclecode/crawl4ai` (Apache-2.0) + `microsoft/markitdown` (MIT)
+Clean Web-to-Markdown & Document-to-Markdown Extraction Service for LOT AI.
+Strips HTML/DOM noise and converts uploaded office/PDF files into compact Markdown
+for token-efficient RAG, with built-in SSRF validation and strict stream-only parsing.
 """
 
+import io
 import ipaddress
+import os
 import socket
 from urllib.parse import urlparse
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, File, HTTPException, Query, UploadFile
 from pydantic import BaseModel
 
-app = FastAPI(title="LOT AI Crawl4AI Markdown Worker", version="2.0.0")
+app = FastAPI(title="LOT AI Crawl4AI & MarkItDown Worker", version="2.1.0")
 
 
 class ScrapeRequest(BaseModel):
@@ -25,6 +28,11 @@ BLOCKED_ADULT_DOMAINS = (
     "rule34.xxx", "nhentai.net", "hanime.tv",
 )
 BLOCKED_ADULT_TLDS = (".xxx", ".porn", ".sex", ".adult", ".cam")
+
+ALLOWED_DOC_EXTENSIONS = {
+    ".pdf", ".docx", ".xlsx", ".pptx", ".csv", ".txt", ".md", ".html", ".htm", ".json", ".xml", ".rtf", ".epub"
+}
+MAX_UPLOAD_BYTES = 15 * 1024 * 1024  # 15 MiB cap per uploaded file
 
 
 def validate_public_url(raw_url: str) -> str:
@@ -49,7 +57,7 @@ def validate_public_url(raw_url: str) -> str:
 
 @app.get("/health")
 async def health():
-    return {"status": "ok", "service": "lot-ai-crawl4ai-worker"}
+    return {"status": "ok", "service": "lot-ai-crawl4ai-markitdown-worker"}
 
 
 @app.post("/scrape")
@@ -76,3 +84,51 @@ async def scrape_markdown(req: ScrapeRequest):
             "markdown": raw_md[: req.max_chars],
             "truncated": len(raw_md) > req.max_chars,
         }
+
+
+@app.post("/convert-document")
+async def convert_document_to_markdown(
+    file: UploadFile = File(...),
+    max_chars: int = Query(default=24000, ge=500, le=200000),
+):
+    """
+    Converts uploaded PDF/Office/text files to clean Markdown via `microsoft/markitdown`.
+    Uses stream-only `convert_stream()` with `enable_plugins=False` so untrusted filenames
+    or URIs can never trigger local file reads or SSRF.
+    """
+    safe_name = os.path.basename(file.filename or "upload.txt")
+    _, ext = os.path.splitext(safe_name.lower())
+    if ext not in ALLOWED_DOC_EXTENSIONS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unsupported file extension '{ext}'. Allowed: {sorted(ALLOWED_DOC_EXTENSIONS)}",
+        )
+
+    raw_bytes = await file.read(MAX_UPLOAD_BYTES + 1)
+    if len(raw_bytes) > MAX_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail="Uploaded file exceeds 15 MiB limit")
+    if not raw_bytes:
+        raise HTTPException(status_code=400, detail="Uploaded file is empty")
+
+    try:
+        from markitdown import MarkItDown  # type: ignore
+    except ImportError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="markitdown package not installed. Run pip install -r worker-automation/requirements.txt",
+        ) from exc
+
+    try:
+        md = MarkItDown(enable_plugins=False)
+        result = md.convert_stream(io.BytesIO(raw_bytes), file_extension=ext)
+        text = (getattr(result, "markdown", None) or getattr(result, "text_content", None) or "").strip()
+    except Exception as exc:
+        raise HTTPException(status_code=422, detail=f"Document conversion failed: {exc}") from exc
+
+    return {
+        "filename": safe_name,
+        "extension": ext,
+        "markdown": text[:max_chars],
+        "total_chars": len(text),
+        "truncated": len(text) > max_chars,
+    }

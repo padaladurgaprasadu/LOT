@@ -2068,6 +2068,35 @@ registerTest({
   },
 });
 
+registerTest({
+  id: "T6-25",
+  tier: 6,
+  category: "colibri_markitdown_cbm",
+  description:
+    "Colibri local/hybrid backend, MarkItDown document conversion, Codebase Memory MCP, and gVisor sandbox overlay",
+  timeoutMs: 10000,
+  fn: async () => {
+    const { getColibriConfig, queryColibriCompletion } = await import(
+      "../../lib/intelligence/colibriClient"
+    );
+
+    const cfg = getColibriConfig();
+    assert(["nim", "colibri", "hybrid"].includes(cfg.mode), "Valid Colibri inference mode");
+    if (cfg.mode === "nim") {
+      const res = await queryColibriCompletion([{ role: "user", content: "hi" }]);
+      assertEqual(res, null);
+    }
+
+    assertIncludes(readRepoFile("colibri-local/Dockerfile"), "JustVugg/colibri");
+    assertIncludes(readRepoFile("colibri-local/README.md"), "INFERENCE_BACKEND=hybrid");
+    assertIncludes(readRepoFile("docker-compose.gvisor.yml"), "runtime: runsc");
+    assertIncludes(readRepoFile("coding-agent-opencode/opencode.jsonc"), "codebase-memory-mcp");
+    assertIncludes(readRepoFile("coding-agent-opencode/Dockerfile"), "codebase-memory-mcp");
+    assertIncludes(readRepoFile("worker-automation/crawl4ai_worker.py"), "MarkItDown(enable_plugins=False)");
+    assertIncludes(readRepoFile("worker-automation/requirements.txt"), "markitdown[all]");
+  },
+});
+
 // Support standalone execution: `npx tsx tests/e2e_coding_agent/tier6_full_platform.test.ts`
 const invokedDirectly =
   typeof process !== "undefined" &&
