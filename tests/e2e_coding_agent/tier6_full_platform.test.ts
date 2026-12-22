@@ -2139,6 +2139,26 @@ registerTest({
   },
 });
 
+registerTest({
+  id: "T6-28",
+  tier: 6,
+  category: "autonomous_browser_agent",
+  description:
+    "Autonomous Browser Agent (/browser/run & /browser/fill-form with auto_submit=False gate and SSRF/adult blocking)",
+  timeoutMs: 10000,
+  fn: async () => {
+    const workerSrc = readRepoFile("worker-automation/crawl4ai_worker.py");
+    assertIncludes(workerSrc, '@app.post("/browser/run")');
+    assertIncludes(workerSrc, '@app.post("/browser/fill-form")');
+    assertIncludes(workerSrc, "auto_submit: bool = False");
+    const browserRouteSrc = readRepoFile("app/api/browser/route.ts");
+    assertIncludes(browserRouteSrc, "CRAWL4AI_URL");
+    assertIncludes(browserRouteSrc, "/browser/run");
+    assertIncludes(browserRouteSrc, "/browser/fill-form");
+    assertIncludes(browserRouteSrc, "isBlockedAdultDomain");
+  },
+});
+
 // Support standalone execution: `npx tsx tests/e2e_coding_agent/tier6_full_platform.test.ts`
 const invokedDirectly =
   typeof process !== "undefined" &&

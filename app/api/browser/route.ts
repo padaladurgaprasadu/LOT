@@ -6,10 +6,12 @@ import {
   runBrowserUseWorkflow,
 } from "@/lib/agent/browserUseEngine";
 import { enforceStrictApiSecurity } from "@/lib/platform/security";
+import { isBlockedAdultDomain, extractSiteName } from "@/lib/intelligence/safetyGuardrails";
 
 export const runtime = "nodejs";
 
 const LOCAL_FASTAPI_URL = (process.env.LOCAL_FASTAPI_URL || "").trim().replace(/\/+$/, "");
+const CRAWL4AI_URL = (process.env.CRAWL4AI_URL || "").trim().replace(/\/+$/, "");
 
 export async function POST(req: NextRequest) {
   try {
@@ -24,7 +26,44 @@ export async function POST(req: NextRequest) {
 
     const userId = security.auth?.userId || "anonymous";
     const body = await req.json().catch(() => ({}));
-    const { task = "", action = "run", cardId, authToken } = body;
+    const { task = "", action = "run", cardId, authToken, url, fields, autoSubmit } = body;
+
+    if (isBlockedAdultDomain(String(task || url || ""))) {
+      return NextResponse.json(
+        { error: "Blocked: adult or pornographic websites are restricted in LOT AI." },
+        { status: 403, headers: security.rateHeaders }
+      );
+    }
+
+    if (action === "fill_form" && CRAWL4AI_URL && typeof url === "string" && fields && typeof fields === "object") {
+      try {
+        const fillRes = await fetch(`${CRAWL4AI_URL}/browser/fill-form`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            url,
+            fields,
+            auto_submit: Boolean(autoSubmit ?? false),
+          }),
+          signal: AbortSignal.timeout(25000),
+        });
+        if (fillRes.ok) {
+          const fillData = await fillRes.json();
+          return NextResponse.json(
+            {
+              success: true,
+              degraded: false,
+              mode: "browser-use-chromium",
+              site: extractSiteName(url),
+              result: fillData,
+            },
+            { headers: security.rateHeaders }
+          );
+        }
+      } catch {
+        // Fall through to standard workflow
+      }
+    }
 
     // Handle stateful HITL authorization / rejection
     if (action === "authorize" || action === "reject") {
@@ -146,7 +185,46 @@ export async function POST(req: NextRequest) {
           );
         }
       } catch {
-        // Local FastAPI Playwright not running; continue to Jina/HTTP degraded mode
+        // Local FastAPI Playwright not running; try CRAWL4AI browser-use worker if configured
+      }
+    }
+
+    if (CRAWL4AI_URL && typeof task === "string" && task.trim()) {
+      try {
+        const workerRes = await fetch(`${CRAWL4AI_URL}/browser/run`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ task }),
+          signal: AbortSignal.timeout(25000),
+        });
+        if (workerRes.ok) {
+          const workerData = await workerRes.json();
+          const urlMatch = task.match(/https?:\/\/[^\s]+/i);
+          return NextResponse.json(
+            {
+              success: true,
+              degraded: false,
+              mode: "browser-use-chromium",
+              site: urlMatch ? extractSiteName(urlMatch[0]) : undefined,
+              session: {
+                task,
+                status: "completed",
+                steps: [
+                  {
+                    action: "NAVIGATE",
+                    status: "success",
+                    detail: String(workerData.result || ""),
+                  },
+                ],
+                mode: "browser-use-chromium",
+                degraded: false,
+              },
+            },
+            { headers: security.rateHeaders }
+          );
+        }
+      } catch {
+        // Fall through to Jina/HTTP degraded mode
       }
     }
 

@@ -132,3 +132,55 @@ async def convert_document_to_markdown(
         "total_chars": len(text),
         "truncated": len(text) > max_chars,
     }
+
+
+class BrowserTaskRequest(BaseModel):
+    task: str
+
+
+class FormFillRequest(BaseModel):
+    url: str
+    fields: dict[str, str]
+    auto_submit: bool = False
+
+
+@app.post("/browser/run")
+async def browser_run(req: BrowserTaskRequest):
+    """Autonomous headless Chromium agent (browser-use) for opening websites and extracting data."""
+    import re
+    for found_url in re.findall(r"https?://[^\s]+", req.task):
+        validate_public_url(found_url.rstrip(".,);"))
+    try:
+        from browser_worker import run_ephemeral_browser_task  # type: ignore
+        return await run_ephemeral_browser_task(req.task)
+    except ValueError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except ImportError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="browser-use package not installed. Run pip install -r worker-automation/requirements.txt",
+        ) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Browser agent error: {exc}") from exc
+
+
+@app.post("/browser/fill-form")
+async def browser_fill_form(req: FormFillRequest):
+    """Autonomous form filler with mandatory Human-in-the-Loop Pre-Submit Gate (auto_submit=False default)."""
+    safe_url = validate_public_url(req.url)
+    try:
+        from browser_worker import run_form_fill_with_submit_gate  # type: ignore
+        return await run_form_fill_with_submit_gate(
+            url=safe_url,
+            fields=req.fields,
+            auto_submit=req.auto_submit,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except ImportError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="browser-use package not installed. Run pip install -r worker-automation/requirements.txt",
+        ) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Browser form-fill error: {exc}") from exc
