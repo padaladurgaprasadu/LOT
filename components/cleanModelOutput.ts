@@ -7,6 +7,17 @@ import { canonicalizeUrl, isSafePublicUrl } from "@/lib/intelligence/policyGuard
 const NON_VISUAL_QUERY_REGEX =
   /\b(how to|what is|why does|for loop|while loop|if else|switch case|function|variable|array|string|pointer|class|object|python|javascript|typescript|java|c\+\+|react|nextjs|html|css|sql|api|code|coding|program|programming|algorithm|syntax|tutorial|learn|error|bug|fix|install|compile|regex|git|linux|math|equation|formula|explain|difference between)\b/i;
 
+/**
+ * Hides any incomplete trailing citation/link URL (e.g. `[[1]](https://news.google.com/...`)
+ * while `isStreaming` is true so raw URLs never flash as plain text mid-stream.
+ */
+export function sanitizeStreamingMarkdown(content: string, isStreaming: boolean): string {
+  if (!isStreaming || !content) return content;
+  return content
+    .replace(/(\[\[?\d+\]?\]|\[[^\]\n]+\])\(\s*https?:\/\/[^\s)]*$/g, "$1")
+    .replace(/(\[\[?\d+\]?\]|\[[^\]\n]+\])\(\s*$/g, "$1");
+}
+
 const ALLOWED_HERO_TYPES = new Set([
   "PLACE",
   "PERSON",

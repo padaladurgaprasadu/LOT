@@ -2160,6 +2160,29 @@ registerTest({
   },
 });
 
+registerTest({
+  id: "T6-29",
+  tier: 6,
+  category: "streaming_markdown_sanitizer",
+  description:
+    "sanitizeStreamingMarkdown hides incomplete trailing citation URLs during streaming and chat prompt prefers compact [1] inline citations",
+  timeoutMs: 10000,
+  fn: async () => {
+    const { sanitizeStreamingMarkdown } = await import("../../components/cleanModelOutput");
+
+    const partial = "Gold rose today [[1]](https://news.google.com/rss/articles/CBMi4gEA";
+    assertEqual(sanitizeStreamingMarkdown(partial, true), "Gold rose today [[1]]");
+    assertEqual(sanitizeStreamingMarkdown(partial, false), partial);
+    assertEqual(
+      sanitizeStreamingMarkdown("Read [Report](", true),
+      "Read [Report]"
+    );
+
+    assertIncludes(readRepoFile("components/MessageItem.tsx"), "sanitizeStreamingMarkdown(citedMarkdownContent");
+    assertIncludes(readRepoFile("app/api/chat/route.ts"), "compact inline citation numbers like [1], [2]");
+  },
+});
+
 // Support standalone execution: `npx tsx tests/e2e_coding_agent/tier6_full_platform.test.ts`
 const invokedDirectly =
   typeof process !== "undefined" &&

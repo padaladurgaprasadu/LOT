@@ -844,8 +844,8 @@ ADDITIONAL RESPONSE & CITATION RULES:
 
 2. STRICT URL & LINK RULES (NO BROKEN OR HALLUCINATED LINKS):
    - NEVER invent, guess, or construct URLs from memory.
-   - ONLY use the exact "Verified URL" provided in the search grounding section.
-   - Format every link strictly as clean Markdown: [Source Name](https://exact-verified-url.com) or [[1]](https://exact-verified-url.com).
+   - Prefer compact inline citation numbers like [1], [2] referencing the numbered search grounding sources—the frontend resolves [1] automatically without burning output tokens on long RSS URLs.
+   - When an explicit link is needed, ONLY use the exact "Verified URL" provided in the search grounding section formatted as [Source Name](https://exact-verified-url.com).
    - Never put punctuation (dots, commas, brackets) immediately touching a raw URL.
    - If no Verified URL is available in context, only mention well-known main domains (like https://github.com or https://react.dev) without deep paths.`;
 

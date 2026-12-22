@@ -34,7 +34,7 @@ import { ThinkingBlock } from "./chat/ThinkingBlock";
 import { auditCodeSecurity, SecurityVulnerability } from "@/lib/security/strixSecurityAuditor";
 import { StreamingText } from "@/components/assistant-ui/elements/streaming-text";
 import { HeroImageGallery } from "./HeroImageGallery";
-import { cleanModelOutput } from "./cleanModelOutput";
+import { cleanModelOutput, sanitizeStreamingMarkdown } from "./cleanModelOutput";
 import { LotStatusIndicator } from "./LotStatusIndicator";
 import { LiveSourceCards } from "./LiveSourceCards";
 import { DeepResearchTrace } from "./DeepResearchTrace";
@@ -1041,7 +1041,7 @@ export const MessageItem: React.FC<MessageItemProps> = ({
               },
             }}
           >
-            {citedMarkdownContent}
+            {sanitizeStreamingMarkdown(citedMarkdownContent, Boolean(isStreaming))}
           </ReactMarkdown>
 
           {/* Calm Minimal Streaming Caret (No glow) */}
