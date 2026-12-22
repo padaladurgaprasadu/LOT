@@ -34,6 +34,7 @@ export function LotBrowserAgent({
   const [historyIndex, setHistoryIndex] = useState<number>(0);
   const [isRunning, setIsRunning] = useState(false);
   const [finalResult, setFinalResult] = useState<string | null>(null);
+  const [extractedContent, setExtractedContent] = useState<string | null>(null);
   const [pendingHitl, setPendingHitl] = useState<{
     id: string;
     title: string;
@@ -123,6 +124,7 @@ export function LotBrowserAgent({
     setIsRunning(true);
     setSteps([]);
     setFinalResult(null);
+    setExtractedContent(null);
     setPendingHitl(null);
 
     const isHttps = typeof window !== "undefined" && window.location.protocol === "https:";
@@ -218,8 +220,18 @@ export function LotBrowserAgent({
           if (sess.checkoutCard) {
             setPendingHitl(sess.checkoutCard);
           }
+          if (sess.extractedMarkdown) {
+            setExtractedContent(String(sess.extractedMarkdown));
+          }
+          const extractedSnippet = sess.extractedMarkdown
+            ? `Extracted from ${targetUrl}:\n\n${String(sess.extractedMarkdown).slice(0, 1200)}`
+            : "";
           const resultText =
             sess.summary ||
+            (sess.planSummary && extractedSnippet
+              ? `${sess.planSummary}\n\n${extractedSnippet}`
+              : sess.planSummary || extractedSnippet) ||
+            sess.message ||
             jsonData.warning ||
             `Task executed: ${sess.task}. Inspection complete at ${targetUrl}.`;
           setFinalResult(resultText);
@@ -247,11 +259,11 @@ export function LotBrowserAgent({
       {/* Top Browser Address Bar & Navigation Controls */}
       <div className="flex items-center justify-between gap-2 px-3 py-2 bg-black border-b border-neutral-800">
         <div className="flex items-center gap-2">
-          {/* Window Traffic Lights */}
+          {/* Monochrome Window Dots */}
           <div className="flex items-center gap-1.5 mr-1">
-            <span className="h-2.5 w-2.5 rounded-full bg-red-500/80" />
-            <span className="h-2.5 w-2.5 rounded-full bg-yellow-500/80" />
-            <span className="h-2.5 w-2.5 rounded-full bg-emerald-500/80" />
+            <span className="h-2.5 w-2.5 rounded-full bg-zinc-700" />
+            <span className="h-2.5 w-2.5 rounded-full bg-zinc-600" />
+            <span className="h-2.5 w-2.5 rounded-full bg-zinc-500" />
           </div>
 
           {/* Back, Forward, Reload Navigation Buttons */}
@@ -354,7 +366,7 @@ export function LotBrowserAgent({
           disabled={isRunning || !taskInput.trim()}
           className="rounded-xl bg-white px-4 py-2 text-xs font-semibold text-black hover:bg-neutral-200 disabled:opacity-40 transition flex items-center gap-1.5"
         >
-          <Globe className="w-3.5 h-3.5 text-blue-600" />
+          <Globe className="w-3.5 h-3.5 text-zinc-900" />
           <span>{isRunning ? "Running..." : "Launch Browser"}</span>
         </button>
       </form>
@@ -368,6 +380,13 @@ export function LotBrowserAgent({
               alt="Live Browser Stream"
               className="w-full h-full object-contain"
             />
+          ) : extractedContent ? (
+            <div className="w-full h-full overflow-y-auto p-4 text-left font-mono text-xs text-zinc-300 leading-relaxed whitespace-pre-wrap lot-no-scrollbar">
+              <div className="mb-2 pb-1.5 border-b border-zinc-800 text-[10px] uppercase tracking-wider text-zinc-400">
+                Extracted Live DOM Preview · {currentUrl}
+              </div>
+              {extractedContent}
+            </div>
           ) : (
             <div className="flex flex-col items-center justify-center p-6 text-center text-neutral-500">
               <Globe className="w-10 h-10 text-neutral-700 mb-2" />
@@ -393,7 +412,7 @@ export function LotBrowserAgent({
               key={s.step}
               className="rounded-lg bg-neutral-900/80 p-2 border border-neutral-800/80 space-y-0.5"
             >
-              <div className="text-emerald-400 font-semibold text-[10px]">
+              <div className="text-zinc-200 font-semibold text-[10px]">
                 Step {s.step}
               </div>
               <div className="text-neutral-300 break-words leading-relaxed">
